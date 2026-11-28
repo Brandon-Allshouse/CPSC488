@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Reads the leaderboard from {@code quiz_attempts} and {@code quiz_streaks} (V14).
+ * Reads the leaderboard from {@code quiz_attempts} and {@code quiz_streaks} (V1__schema.sql).
  *
  * <p>Ranks use standard competition ranking ("1, 2, 2, 4"): people with the same points share a
  * rank and the next rank skips ahead, like sports tables. It's what SQL's {@code RANK()} does,

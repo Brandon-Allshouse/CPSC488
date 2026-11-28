@@ -39,7 +39,7 @@ public class StudyController {
     // on one network shares an IP.
     static final int ANSWERS_PER_USER_PER_MINUTE = 30;
     static final int ANSWERS_PER_IP_PER_MINUTE = 120;
-    // Matches StudyParser.MAX_QUESTIONS and StudyParser.OPTIONS (and the V14 CHECKs).
+    // Matches StudyParser.MAX_QUESTIONS and StudyParser.OPTIONS (and the quiz_attempts CHECKs in V1__schema.sql).
     private static final int MAX_QUESTIONS = 3;
     private static final int OPTIONS = 4;
 

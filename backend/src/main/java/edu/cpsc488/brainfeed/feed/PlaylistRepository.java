@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * Reads and writes the {@code playlists} and {@code playlist_videos} tables (see
- * V9__playlists.sql). Every query includes the user's id, so one user can never see or change
+ * V1__schema.sql). Every query includes the user's id, so one user can never see or change
  * another user's playlists, even with a guessed playlist id.
  */
 public class PlaylistRepository {

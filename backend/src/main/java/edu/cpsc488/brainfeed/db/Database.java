@@ -3,6 +3,7 @@ package edu.cpsc488.brainfeed.db;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -34,11 +35,35 @@ public final class Database {
      * checksum of each applied file and will refuse to start if it changes.
      */
     public static void migrate(DataSource dataSource) {
-        Flyway.configure()
+        Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
-                .load()
-                .migrate();
+                .load();
+        refuseOldMigrationHistory(flyway);
+        flyway.migrate();
+    }
+
+    // The first of the 16 original migrations, which were merged into V1__schema.sql on 2026-11-28.
+    static final String OLD_FIRST_MIGRATION = "V1__users_and_sessions.sql";
+
+    static final String OLD_DATABASE_MESSAGE = """
+            Your database was made with the old migration files (V1__users_and_sessions.sql to \
+            V16__learning_progress.sql), which were merged into V1__schema.sql on 2026-11-28. \
+            Reset your local database once (this deletes its data): docker compose down, then \
+            docker volume rm brainfeed_brainfeed-pgdata, then docker compose up --build. \
+            See "Database migrations" in the README.""";
+
+    /**
+     * Stops startup on a database made before the migrations were merged. Flyway would fail there
+     * anyway, but with a checksum error that doesn't say what to do. Nothing is dropped or repaired
+     * here: deleting someone's data is their call.
+     */
+    private static void refuseOldMigrationHistory(Flyway flyway) {
+        for (MigrationInfo applied : flyway.info().applied()) {
+            if (OLD_FIRST_MIGRATION.equals(applied.getScript())) {
+                throw new IllegalStateException(OLD_DATABASE_MESSAGE);
+            }
+        }
     }
 
     /** Work done inside {@link #inTransaction}. Like a lambda, but allowed to throw SQLException. */

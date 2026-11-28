@@ -10,7 +10,7 @@ import javax.sql.DataSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Uses the existing isolated test DB and every real migration, including V16. No application data. */
+/** Uses the existing isolated test DB and every real migration (learning_progress is in V1__schema.sql). No application data. */
 class LearningProgressDatabaseTest {
     private static final String VIDEO = "video000001";
     private DataSource source;

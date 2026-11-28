@@ -115,7 +115,7 @@ class AdminControllerTest {
     void searchCantBeTooLong() {
         assertBadRequest(() -> AdminController.likePattern("a".repeat(101)));
     }
-    
+
     @Test
     void securityLogLimitDefaultsTo100AndIsCappedAt500() {
         assertEquals(100, AdminController.parseLimit(null));

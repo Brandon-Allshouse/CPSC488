@@ -41,7 +41,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Add any topic: type one to three words ("black holes", "guitar") and press Enter. You get the
   topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards
   (signed-in users; guests can pick topics we already have)
-- Admin page: ban users, blacklist videos, remove topics users added, and see a log of every admin action
+- Learning progress: mark each Study notebook video planned, in progress or completed, see your
+  totals, get completed videos back for review after 7 days, and download the plan as a CSV
+  (Your videos → Learning progress)
+- Admin page: ban users, blacklist videos, remove topics users added, see a log of every admin
+  action, and read the security log (logins, failed logins, blocked requests)
 
 ## Stack (subject to change)
 
@@ -185,7 +189,7 @@ To stop, press `Ctrl+C` in that window. Your database is kept for next time.
 |---|---|
 | Frontend code (`frontend/src`) | Nothing. Save the file and the browser updates. |
 | Backend code (`backend/src`) | `Ctrl+C`, then `docker compose up --build` again. Only the backend rebuilds, usually in under a minute. |
-| Database schema | Add a new `V<n>__description.sql` file in `backend/src/main/resources/db/migration`, then restart as for backend code. Never edit an existing one. |
+| Database schema | Add a new `V<n>__description.sql` file in `backend/src/main/resources/db/migration`, then restart as for backend code. Never edit an existing one (see "Database migrations" below). |
 | Java library needed | Add it to `backend/pom.xml`, then restart as for backend code. |
 | npm package needed | With the app running: `docker compose exec frontend npm install <package>`. This updates `package.json` and `package-lock.json`; commit both. Don't run `npm install` directly on Windows while using Docker. |
 | `.env` values | `Ctrl+C`, then `docker compose up` again. |
@@ -198,6 +202,31 @@ docker compose logs -f backend       # follow one part's logs (backend, frontend
 docker compose down                  # stop and remove the containers (data is kept)
 docker compose down -v               # ERASES the local database and cached packages
 ```
+
+### Database migrations
+
+The whole schema and the seeded topics are in one file,
+`backend/src/main/resources/db/migration/V1__schema.sql`. Flyway runs it (and any newer files) on
+backend startup.
+
+- **2026-11-28:** the 16 old migration files (`V1__users_and_sessions.sql` to
+  `V16__learning_progress.sql`) were merged into `V1__schema.sql`. It builds the same database.
+- **If your database is from before that**, the backend stops with a message saying so. Reset it
+  once (this deletes your local accounts, saved videos and so on):
+
+  ```powershell
+  docker compose down
+  docker volume rm brainfeed_brainfeed-pgdata
+  docker compose up --build
+  ```
+
+  `docker compose down -v` works too, but it also deletes the downloaded LLM model and other caches.
+- **If you run the backend from an IDE**, delete `backend/target` once (or run `mvn clean`): an old
+  build there still has copies of the deleted files, and Flyway would find two version-1 migrations.
+  `docker compose run --rm backend-tests` already cleans it each run.
+- **New schema changes** go in a new file: `V2__description.sql`, then `V3__...`, and so on. Never
+  edit `V1__schema.sql` (or any migration) after it's merged: Flyway checksums applied files and
+  refuses to start if one changes.
 
 ### Tests and checks
 
@@ -288,6 +317,7 @@ and even-numbered Node versions. The versions in between only get about six mont
 | Backend: `DB_PASSWORD is not set` or `PASSWORD_PEPPER ...` | That value in `.env` is blank or invalid. Generate one as in step 1. |
 | Backend: `password authentication failed for user "..."` | `DB_PASSWORD` changed after the database was created. Reset the local database: `docker compose down -v`, then `docker compose up --build`. This erases local data. |
 | Database starts empty after pulling the PostgreSQL 18 upgrade | Expected: Postgres can't read data files from an older major version, so the database moved to a new volume and starts fresh. Sign up again. To free the old volume's disk space: `docker volume rm brainfeed_brainfeed-data`. |
+| Backend: `Your database was made with the old migration files` | Your database is from before the migrations were merged on 2026-11-28. Reset it once, as in "Database migrations". |
 | Backend: Flyway `Validate failed: Migration checksum mismatch` | A migration file changed after it ran on your database. Reset with `docker compose down -v`. Never edit a migration others have run; add a new one. |
 | `port is already allocated` (5432, 7070 or 5173) | Something else is using that port. For 5432 it's usually a separately installed PostgreSQL: stop it in the Services app (`postgresql-x64-…`). For 7070/5173, close any backend or `npm run dev` you started outside Docker. |
 | Login page shows `Request failed (500)`, and frontend logs show `ECONNREFUSED` | The backend isn't running or crashed. Look for the error in the `backend-1` lines, or run `docker compose logs backend`. |
@@ -534,7 +564,7 @@ Then start your next change from step 1.
 
 Settings are read from `.env` in the repo root, and real environment variables override it.
 Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`,
-`PASSWORD_PEPPER`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`,
+`PASSWORD_PEPPER`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`,
 `YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 
 **Users' IP addresses.** Browsers reach the backend through a proxy (Vite in development), so the
@@ -712,8 +742,8 @@ Topics come in two levels. A subject (Math) has `parentId: null`; a sub-subject 
 subject's id. Asking for a subject's id in `/api/feed` or saving it as an interest includes all
 of its sub-subjects. The list comes back with subjects first (A to Z), then sub-subjects in the
 order they're usually learned. `ai` is true for topics a user added by typing them (see
-"Topic finder API"). To add a seeded topic, insert a row in a new migration (see
-`V4__subjects_and_subtopics.sql`).
+"Topic finder API"). To add a seeded topic, insert a row in a new migration (the starting list is
+in `V1__schema.sql`).
 
 The topic list and feed are public, so guests can use them; guests' interests stay in the browser.
 `nextPage` is null at the end. `fetching` is true when some of the topics have never been searched
@@ -777,6 +807,19 @@ and manual test steps are in [docs/StudyNotebook.md](docs/StudyNotebook.md).
 | GET    | `/api/me/study-notes`                 | none       | `200 { notes: [{ youtubeId, note, updatedAt }] }`, newest edit first   |
 | PUT    | `/api/me/study-notes/{youtubeId}`     | `{ note }` | `200 { note }`; an empty note clears the text. `400` if over 2,000 characters, `404` if the video isn't in their notebook |
 
+### Learning progress
+
+Each notebook video has a status the user sets themselves (playing a video doesn't change it).
+Completed videos are due for review 7 days after completion or the last review. Same login rules
+as above; more detail in [docs/CodeVersion3.md](docs/CodeVersion3.md).
+
+| Method | Path                                           | Body         | Success response                                                |
+|--------|------------------------------------------------|--------------|-----------------------------------------------------------------|
+| GET    | `/api/me/learning-progress`                    | none         | `200 { items, summary, reviewIntervalDays }`, due reviews first |
+| PUT    | `/api/me/learning-progress/{youtubeId}`        | `{ status }` | `204`; `planned`, `in_progress` or `completed`. `404` if the video isn't in their notebook |
+| POST   | `/api/me/learning-progress/{youtubeId}/review` | none         | `204`; `404` unless it's a completed video in their notebook    |
+| GET    | `/api/me/learning-progress/export`             | none         | `200` CSV download of the whole plan (`brainfeed-learning-progress.csv`) |
+
 ## Study API
 
 A video's summary and quiz. Public like the feed, so guests get them too.
@@ -805,7 +848,7 @@ All of it was written by the LLM, so the frontend shows it as plain text only.
 - Only your **first** answer to each question counts. A right first answer is worth 10 points
   (`QuizAttemptRepository.POINTS_PER_CORRECT_ANSWER`); a wrong one is worth 0 and can't be fixed by
   retaking. Retakes still say whether you were right. A unique constraint in `quiz_attempts`
-  (V14) enforces this, even for answers sent at the same moment.
+  (`V1__schema.sql`) enforces this, even for answers sent at the same moment.
 - Guests can check answers but earn nothing and nothing is saved.
 - **Streak:** days in a row (UTC) with at least one right first answer. Answering again the same
   day keeps it, the next day adds one, and missing a day starts it over. The board shows 0 once a
@@ -834,7 +877,7 @@ ignoring case, spacing and punctuation ("Pre Algebra" is Pre-Algebra), then sing
 4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A typo
 match comes back with `similar: true`; send the same name with `asTyped: true` to skip typo
 matching and add it as typed. A new topic goes under a quick guess at its subject
-(`SubjectGuesser`), or under **Explore** (seeded in V15). Its videos are fetched right away (see
+(`SubjectGuesser`), or under **Explore** (seeded in `V1__schema.sql`). Its videos are fetched right away (see
 "Getting a YouTube API key"), and it's queued for the AI review, which may move it, give it a better
 YouTube search, or remove it and block its name.
 
@@ -861,6 +904,7 @@ Every `/api/admin/` endpoint answers `401` if not logged in and `403` if the use
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
 | GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent bans, unbans and topic removals, with the admin's IP. Removals by the AI review have no admin or IP |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
+| GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is 1-500 (default 100); anything else is a `400` |
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, AI-added topics, newest first: `{ id, name, subject, addedBy, createdAt, picks }` |
 | DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
 
@@ -903,7 +947,7 @@ This is a class project, so scope is going to move around as we go. Rough direct
 5. **Later:** web scraping for learning material beyond YouTube (sources to be decided)
 6. **Done:** add any topic. Users type a topic and get it in about a second; the LLM then
    reviews it in the background (better subject and search, harmful ones removed), so any subject
-   can be covered. The list in `V4__subjects_and_subtopics.sql` is now the starting catalog. **Maybe
+   can be covered. The list seeded in `V1__schema.sql` is now the starting catalog. **Maybe
    next:** deeper levels (Math → Algebra 2 → Quadratics), which would need a recursive feed query
 7. **Maybe:** TikTok/Instagram as additional content sources, if time allows
 

@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +32,9 @@ public final class SecurityLogFile {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityLogFile.class);
     private static final int FIELDS = 6;
+    // Upper bound for one line: SecurityLog.clean caps each text field at 200 characters, and a
+    // character is at most 4 bytes in UTF-8. Used to read only as much of the file as we need.
+    static final int MAX_LINE_BYTES = 4 * 200 * FIELDS;
 
     /** One line of the file. {@code user}, {@code ip} and {@code detail} are "-" when unknown. */
     public record Entry(String time, String event, String outcome, String user, String ip, String detail) {
@@ -70,21 +75,49 @@ public final class SecurityLogFile {
         if (limit <= 0 || !Files.exists(path)) {
             return entries;
         }
-        List<String> lines;
+        String[] lines;
         try {
-            lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            lines = readTail((long) limit * MAX_LINE_BYTES).split("\n");
         } catch (IOException e) {
             log.warn("Could not read the security log file {}: {}", path, e.getMessage());
             return entries;
         }
         // Walk backwards from the end of the file so the newest events come first.
-        for (int i = lines.size() - 1; i >= 0 && entries.size() < limit; i--) {
-            String[] fields = lines.get(i).split("\t", -1);
+        for (int i = lines.length - 1; i >= 0 && entries.size() < limit; i--) {
+            String[] fields = lines[i].split("\t", -1);
             if (fields.length == FIELDS) {
                 entries.add(new Entry(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]));
             }
         }
         return entries;
+    }
+
+    /**
+     * The last {@code maxBytes} of the file as text, starting at a whole line. Reading only the end
+     * keeps an admin's page load from holding the lock (and so blocking logins) while a 5 MB file
+     * is read. A line cut in half at the start is dropped, which also avoids a split UTF-8 character.
+     */
+    private String readTail(long maxBytes) throws IOException {
+        try (SeekableByteChannel channel = Files.newByteChannel(path, StandardOpenOption.READ)) {
+            long size = channel.size();
+            long start = Math.max(0, size - maxBytes);
+            ByteBuffer buffer = ByteBuffer.allocate((int) (size - start));
+            channel.position(start);
+            while (buffer.hasRemaining() && channel.read(buffer) > 0) {
+                // keep reading until the buffer is full
+            }
+            byte[] bytes = buffer.array();
+            int length = buffer.position();
+            int from = 0;
+            if (start > 0) {
+                // We probably landed mid-line; begin after the first newline.
+                while (from < length && bytes[from] != '\n') {
+                    from++;
+                }
+                from++;
+            }
+            return from >= length ? "" : new String(bytes, from, length - from, StandardCharsets.UTF_8);
+        }
     }
 
     private void rotateIfFull() throws IOException {

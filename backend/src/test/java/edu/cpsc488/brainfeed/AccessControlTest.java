@@ -16,6 +16,9 @@ import edu.cpsc488.brainfeed.feed.TopicRepository;
 import edu.cpsc488.brainfeed.feed.VideoRepository;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
+import edu.cpsc488.brainfeed.learning.LearningProgressController;
+import edu.cpsc488.brainfeed.learning.LearningProgressRepository;
+import edu.cpsc488.brainfeed.learning.LearningProgressService;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
 import edu.cpsc488.brainfeed.saved.SavedVideoController;
@@ -61,6 +64,10 @@ class AccessControlTest {
             new String[]{"DELETE", "/api/me/watch-history/video000001", null},
             new String[]{"DELETE", "/api/me/watch-history", null},
             new String[]{"POST", "/api/me/topics", "{\"name\":\"Black Holes\"}"},
+            new String[]{"GET", "/api/me/learning-progress", null},
+            new String[]{"GET", "/api/me/learning-progress/export", null},
+            new String[]{"PUT", "/api/me/learning-progress/video000001", "{\"status\":\"completed\"}"},
+            new String[]{"POST", "/api/me/learning-progress/video000001/review", null},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(
@@ -98,6 +105,8 @@ class AccessControlTest {
             new ExportController(new AdminRepository(data), auth).register(routes);
             new WatchHistoryController(new WatchHistoryRepository(data, WatchHistoryController.LIMIT), auth).register(routes);
             new PlaylistController(new PlaylistRepository(data), auth).register(routes);
+            new LearningProgressController(
+                    new LearningProgressService(new LearningProgressRepository(data)), auth).register(routes);
             AiTopicRepository aiTopics = new AiTopicRepository(data);
             new LeaderboardController(new LeaderboardRepository(data), auth).register(routes);
             new TopicFinderController(new TopicFinder(aiTopics), new TopicReviewer(aiTopics, null, Runnable::run),

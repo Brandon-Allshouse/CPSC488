@@ -8,6 +8,7 @@ import {
   fetchAdminStats,
   fetchAiTopics,
   fetchBannedVideos,
+  fetchSecurityLog,
   removeAiTopic,
   searchUsers,
   searchVideos,
@@ -89,6 +90,23 @@ describe('admin api', () => {
     expect(removeMock.mock.calls[0][0]).toBe('/api/admin/topics/121');
     expect(removeMock.mock.calls[0][1].method).toBe('DELETE');
     expect(JSON.parse(removeMock.mock.calls[0][1].body)).toEqual({ reason: 'Not educational' });
+  });
+
+  it('reads the security log, 100 events unless asked for another number', async () => {
+    const event = { time: '2026-11-28T12:00:00Z', event: 'login', outcome: 'failure', user: '-', ip: '192.0.2.1', detail: 'wrong password' };
+    const fetchMock = fakeFetch({ events: [event] });
+    expect(await fetchSecurityLog()).toEqual([event]);
+    await fetchSecurityLog(25);
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/admin/security-log?limit=100',
+      '/api/admin/security-log?limit=25',
+    ]);
+    expect(fetchMock.mock.calls[0][1].method ?? 'GET').toBe('GET');
+  });
+
+  it('passes on a refused security log read', async () => {
+    fakeFetch({ error: 'Admins only.' }, 403);
+    await expect(fetchSecurityLog()).rejects.toMatchObject({ status: 403, message: 'Admins only.' });
   });
 });
 

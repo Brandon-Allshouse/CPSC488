@@ -41,7 +41,7 @@ class TopicRepositoryTest {
     @Test
     void listsSubjectsAlphabeticallyThenSubSubjects() {
         List<Topic> all = topics.listAll();
-        // 120 from V3/V4, plus the Explore subject from V15
+        // 20 subjects and 100 sub-subjects, plus the Explore subject (all seeded in V1__schema.sql)
         assertEquals(121, all.size());
         List<Topic> subjects = all.stream().filter(topic -> topic.parentId() == null).toList();
         assertEquals(21, subjects.size());

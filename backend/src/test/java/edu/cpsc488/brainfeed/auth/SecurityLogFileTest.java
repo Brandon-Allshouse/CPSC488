@@ -79,6 +79,40 @@ class SecurityLogFileTest {
     }
 
     @Test
+    void aBigFileStillGivesTheNewestEventsInOrder() {
+        // more than limit * MAX_LINE_BYTES, so only the end of the file is read
+        SecurityLogFile file = new SecurityLogFile(folder.resolve("security.log"), 100_000_000);
+        for (int i = 1; i <= 3000; i++) {
+            file.append("login", "success", String.valueOf(i), "10.0.0.1", "x".repeat(150));
+        }
+        List<SecurityLogFile.Entry> events = file.readRecent(3);
+        assertEquals(List.of("3000", "2999", "2998"), events.stream().map(SecurityLogFile.Entry::user).toList());
+        assertEquals(500, file.readRecent(500).size());
+    }
+
+    @Test
+    void aLineCutInHalfAtTheStartOfTheReadIsDroppedNotMisread() throws IOException {
+        Path path = folder.resolve("security.log");
+        SecurityLogFile file = new SecurityLogFile(path, 100_000_000);
+        // One long line with no tabs that is longer than the read window, then a real event.
+        // Whatever half of it is read must be skipped, not turned into an event.
+        Files.writeString(path, "é".repeat(SecurityLogFile.MAX_LINE_BYTES) + "\n", StandardCharsets.UTF_8);
+        file.append("login", "success", "5", "10.0.0.1", "ok");
+
+        List<SecurityLogFile.Entry> events = file.readRecent(1);
+        assertEquals(1, events.size());
+        assertEquals("5", events.get(0).user());
+    }
+
+    @Test
+    void longUnicodeDetailsComeBackWhole() {
+        SecurityLogFile file = new SecurityLogFile(folder.resolve("security.log"), 1_000_000);
+        String detail = SecurityLog.clean("🧪".repeat(300)); // capped at 200 by clean, 4 bytes each
+        file.append("login", "failure", "-", "10.0.0.1", detail);
+        assertEquals(detail, file.readRecent(1).get(0).detail());
+    }
+
+    @Test
     void cleanedValuesCantAddFakeLinesOrColumns() {
         // SecurityLog.clean runs before append; tabs and newlines would break the file's format
         SecurityLogFile file = new SecurityLogFile(folder.resolve("security.log"), 1_000_000);

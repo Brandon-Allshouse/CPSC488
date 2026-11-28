@@ -14,7 +14,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * Adds the topics users type to the {@code topics} table (V13, V15), within the limits, and
+ * Adds the topics users type to the {@code topics} table (V1__schema.sql), within the limits, and
  * applies what the background review decided (moving, re-querying or removing them).
  */
 public class AiTopicRepository {

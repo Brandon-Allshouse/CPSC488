@@ -658,7 +658,7 @@ export default function AdminPage(navigation: PageNavigation) {
           </TableBody>
         </Table>
       </AdminSection>
-      
+
       <AdminSection
         id="admin-security-log"
         title="Security log"

@@ -33,7 +33,7 @@ vi.mock('../api/admin', () => ({
   fetchAdminActions: vi.fn(),
   fetchAiTopics: vi.fn(),
   removeAiTopic: vi.fn(),
-  fetchSecurityLog:  vi.fn(),
+  fetchSecurityLog: vi.fn(),
 }));
 
 const adminUser = { id: 1, email: 'admin@sru.edu', username: 'testadmin', createdAt: '2026-10-05T00:00:00Z', admin: true };
@@ -361,5 +361,90 @@ describe('AdminPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain("Couldn't build the export file");
     // the button works again so the admin can retry
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Download full log (CSV)' }).disabled).toBe(false);
+  });
+
+  describe('security log', () => {
+    const failedLogin = {
+      time: '2026-11-28T12:05:00Z', event: 'login', outcome: 'failure' as const,
+      user: '-', ip: '192.0.2.1', detail: 'wrong password',
+    };
+    const signUp = {
+      time: '2026-11-28T12:00:00Z', event: 'register', outcome: 'success' as const,
+      user: '7', ip: '192.0.2.2', detail: '-',
+    };
+
+    function securityLog() {
+      return screen.getByRole('region', { name: 'Security log' });
+    }
+
+    it('lists events with friendly names and marks failures', async () => {
+      vi.mocked(fetchSecurityLog).mockResolvedValue([failedLogin, signUp]);
+      renderPage();
+      const section = await screen.findByRole('region', { name: 'Security log' });
+      expect(await within(section).findByText('wrong password')).toBeTruthy();
+      expect(within(section).getByText('Log in')).toBeTruthy();
+      expect(within(section).getByText('Sign up')).toBeTruthy();
+      expect(within(section).getByText('Failed')).toBeTruthy();
+      expect(within(section).getByText('OK')).toBeTruthy();
+      expect(within(section).getByText('192.0.2.1')).toBeTruthy();
+      // "-" means no detail, so the cell stays empty instead of showing a dash
+      const signUpRow = within(section).getByText('Sign up').closest('tr')!;
+      expect(signUpRow.lastElementChild!.textContent).toBe('');
+    });
+
+    it('shows event names it does not know as they are written', async () => {
+      vi.mocked(fetchSecurityLog).mockResolvedValue([{ ...signUp, event: 'quiz_answer' }]);
+      renderPage();
+      expect(await within(await screen.findByRole('region', { name: 'Security log' })).findByText('quiz_answer')).toBeTruthy();
+    });
+
+    it('can show only failures', async () => {
+      vi.mocked(fetchSecurityLog).mockResolvedValue([failedLogin, signUp]);
+      renderPage();
+      await within(await screen.findByRole('region', { name: 'Security log' })).findByText('Sign up');
+      fireEvent.click(within(securityLog()).getByRole('checkbox', { name: 'Failures only' }));
+      expect(within(securityLog()).queryByText('Sign up')).toBeNull();
+      expect(within(securityLog()).getByText('Log in')).toBeTruthy();
+    });
+
+    it('says so when there are no failures', async () => {
+      vi.mocked(fetchSecurityLog).mockResolvedValue([signUp]);
+      renderPage();
+      await within(await screen.findByRole('region', { name: 'Security log' })).findByText('Sign up');
+      fireEvent.click(within(securityLog()).getByRole('checkbox', { name: 'Failures only' }));
+      expect(within(securityLog()).getByText('No failures logged.')).toBeTruthy();
+    });
+
+    it('says when nothing has been logged yet', async () => {
+      renderPage();
+      expect(await within(await screen.findByRole('region', { name: 'Security log' })).findByText('Nothing logged yet.')).toBeTruthy();
+    });
+
+    it('loads the newest events again on Refresh', async () => {
+      renderPage();
+      const section = await screen.findByRole('region', { name: 'Security log' });
+      await within(section).findByText('Nothing logged yet.');
+      vi.mocked(fetchSecurityLog).mockResolvedValue([failedLogin]);
+      fireEvent.click(within(section).getByRole('button', { name: 'Refresh' }));
+      expect(await within(section).findByText('wrong password')).toBeTruthy();
+      expect(fetchSecurityLog).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the error when Refresh fails', async () => {
+      renderPage();
+      const section = await screen.findByRole('region', { name: 'Security log' });
+      await within(section).findByText('Nothing logged yet.');
+      vi.mocked(fetchSecurityLog).mockRejectedValue(new ApiError(500, 'Something went wrong on our end.'));
+      fireEvent.click(within(section).getByRole('button', { name: 'Refresh' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong on our end.');
+    });
+
+    it('shows logged text as plain text, never as HTML', async () => {
+      // details can come from users (e.g. a blocked request's Origin header)
+      vi.mocked(fetchSecurityLog).mockResolvedValue([{ ...failedLogin, detail: '<img src=x onerror=alert(1)>' }]);
+      const { container } = renderPage();
+      expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeTruthy();
+      expect(container.querySelector('img[src="x"]')).toBeNull();
+    });
   });
 });

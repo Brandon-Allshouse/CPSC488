@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  */
 public class AuthController {
 
-    // Input rules. These are mirrored by CHECK constraints in the database (V2 migration)
+    // Input rules. These are mirrored by CHECK constraints in the database (V1__schema.sql)
     // and by frontend/src/validation.ts; the backend is the source of truth.
     private static final int MAX_EMAIL = 254;
     private static final Pattern EMAIL = Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
@@ -234,7 +234,7 @@ public class AuthController {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** Expects an already normalized email. Same rule as the V2 migration and validation.ts. */
+    /** Expects an already normalized email. Same rule as users_email_format in V1__schema.sql and validation.ts. */
     static boolean isValidEmail(String email) {
         return email.length() <= MAX_EMAIL && EMAIL.matcher(email).matches();
     }

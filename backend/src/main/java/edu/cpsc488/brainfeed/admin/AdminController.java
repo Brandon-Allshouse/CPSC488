@@ -185,7 +185,7 @@ public class AdminController {
         admin(ctx);
         ctx.json(Map.of("actions", admins.recentActions(SEARCH_LIMIT)));
     }
-    
+
     /**
      * GET /api/admin/security-log?limit=100 — the newest entries of the security log file
      * (logins, failed logins, admin actions, denied admin access), newest first.

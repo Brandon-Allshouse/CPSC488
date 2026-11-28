@@ -161,7 +161,9 @@ services:
     image: maven:3.9.15-eclipse-temurin-25
     profiles: ["test"]
     working_dir: /app
-    command: mvn -B test
+    # "clean" first: backend/target is shared with your machine, and a stale copy of a deleted or
+    # renamed migration there would make Flyway see two files with the same version.
+    command: mvn -B clean test
     environment:
       # Only used by the security-scan profile (see .env.example).
       NVD_API_KEY: ${NVD_API_KEY:-}
