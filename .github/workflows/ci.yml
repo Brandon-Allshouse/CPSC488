@@ -1,4 +1,4 @@
-# Builds, tests and scans every push and PR (NIST SSDF PW.7, PW.8, RV.1).
+# Builds, tests and scans every push to main and every PR (NIST SSDF PW.7, PW.8, RV.1).
 name: CI
 
 on:

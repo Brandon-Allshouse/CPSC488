@@ -1,6 +1,7 @@
 # Study notebook
 
 The notebook lives inside **Profile → Your videos → Saved**, alongside the existing playlists.
+**Study notebook** in the Profile menu or the feed's left column opens that page scrolled to it.
 Choose **Study notebook** from a video's bookmark menu to add it. Use the pencil beside its title
 to write your own study notes. Playlists continue to organize videos independently.
 
@@ -56,7 +57,11 @@ from before 2026-11-28 must be reset once; see "Database migrations" in the READ
 Controller tests make real HTTP/JSON requests against a repository test double. They test login
 requirements, input rules and controller ownership behavior. The repositories' SQL (owner checks,
 the 500-video limit under parallel saves, notes cascading with their video) is tested against a
-real PostgreSQL in `saved/SavedRepositoriesTest.java` (see "Writing tests" in the README).
+real PostgreSQL in `saved/SavedRepositoriesTest.java` (see [testing.md](testing.md)). The
+notebook routes are also in `AccessControlTest`, which checks that guests get 401.
+
+Learning progress (Your videos → Learning progress) builds on the notebook: its rules and
+endpoints are under "Learning progress" in [api.md](api.md#learning-progress).
 
 Verify the complete flow in the running app:
 

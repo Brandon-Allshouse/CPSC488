@@ -6,7 +6,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-// Tests the input checks in PlaylistController. The endpoints themselves need a database.
+// Tests the input checks in PlaylistController, without a database. The SQL is tested in
+// PlaylistRepositoryTest.
 class PlaylistControllerTest {
 
     private static void assertBadRequest(Runnable code) {

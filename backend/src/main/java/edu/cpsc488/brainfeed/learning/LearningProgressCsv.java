@@ -7,7 +7,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** A bounded, UTF-8 download of the session owner's whole notebook, independent of UI filters. */
+/** The user's whole Study notebook as a UTF-8 CSV, whatever filters the page has on. */
 public final class LearningProgressCsv {
 
     static final List<String> HEADER = List.of("Video ID", "Title", "Creator", "Status",
@@ -27,7 +27,7 @@ public final class LearningProgressCsv {
         return bytes.toByteArray();
     }
 
-    /** Writer-based file output also makes quoting, Unicode and failed writes independently testable. */
+    /** Takes a Writer so tests can check quoting, Unicode and a failing write without a real file. */
     static void write(Writer writer, LearningProgressService.Snapshot snapshot) throws IOException {
         writer.write('\ufeff'); // Makes Excel recognize the UTF-8 encoding.
         writeRow(writer, HEADER);
@@ -51,7 +51,10 @@ public final class LearningProgressCsv {
         writer.write("\r\n");
     }
 
-    /** Quotes commas/newlines and blocks spreadsheet formulas, including after leading whitespace. */
+    /**
+     * Every cell is quoted. One starting with = + - @ (even after spaces) or a tab or line break
+     * gets a leading apostrophe, so spreadsheets don't run it as a formula (OWASP CSV injection).
+     */
     static String cell(String value) {
         String safe = value == null ? "" : value;
         String leading = safe.stripLeading();

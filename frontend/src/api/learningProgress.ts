@@ -44,7 +44,10 @@ export function markLearningReviewed(youtubeId: string): Promise<void> {
   return request<void>(`/api/me/learning-progress/${encodeURIComponent(youtubeId)}/review`, { method: 'POST' });
 }
 
-/** Downloads an authenticated file; unlike request(), success is CSV rather than JSON. */
+/**
+ * Downloads the notebook's progress as a CSV file. Can't use request() because the answer is a
+ * file, not JSON, but errors still come back as {"error": "..."} and become an ApiError.
+ */
 export async function downloadLearningProgress(): Promise<void> {
   let response: Response;
   try {

@@ -15,8 +15,9 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Endpoints behind the admin page: ban and unban users and videos, search for them, and see the
- * log of what admins did. The request and response shapes are in the README's "Admin API" table.
+ * Endpoints behind the admin page: ban and unban users and videos, search for them, remove
+ * AI-added topics, and read the admin action log and the security log. The request and response
+ * shapes are in the README's "Admin API" table.
  *
  * <p>Every route under /api/admin/ goes through {@link #requireAdmin} first, including any added
  * later, so a new admin endpoint can't accidentally be left open. The admin flag is re-read from

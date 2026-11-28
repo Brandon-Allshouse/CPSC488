@@ -134,7 +134,7 @@ public class OllamaClient implements Llm {
             throw new IOException("Ollama sent back something that isn't JSON (HTTP " + response.statusCode() + ")");
         }
         if (response.statusCode() != 200) {
-            // e.g. 404 "model 'qwen3:4b' not found" while ollama-pull is still downloading it
+            // e.g. 404 "model 'gemma4:e4b' not found" while ollama-pull is still downloading it
             throw new IOException("Ollama returned HTTP " + response.statusCode() + " (" + errorMessage(body) + ")");
         }
         return body;

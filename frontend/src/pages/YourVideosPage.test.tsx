@@ -7,12 +7,14 @@ import type { Playlist } from '../api/playlists';
 import { fetchSavedVideos } from '../api/savedVideos';
 import { fetchStudyNotes } from '../api/studyNotes';
 import { fetchLearningProgress } from '../api/learningProgress';
+import { fetchMissedQuestions } from '../api/missedQuestions';
 import YourVideosPage from './YourVideosPage';
 
 vi.mock('../api/feed', () => ({ fetchMyVideoFeedback: vi.fn() }));
 vi.mock('../api/savedVideos', () => ({ fetchSavedVideos: vi.fn() }));
 vi.mock('../api/studyNotes', () => ({ fetchStudyNotes: vi.fn(), saveStudyNote: vi.fn() }));
 vi.mock('../api/learningProgress', () => ({ fetchLearningProgress: vi.fn(), setLearningStatus: vi.fn(), markLearningReviewed: vi.fn(), downloadLearningProgress: vi.fn() }));
+vi.mock('../api/missedQuestions', () => ({ fetchMissedQuestions: vi.fn(), retryMissedQuestion: vi.fn() }));
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
@@ -48,6 +50,7 @@ beforeEach(() => {
   vi.mocked(fetchSavedVideos).mockReset().mockResolvedValue([]);
   vi.mocked(fetchStudyNotes).mockReset().mockResolvedValue([]);
   vi.mocked(fetchLearningProgress).mockReset().mockResolvedValue({ items: [], summary: { total: 0, planned: 0, inProgress: 0, completed: 0, dueForReview: 0, completionPercent: 0 }, reviewIntervalDays: 7 });
+  vi.mocked(fetchMissedQuestions).mockReset().mockResolvedValue({ total: 0, topics: [] });
   handlers.onRemoveNotebookVideo.mockReset().mockResolvedValue(undefined);
   handlers.onCreatePlaylist.mockResolvedValue(undefined);
   handlers.onDeletePlaylist.mockResolvedValue(undefined);
@@ -60,13 +63,14 @@ afterEach(() => {
 });
 
 describe('YourVideosPage', () => {
-  it('shows four tabs for a signed-in user and starts on Saved', async () => {
+  it('shows five tabs for a signed-in user and starts on Saved', async () => {
     vi.mocked(fetchMyVideoFeedback).mockResolvedValue({ likedVideos: [], dislikedVideos: [] });
     renderPage();
 
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\s*\(\d+\)/, ''))).toEqual([
       'Saved',
       'Learning progress',
+      'Review',
       'Liked',
       'Disliked',
     ]);
@@ -87,6 +91,29 @@ describe('YourVideosPage', () => {
     renderPage(null);
     expect(screen.queryByRole('tab', { name: 'Learning progress' })).toBeNull();
     expect(fetchLearningProgress).not.toHaveBeenCalled();
+  });
+
+  it('loads missed questions only once the Review tab is opened', async () => {
+    renderPage();
+    expect(fetchMissedQuestions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+    expect(await screen.findByText(/Nothing to review/)).toBeTruthy();
+    expect(fetchMissedQuestions).toHaveBeenCalledOnce();
+  });
+
+  it('reloads missed questions when a different account signs in', async () => {
+    const { rerender } = renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+    await screen.findByText(/Nothing to review/);
+    const otherUser = { ...testUser, id: 2, email: 'test2@sru.edu', username: 'testuser2' };
+    rerender(<YourVideosPage user={otherUser} {...handlers} playlists={testPlaylists} />);
+    await waitFor(() => expect(fetchMissedQuestions).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not offer the Review tab to guests', () => {
+    renderPage(null);
+    expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull();
+    expect(fetchMissedQuestions).not.toHaveBeenCalled();
   });
 
   // ---- Saved (playlists) ----

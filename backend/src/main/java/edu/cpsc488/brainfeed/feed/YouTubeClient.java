@@ -35,7 +35,7 @@ public class YouTubeClient {
     static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     static final int MAX_TITLE = 300;
     static final int MAX_CHANNEL = 200;
-    // YouTube allows 5,000; StudyPrompt only uses the first 2,000
+    // YouTube allows 5,000; StudyPrompt cuts it down much further before it reaches the LLM
     static final int MAX_DESCRIPTION = 5000;
 
     private final String apiKey;

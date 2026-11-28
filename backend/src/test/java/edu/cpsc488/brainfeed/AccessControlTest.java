@@ -21,6 +21,8 @@ import edu.cpsc488.brainfeed.learning.LearningProgressRepository;
 import edu.cpsc488.brainfeed.learning.LearningProgressService;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
+import edu.cpsc488.brainfeed.review.MissedQuestionController;
+import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
 import edu.cpsc488.brainfeed.saved.SavedVideoController;
 import edu.cpsc488.brainfeed.saved.SavedVideoRepository;
 import edu.cpsc488.brainfeed.saved.StudyNoteController;
@@ -68,6 +70,8 @@ class AccessControlTest {
             new String[]{"GET", "/api/me/learning-progress/export", null},
             new String[]{"PUT", "/api/me/learning-progress/video000001", "{\"status\":\"completed\"}"},
             new String[]{"POST", "/api/me/learning-progress/video000001/review", null},
+            new String[]{"GET", "/api/me/missed-questions", null},
+            new String[]{"POST", "/api/me/missed-questions/video000001/answers", "{\"question\":0,\"choice\":1}"},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(
@@ -109,6 +113,7 @@ class AccessControlTest {
                     new LearningProgressService(new LearningProgressRepository(data)), auth).register(routes);
             AiTopicRepository aiTopics = new AiTopicRepository(data);
             new LeaderboardController(new LeaderboardRepository(data), auth).register(routes);
+            new MissedQuestionController(new MissedQuestionRepository(data), auth).register(routes);
             new TopicFinderController(new TopicFinder(aiTopics), new TopicReviewer(aiTopics, null, Runnable::run),
                     ids -> false, auth).register(routes);
         });

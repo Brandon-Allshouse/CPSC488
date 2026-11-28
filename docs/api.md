@@ -1,0 +1,251 @@
+# API reference
+
+Every endpoint the backend serves, with request and response shapes. The package map in
+[architecture.md](architecture.md#backend-packages) says which controller handles each area.
+
+## Rules for every endpoint
+
+- Request and response bodies are JSON. Errors look like `{ "error": "message safe to show the user" }`;
+  anything unexpected is a generic `500` with no details.
+- Every POST, PUT, PATCH and DELETE must send `Content-Type: application/json`, even with no body
+  (`415` otherwise), and an `Origin` header, if present, must be in `ALLOWED_ORIGINS` (`403`
+  otherwise). The frontend's `request()` in `api/client.ts` handles this.
+- Bodies are at most 16 KB, and unknown JSON fields are a `400`.
+- `/api/me/...` routes need a login (`401` otherwise) and always act on the user from the session
+  cookie. `/api/admin/...` routes also need an admin (`403` otherwise).
+- `GET /api/health` returns `{ "status": "ok" }`.
+
+When you add a route, add it here and, for `/api/me` and `/api/admin`, to `AccessControlTest`
+(see [testing.md](testing.md#the-accesscontroltest-rule)).
+
+## Auth API
+
+| Method | Path                 | Body                            | Success response                                   |
+|--------|----------------------|---------------------------------|----------------------------------------------------|
+| POST   | `/api/auth/register` | `{ email, username, password }` | `201 { user }`, and logs in (sets session cookie)  |
+| POST   | `/api/auth/login`    | `{ email, password }`           | `200 { user }`, and sets session cookie            |
+| POST   | `/api/auth/logout`   | none                            | `204`, and ends the session                        |
+| GET    | `/api/auth/me`       | none                            | `200 { user }`, or `401` if not logged in          |
+
+`user` is `{ id, email, username, createdAt, admin }`. Other error codes: `400` invalid input, `403`
+account banned (login only, and only after the right password), `409` email or username taken, `429`
+too many attempts. The session cookie is `brainfeed_session` locally and `__Host-brainfeed_session`
+with `COOKIE_SECURE=true`.
+
+## Feed API
+
+| Method | Path                | Body / query                       | Success response                                         |
+|--------|---------------------|------------------------------------|----------------------------------------------------------|
+| GET    | `/api/topics`       | none                               | `200 { topics: [{ id, name, parentId, ai }] }`           |
+| GET    | `/api/me/interests` | none (login required)              | `200 { topicIds }`, empty if none picked yet             |
+| PUT    | `/api/me/interests` | `{ topicIds }` (login required)    | `200 { topicIds }`; replaces all of the user's interests |
+| GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
+| PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice |
+| DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
+| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`      | `200 { videos, nextPage, fetching }`; see below         |
+
+Topics come in two levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2) has its
+subject's id. Asking for a subject's id in `/api/feed` or saving it as an interest includes all
+of its sub-subjects. The list comes back with subjects first (A to Z), then sub-subjects in the
+order they're usually learned. `ai` is true for topics a user added by typing them (see
+"Topic finder API"). To add a seeded topic, insert a row in a new migration (the starting list is
+in `V1__schema.sql`).
+
+The topic list and feed are public, so guests can use them; guests' interests stay in the browser.
+`nextPage` is null at the end. `fetching` is true when some of the topics have never been searched
+and that search is happening now, so ask for page 0 again in a few seconds.
+A `video` is `{ youtubeId, title, channelTitle, topicId, publishedAt }`. Pages hold 10 videos. The
+feed comes in a shuffled order, and the same `seed` always gives the same order, so keep it while
+scrolling. Videos are served from our database (each topic is re-searched about once a week by
+`FeedRefresher`, see [architecture.md](architecture.md#youtube-quota)), so browsing never spends
+YouTube search quota. Serving a page also lines up AI summaries for its first 5 videos in the
+background (see [ai-features.md](ai-features.md#when-it-runs)). Video feedback requires a signed-in account and is private
+to that account. The feedback endpoint returns saved videos as `{ youtubeId, title, creator }`;
+guests are asked to log in before voting.
+
+## Watch history API
+
+A video goes into the history when the user presses its play button. Scrolling past it doesn't
+count. Each user keeps their newest 25: watching a video again moves it back to the top, and older
+ones are deleted. The history is private (admins can't see it either), is deleted with the account,
+and loses a video if an admin bans it. All endpoints need a login and answer `401` otherwise.
+
+| Method | Path                                  | Body | Success response                                                         |
+|--------|---------------------------------------|------|--------------------------------------------------------------------------|
+| GET    | `/api/me/watch-history`               | none | `200 { videos: [{ youtubeId, title, creator, watchedAt }], limit: 25 }`, newest first |
+| PUT    | `/api/me/watch-history/{youtubeId}`   | none | `204`; records a play. `404` if the video isn't in our database          |
+| DELETE | `/api/me/watch-history/{youtubeId}`   | none | `204`; removes one video. `404` if it wasn't in the history              |
+| DELETE | `/api/me/watch-history`               | none | `204`; clears the whole history                                          |
+
+## Playlists API
+
+Saved videos live in playlists. Every user has a "Watch later" playlist, made automatically the
+first time their playlists are loaded, which can't be deleted or renamed. On top of that they can
+make up to 50 playlists of their own, each holding up to 500 videos. Playlists are private: all
+endpoints need a login (`401` otherwise), the user always comes from the session cookie, and a
+playlist id that belongs to someone else gets the same `404` as one that doesn't exist.
+
+| Method | Path                                          | Body       | Success response                                                       |
+|--------|-----------------------------------------------|------------|------------------------------------------------------------------------|
+| GET    | `/api/me/playlists`                           | none       | `200 { playlists }`, Watch later first, then A to Z                    |
+| POST   | `/api/me/playlists`                           | `{ name }` | `201 { playlist }`. `409` if the name is taken or they already have 50 |
+| DELETE | `/api/me/playlists/{id}`                      | none       | `204`. `404` if it isn't theirs, or it's Watch later                   |
+| PUT    | `/api/me/playlists/{id}/videos/{youtubeId}`   | none       | `204`; adding one that's already there is fine. `400` if the video isn't in our database, `404` if the playlist isn't theirs, `409` if it's full |
+| DELETE | `/api/me/playlists/{id}/videos/{youtubeId}`   | none       | `204`. `404` if the playlist isn't theirs                              |
+
+A `playlist` is `{ id, name, watchLater, videos }`, and its `videos` are `{ youtubeId, title, creator }`,
+newest-saved first. Names are trimmed and must be 1-50 characters on one line; "Watch later" is
+reserved, and names are compared ignoring case ("Math" and "math" are the same). Deleting a playlist
+doesn't touch the videos themselves, and a video an admin bans disappears from every playlist.
+
+## Study notebook API
+
+The Study notebook is a private list of saved videos with a personal note on each, separate from
+playlists (a video can be in both). All endpoints need a login (`401` otherwise) and the user
+always comes from the session cookie. Each user can keep up to 500 notebook videos. More detail
+and manual test steps are in [StudyNotebook.md](StudyNotebook.md).
+
+| Method | Path                                  | Body       | Success response                                                       |
+|--------|---------------------------------------|------------|------------------------------------------------------------------------|
+| GET    | `/api/me/saved-videos`                | none       | `200 { videos }`, newest-saved first                                   |
+| POST   | `/api/me/saved-videos/{youtubeId}`    | none       | `204`; saving one that's already there is fine. `404` if the video isn't in our database, `409` if the notebook is full |
+| DELETE | `/api/me/saved-videos/{youtubeId}`    | none       | `204`; also deletes that video's note                                  |
+| GET    | `/api/me/study-notes`                 | none       | `200 { notes: [{ youtubeId, note, updatedAt }] }`, newest edit first   |
+| PUT    | `/api/me/study-notes/{youtubeId}`     | `{ note }` | `200 { note }`; an empty note clears the text. `400` if over 2,000 characters, `404` if the video isn't in their notebook |
+
+### Learning progress
+
+Each notebook video has a status the user sets themselves: `planned` (the default, including for
+videos saved before this existed), `in_progress` or `completed`. Playing a video or answering its
+quiz doesn't change it. Same login rules as above; code in `backend/.../learning/` and
+`frontend/src/components/LearningProgressPanel.tsx`.
+
+- Completed videos are due for review 7 days after completion or the last review
+  (`LearningProgressService.REVIEW_INTERVAL_DAYS`). All dates come from the database clock.
+- Setting `completed` again keeps the existing dates. Moving back to `planned` or `in_progress`
+  clears the completion and review dates.
+- `summary` is `{ total, planned, inProgress, completed, dueForReview, completionPercent }` for the
+  whole notebook. Each item is `{ progress: { youtubeId, title, creator, status, completedAt,
+  reviewedAt, updatedAt }, reviewDueAt, dueForReview }`.
+- Removing a video from the notebook deletes its progress.
+
+| Method | Path                                           | Body         | Success response                                                |
+|--------|------------------------------------------------|--------------|-----------------------------------------------------------------|
+| GET    | `/api/me/learning-progress`                    | none         | `200 { items, summary, reviewIntervalDays }`, due reviews first |
+| PUT    | `/api/me/learning-progress/{youtubeId}`        | `{ status }` | `204`; `planned`, `in_progress` or `completed`. `404` if the video isn't in their notebook |
+| POST   | `/api/me/learning-progress/{youtubeId}/review` | none         | `204`; `404` unless it's a completed video in their notebook    |
+| GET    | `/api/me/learning-progress/export`             | none         | `200` CSV download of the whole plan (`brainfeed-learning-progress.csv`) |
+
+## Study API
+
+A video's summary and quiz. Public like the feed, so guests get them too.
+
+| Method | Path                              | Body | Success response |
+|--------|-----------------------------------|------|------------------|
+| GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions? }`. `400` for an invalid id, `404` if the video isn't in our database |
+| POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist, or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
+| GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you } }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `429` past 30 a minute per IP |
+
+`status` is one of:
+
+- `ready`: `summary` (a string) and `questions` (1-3 of `{ question, options }`, where `options`
+  has 4 strings) are included. The right answer and explanation only come back from `answers`.
+- `pending`: it's being written. The first request for a video starts this. Ask again in a few seconds.
+- `busy`: 20 videos are already waiting. Ask again in a minute.
+- `unavailable`: Ollama is off or down, the daily limit is used up, or the model failed on this
+  video recently.
+
+All of it was written by the LLM, so the frontend shows it as plain text only.
+
+### How scoring works
+
+- Answers are checked in the backend against the saved quiz (`StudyController`), never in the
+  browser, so the answer key isn't in the page before you answer.
+- Only your **first** answer to each question counts. A right first answer is worth 10 points
+  (`QuizAttemptRepository.POINTS_PER_CORRECT_ANSWER`); a wrong one is worth 0 and can't be fixed by
+  retaking. Retakes still say whether you were right. A unique constraint in `quiz_attempts`
+  (`V1__schema.sql`) enforces this, even for answers sent at the same moment.
+- Guests can check answers but earn nothing and nothing is saved.
+- **Streak:** days in a row (UTC) with at least one right first answer. Answering again the same
+  day keeps it, the next day adds one, and missing a day starts it over. The board shows 0 once a
+  day has been missed.
+- **This week** is from Monday 00:00 UTC; **all time** is everything.
+- **Ranks** use standard competition ranking: equal points share a rank and the next one skips
+  (1, 2, 2, 4), listed by username within a tie. Only people with points are ranked, and banned
+  users are left out.
+- **Banned videos:** banning a video deletes its quiz, but the points people already earned on it
+  stay (they answered in good faith). Their answers are detached from the video, so if it's ever
+  unbanned and gets a new quiz, those new questions can be answered again.
+- The board shows usernames only, never emails, ids or IPs. Deleting an account deletes its scores.
+
+## Missed questions API
+
+"Review what you missed": the quiz questions you got wrong on your first answer, grouped by topic,
+to try again (`review/MissedQuestionController`). Both endpoints need a login (`401` otherwise) and
+the user always comes from the session cookie. Retries are checked on the server like first
+answers, but they **never earn points** and never change `quiz_attempts`, streaks or the
+leaderboard. A right retry clears the question for good; a wrong one leaves it on the list.
+
+| Method | Path | Body | Success response |
+|--------|------|------|------------------|
+| GET    | `/api/me/missed-questions` | none | `200 { total, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt }] }] }`. `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned. Never includes the answer or explanation |
+| POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared }` (`cleared` equals `correct`). `400` for a bad id or anything but whole numbers 0-2 / 0-3 (unknown fields too); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
+
+Misses are read straight from `quiz_attempts`; only the clears are stored, in
+`missed_question_clears`. When several right retries for one question arrive at once, one gets
+`200` and the rest `404`, which is why the Review tab allows one retry at a time.
+
+## Topic finder API
+
+The "Type a topic" box on the interests page. Needs a login (`401` otherwise). Nothing here waits
+on the LLM.
+
+| Method | Path             | Body                   | Success response |
+|--------|------------------|------------------------|------------------|
+| POST   | `/api/me/topics` | `{ name, asTyped? }`   | `201 { topic, created: true, similar: false }` when it was just added, `200 { topic, created: false, similar }` when we had it. Either way the user now follows it. `400` for a name that breaks the rules below. `409` if the name is blocked (denylist, or removed by an admin or the AI review), the catalog is full, or the user follows 200 topics already. `429` past 60 requests an hour per account (120 per IP), 10 new topics a day per account, or 200 a day overall |
+
+`topic` is `{ id, name, parentId, ai }`. How a name is looked up (`TopicMatcher`): the same name
+ignoring case, spacing and punctuation ("Pre Algebra" is Pre-Algebra), then singular or plural
+("black hole"), then a small typo (an edit distance of 1 for 5-8 characters, 2 from 9 on, none for
+4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A typo
+match comes back with `similar: true`; send the same name with `asTyped: true` to skip typo
+matching and add it as typed. A new topic goes under a quick guess at its subject
+(`SubjectGuesser`), or under **Explore** (seeded in `V1__schema.sql`). Its videos are fetched right
+away (see [architecture.md](architecture.md#youtube-quota)), and it's queued for the AI review,
+which may move it, give it a better YouTube search, or remove it and block its name (see
+[ai-features.md](ai-features.md#typed-topics-and-the-ai-review)).
+
+Names are cleaned (Unicode NFKC, invisible characters removed, spaces collapsed, lowercase words
+title-cased, so "black holes" becomes "Black Holes" and "AP biology" becomes "AP Biology") and
+must then be 1-3 words and 2-40 characters of letters, digits, spaces and `& + ' - . #`, start
+with a letter or digit, and have at least one letter. They're unique ignoring case. There can be
+at most 40 subjects and 2,000 topics. Topics users added that nobody follows aren't refreshed from
+YouTube, so they can't use up the quota.
+
+## Admin API
+
+Every `/api/admin/` endpoint answers `401` if not logged in and `403` if the user isn't an admin.
+
+| Method | Path                                    | Body / query      | Success response                                                     |
+|--------|-----------------------------------------|-------------------|----------------------------------------------------------------------|
+| GET    | `/api/admin/stats`                      | none              | `200 { users, bannedUsers, admins, videos, bannedVideos }`           |
+| GET    | `/api/admin/users`                      | `?q=text`         | `200 { users }`, up to 50 matching username, email or IP address, newest first |
+| PUT    | `/api/admin/users/{id}/ban`             | `{ reason }`      | `204`; bans and logs them out everywhere. `400` for yourself or an admin |
+| DELETE | `/api/admin/users/{id}/ban`             | none              | `204`; `404` if they weren't banned                                  |
+| GET    | `/api/admin/videos`                     | `?q=text`         | `200 { videos }`, up to 50 matching title, channel or id             |
+| GET    | `/api/admin/banned-videos`              | none              | `200 { videos }`, the 200 newest bans                                |
+| PUT    | `/api/admin/banned-videos/{youtubeId}`  | `{ reason }`      | `204`; removes it from the feed and everyone's liked lists for good  |
+| DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
+| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent bans, unbans and topic removals, with the admin's IP. Removals by the AI review have no admin or IP |
+| GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
+| GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is 1-500 (default 100); anything else is a `400` |
+| GET    | `/api/admin/topics`                     | none              | `200 { topics }`, the 200 newest AI-added topics: `{ id, name, subject, addedBy, createdAt, picks }` |
+| DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
+
+A user in `users` is `{ id, username, email, createdAt, admin, bannedAt, banReason, signupIp,
+lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged in has no login
+IP), and they're never included in any non-admin response. A reason (1-200 characters, one line) is
+required for every ban. Banning a video works for any YouTube id, even one the feed hasn't fetched
+yet.
+
+There is no endpoint that makes someone an admin; see "Admin accounts" in the [README](../README.md#admin-accounts).

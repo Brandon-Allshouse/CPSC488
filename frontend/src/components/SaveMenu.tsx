@@ -9,18 +9,19 @@ interface Props {
   youtubeId: string;
   /** Used for the menu's id, so each video card's menu is separate. */
   idPrefix: string;
-  /** The private study collection uses its existing saved-video API. */
+  /** The Study notebook (api/savedVideos.ts). Left out, the menu shows playlists only. */
   notebook?: {
     saved: boolean;
     onToggle: () => void | Promise<void>;
   };
-  /** Supply all three playlist props to show the existing playlist controls. */
+  /** The playlist part of the menu only shows when all three playlist props are given. */
   playlists?: Playlist[];
   onToggle?: (playlistId: number, save: boolean) => Promise<void>;
   onCreate?: (name: string) => Promise<void>;
 }
 
-// One bookmark opens both destinations. The notebook and playlists keep separate storage.
+// The bookmark menu on a video card: one button for both the Study notebook and playlists. They're
+// separate lists on the backend, so saving to one doesn't touch the other.
 export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onToggle, onCreate }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,7 +65,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
   }, [open]);
 
   async function run(action: () => void | Promise<void>, success: string) {
-    // A ref also blocks a second event before React has rendered disabled controls.
+    // A ref as well as busy: a double click lands before React has re-rendered the boxes disabled.
     if (pendingRef.current) return;
     pendingRef.current = true;
     setBusy(true);
@@ -164,7 +165,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
                           disabled={busy}
                           onChange={() => void run(() => playlistActions.onToggle(playlist.id, !checked), 'Playlist updated.')}
                         />
-                        {/* Playlist names remain plain text, including user-entered HTML. */}
+                        {/* Users type playlist names: plain JSX text only, so HTML in one stays text. */}
                         <span className="truncate">{playlist.name}</span>
                       </label>
                     </li>

@@ -16,8 +16,9 @@ import java.sql.Statement;
  * whether a query only returns your own rows or a limit holds under parallel requests, so these
  * run against Postgres with every migration applied.
  *
- * <p>It always uses a separate database called {@code brainfeed_test}, dropped and recreated
- * once per test run, so it can never touch the real {@code brainfeed} database. Settings come
+ * <p>It always uses a separate database ({@code brainfeed_test}, or the TEST_DB_NAME below),
+ * dropped and recreated once per test run, so it can never touch the real {@code brainfeed}
+ * database. Settings come
  * from {@code TEST_DB_URL} (server only, like {@code jdbc:postgresql://db:5432/}),
  * {@code TEST_DB_USER} and {@code TEST_DB_PASSWORD}; docker-compose.yml and CI set them. Without
  * them (e.g. running one test from an IDE) these tests are skipped, unless
@@ -26,8 +27,8 @@ import java.sql.Statement;
 public final class TestDatabase {
 
     // TEST_DB_NAME lets two test runs share one Postgres without dropping each other's database
-    // (e.g. two people, or two branches, testing at once). Letters, digits and _ only, since it
-    // goes into a DROP DATABASE statement.
+    // (e.g. two people, or two branches, testing at once). It must start with brainfeed_test and
+    // use only a-z, 0-9 and _, since it goes into a DROP DATABASE statement.
     private static final String NAME = testDatabaseName(System.getenv("TEST_DB_NAME"));
     // A made-up hash in the right format, so the users table's CHECK accepts it.
     public static final String FAKE_HASH = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$"

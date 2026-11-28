@@ -47,7 +47,6 @@ public class LoginRateLimiter {
         }
     }
 
-    /** Counts one attempt for {@code key}. */
     public void record(String key) {
         if (attempts.size() > CLEANUP_THRESHOLD) {
             cleanup();

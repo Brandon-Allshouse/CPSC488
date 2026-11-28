@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// The email and username rules from AuthController. The endpoints themselves need a database,
-// so they'll be covered by the API tests later.
+// The email and username rules from AuthController, without a database. The endpoints are tested
+// over real HTTP in AuthApiTest.
 class AuthInputTest {
 
     @Test

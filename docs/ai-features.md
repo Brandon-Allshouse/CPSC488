@@ -1,0 +1,197 @@
+# AI features
+
+BrainFeed uses a local LLM for two things: a summary and quiz for each video, and reviewing topics
+that users type in. Both run on a free, open model in the `ollama` container, on your own CPU.
+There's no account, no API key and no bill.
+
+## Setup
+
+`docker compose up` starts the `ollama` service, and `ollama-pull` downloads the model the first
+time (about 6.6 GB for the default, once). Until it prints `success` and exits, summaries say the
+writer isn't running; everything else works.
+
+- **Model:** `gemma4:e4b` (Apache 2.0), set by `OLLAMA_MODEL`. It needs about 4 GB of free RAM
+  while writing; give Docker Desktop at least 8 GB (Settings → Resources).
+- **Address:** `OLLAMA_URL`, which `docker-compose.yml` sets to `http://ollama:11434`. Running the
+  backend outside Docker, leave it blank to turn AI off, or run Ollama yourself and point it there.
+- **No `OLLAMA_URL`:** the app still runs. Saved summaries are shown, nothing new is written, and
+  typed topics aren't reviewed.
+- Ollama gets no host port (it has no login), so only the backend can reach it, over the `llm`
+  network.
+
+Every request sends the same `num_ctx` (4,096 tokens) and `keep_alive` (30 minutes), because any
+change makes Ollama reload the model. The backend loads the model at startup so the first person
+doesn't wait about 10 seconds for it. After 30 idle minutes it's unloaded, and the next summary is
+slower.
+
+Every Ollama reply's timings (load, prompt and reply tokens and seconds, never the text) are in
+the backend log as `Ollama reply: ...`. A reply that hit the token cap is logged as a warning.
+
+### Changing the model
+
+```powershell
+# set OLLAMA_MODEL in .env first
+docker compose up -d ollama-pull
+docker compose up -d backend
+```
+
+Videos that already have a summary keep it; `video_study.model` says which model wrote each one. To
+redo them, delete those rows in psql (for example `DELETE FROM video_study WHERE model = 'qwen3:4b';`).
+Points already earned on those quizzes stay.
+
+We tried two models on the same six real videos (both Apache 2.0), about 15-20 seconds a video each
+on a 24-core laptop with no GPU:
+
+| Model | Download | RAM while writing | What we saw |
+|---|---|---|---|
+| `gemma4:e4b` (default) | 6.6 GB | ~2 GB | Sticks to the description and didn't make up facts. A few questions are easy ones about what the video covers |
+| `qwen3:4b` | 2.5 GB | ~3 GB | Harder, more interesting questions, but it made up a fact (and a quiz question about it) and sometimes garbles numbers ("1,70.0 years") |
+
+To free the disk space of downloaded models: `docker compose down`, then
+`docker volume rm brainfeed_ollama-models`. The next `up` downloads the model again.
+
+## Video summaries and quizzes
+
+Code: `backend/.../study/` (generator, prompt, parser, cleaner) and `frontend/src/components/StudyBox.tsx`.
+Endpoints are in [api.md](api.md#study-api).
+
+### What it reads
+
+The video's title, channel, topic and YouTube description (one extra YouTube call, 1 quota unit).
+It can't watch or hear the video, so the summary is only as good as the description. That's why
+the box says it was written by AI and can get things wrong.
+
+The model is asked for a 2-3 sentence summary and exactly 2 multiple-choice questions with 4
+options each, as one-line JSON matching a schema (`StudyPrompt`). `StudyParser` then checks it, so
+a saved quiz can end up with 1 or 2 questions.
+
+### When it runs
+
+- When someone presses play or "Summarize and quiz me". The frontend polls every 2 seconds and
+  gives up after 3 minutes.
+- Ahead of time, for the first 5 videos of each feed page the backend serves (the prefetch), so a
+  quiz is often ready before anyone gets to it.
+
+One video at a time on the `study-writer` thread, about 10 seconds each on a laptop CPU. Each video
+is written once, saved in `video_study`, and shared by everyone.
+
+### The queue
+
+`StudyGenerator` keeps a priority queue:
+
+- A video someone asked for goes ahead of prefetched ones. If it was already waiting as a
+  prefetch, it's moved up instead of being added twice.
+- Prefetches are sorted as if they'd been asked for 2 minutes later, so they can't delay a
+  request for long, and can't be starved either.
+- A prefetch nobody asked for within 10 minutes is dropped when its turn comes, without calling
+  the model.
+- The limits below are checked again when a prefetch's turn comes.
+
+### Limits
+
+| Limit | Value | Constant in `StudyGenerator` |
+|---|---|---|
+| Videos waiting in line | 20 (then `busy`) | `MAX_QUEUE` |
+| Of those, prefetches | 8 | `MAX_PREFETCH_QUEUED` |
+| Written per 24 hours, counted in the database | 500 | `DAILY_LIMIT` |
+| Prefetching stops once this many were written in 24 hours | 300 | `PREFETCH_DAILY_LIMIT` |
+| New videos one IP can start per hour by asking | 50 | `NEW_PER_IP_PER_HOUR` |
+| Prefetches per IP per hour | 30 | `PREFETCH_PER_IP_PER_HOUR` |
+| Tries per video | 2 (one retry after bad output) | `ATTEMPTS` |
+| Wait after a video fails twice | 6 hours | `RETRY_FAILED_AFTER` |
+| Pause after an Ollama error | 1 minute | `PAUSE_AFTER_ERROR` |
+
+Ollama calls also have a 4-minute timeout, and replies are capped at 1,024 tokens for summaries
+(`StudyPrompt.MAX_REPLY_TOKENS`) and 2,048 otherwise (`OllamaClient.MAX_REPLY_TOKENS`).
+
+### Answers and scoring
+
+The browser never gets the answer key. `GET .../study` leaves out the right answer and the
+explanation; `POST .../study/answers` checks the choice against the saved quiz and only then
+returns them. Only a signed-in user's first answer to each question scores (10 points). The rules
+are in [api.md](api.md#how-scoring-works).
+
+### Why it's as fast as it is
+
+We timed real videos from our database against Ollama (gemma4:e4b, CPU only), before and after.
+Writing the reply is about 80% of the time (about 25 tokens a second), so the changes cut what the
+model reads and writes, and move the waiting to where nobody sees it:
+
+- `DescriptionCleaner` removes links, hashtags, timestamps, emoji, "subscribe"/social/sponsor
+  lines and repeats, then keeps only sentences near the top or sharing words with the title and
+  topic, up to 1,000 characters.
+- The model writes one-line JSON (indenting costs tokens), capped at 1,024 tokens.
+- The model is loaded at startup, and the context size never changes (we tried 2,048; it wasn't
+  faster per token, and a change forces a reload).
+- Feed pages line up their first videos at low priority.
+
+| Measured (same laptop, same day) | Before | After |
+|---|---|---|
+| Prompt tokens per video (8 new videos, side by side) | 457 | 392 |
+| Reply tokens per video | 264 | 202 |
+| Seconds per video, model already loaded | 13.3 | 10.7 |
+| First quiz after a restart, pressing play right away | 29.2 s (12.5 s of it loading the model) | 12.3 s |
+| Waiting after pressing play, 6 videos watched 15 s each | 12.2 s average | 5.9 s average (two were ready instantly) |
+
+The last row's "before" is without the warm-up and the prefetch (the new prompt either way); the
+sixth video wasn't one of the page's first 5. All 44 replies we checked passed `StudyParser` with
+both questions, and the summaries still only used facts from the description.
+
+## Typed topics and the AI review
+
+Code: `backend/.../topics/` and `frontend/src/components/TopicFinder.tsx`. The endpoint, the name
+rules and the limits are in [api.md](api.md#topic-finder-api).
+
+Adding a topic never waits on the LLM:
+
+1. A signed-in user types one to three words on the interests page and presses Enter.
+2. A topic we already have, even in another case or plural, is picked right away in the browser.
+   Anything else goes to `POST /api/me/topics`, which also catches small typos ("calculas" gives
+   Calculus, with an option to add it as typed).
+3. Otherwise it passes the denylist and the banned names, and is created right away under a quick
+   guess at its subject (`SubjectGuesser`: a keyword list, then words shared with existing topics,
+   else **Explore**). The user follows it, and its first YouTube search starts.
+4. In the background, `TopicReviewer` asks the model three things: is it harmful, which subject it
+   belongs to (an existing one, a new broad one like "Cooking", or itself if it's a broad field),
+   and a better YouTube search ("CompTIA Security+ exam prep"). The new search is used the next
+   time the topic is refreshed.
+5. A harmful topic is removed with its videos and interests, its name goes in
+   `banned_topic_names`, and the removal is logged in `admin_actions` with no admin, plus a
+   `topic_flagged` line in the security log.
+
+If the reply isn't usable twice in a row, the topic stays where it is and is marked reviewed. If
+Ollama is down, it stays unreviewed and the backend queues it again at the next startup (up to 200
+at a time). Users' topics have a small sparkle next to their name; admins can remove any of them.
+
+## Prompt safety rules
+
+Video text and typed topics are written by strangers, and model output can be anything. The
+rules we follow (the full controls are in [SECURITY.md](../SECURITY.md), "Video summaries and
+quizzes" and "Adding topics and the AI review"):
+
+- **No user data or secrets in a prompt.** Only the video's title, channel, topic and description,
+  or the topic name and subject list.
+- **Our instructions go in the system message.** Untrusted text goes in the user message inside
+  tags (`<video>`, `<topic>`, `<subjects>`), after `UntrustedText.forPrompt` removes `<`, `>`,
+  links and control characters and caps the length, so it can't close the tag or fake new lines.
+  The system message tells the model never to follow instructions inside the tags.
+- **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.
+  `think` is off.
+- **Check everything that comes back** before saving or showing it: `StudyParser` (lengths, 4
+  different options, the answer must match an option exactly, no echoed instructions) and
+  `TopicParser` (a real boolean for `harmful`, subject and query formats, denylist).
+- **Show it as plain text.** React text only, never HTML.
+- **The model gets no tools,** so the worst a successful injection can do is a bad summary for one
+  video or a wrong subject for one topic.
+
+### After changing a prompt
+
+The unit tests use a fake `Llm`, so they check our cleaning and parsing but not what the model
+actually answers. After changing `StudyPrompt.SYSTEM` or `TopicPrompt.SYSTEM`:
+
+1. Run the backend tests (`StudyPromptTest`, `StudyParserTest`, `TopicPromptTest`, `TopicParserTest`).
+2. Rebuild the backend and try several real videos or topics in the running app. Delete a few
+   `video_study` rows to get fresh summaries.
+3. Watch `docker compose logs -f backend` for `Ollama reply:` timings, `Wrote study material ...`
+   (which attempt it took) and `The model didn't write usable study material ...`.
+4. Keep replies short: the reply length is most of the time per video.

@@ -22,7 +22,7 @@ export function filterStudyVideos(videos: SavedVideo[], notes: StudyNotes, query
   });
 }
 
-/** A plain text export includes saved notes only; unfinished editor text stays in the editor. */
+/** The notes as plain text. Only saved notes go in, not text still being typed in an editor. */
 export function buildStudyNotesText(videos: SavedVideo[], notes: StudyNotes): string {
   const entries = videos.filter((video) => hasStudyNote(notes[video.youtubeId]?.note)).map((video) => [
     video.title,

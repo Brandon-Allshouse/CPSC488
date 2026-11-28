@@ -18,7 +18,6 @@ public class ApiException extends RuntimeException {
         this.status = status;
     }
 
-    /** The HTTP status code to send. */
     public int status() {
         return status;
     }

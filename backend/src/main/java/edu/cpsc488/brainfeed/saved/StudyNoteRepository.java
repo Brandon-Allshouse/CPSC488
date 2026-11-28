@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Every query is scoped to the user id supplied by the session. */
+/** Reads and writes the {@code study_notes} table. Every query is limited to one user's rows. */
 public class StudyNoteRepository {
     private final DataSource dataSource;
 
@@ -38,7 +38,10 @@ public class StudyNoteRepository {
         }
     }
 
-    /** Empty notes clear the user's text. Missing notebook entries return empty, including other users' entries. */
+    /**
+     * Saves the note (an empty one clears it). Only works for a video in this user's notebook,
+     * so the result is empty for any other id, including one another user saved.
+     */
     public Optional<StudyNote> save(long userId, String youtubeId, String note) {
         String sql = """
                 INSERT INTO study_notes (user_id, youtube_id, note)

@@ -23,7 +23,7 @@ interface Props {
   topicName?: string;
   saved?: boolean;
   canSave?: boolean;
-  /** The original private saved-video list, separate from playlists. */
+  /** Adds the video to the Study notebook or takes it out. The notebook is separate from playlists. */
   onToggleSaved?: (video: FeedVideo) => void | Promise<void>;
   feedback?: VideoFeedback | null;
   /** Saves a thumbs choice. Throws on failure; the card shows the message under its title. */

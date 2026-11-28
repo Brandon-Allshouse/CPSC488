@@ -55,10 +55,12 @@ class DatabaseMigrationTest {
 
     @Test
     void leavesTheOldHistoryAlone() {
+        String history = "SELECT count(*) FROM " + SCHEMA + ".flyway_schema_history";
+        long before = TestDatabase.number(history);
         assertThrows(IllegalStateException.class, () -> Database.migrate(oldDatabase));
 
         // no repair or cleanup behind the developer's back
-        assertEquals(2, TestDatabase.number("SELECT count(*) FROM " + SCHEMA + ".flyway_schema_history"));
+        assertEquals(before, TestDatabase.number(history));
         assertEquals(Database.OLD_FIRST_MIGRATION,
                 TestDatabase.text("SELECT script FROM " + SCHEMA + ".flyway_schema_history WHERE version = '1'"));
     }
