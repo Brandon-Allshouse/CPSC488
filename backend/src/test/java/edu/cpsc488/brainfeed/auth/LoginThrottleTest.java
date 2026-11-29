@@ -3,6 +3,13 @@ package edu.cpsc488.brainfeed.auth;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -95,6 +102,51 @@ class LoginThrottleTest {
         throttle.recordJunk(ATTACKER_IP);
         throttle.recordJunk(ATTACKER_IP);
         assertTrue(throttle.isBlocked(ATTACKER_IP, VICTIM));
+        assertFalse(throttle.isBlocked(VICTIM_IP, VICTIM));
+    }
+
+    @Test
+    void parallelLoginsCantAllSlipPastTheLimit() throws Exception {
+        LoginThrottle throttle = throttle();
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        AtomicInteger allowed = new AtomicInteger();
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<?>> tries = new ArrayList<>();
+            for (int i = 0; i < 50; i++) {
+                tries.add(pool.submit(() -> {
+                    go.await();
+                    if (throttle.tryStart(ATTACKER_IP, VICTIM)) {
+                        allowed.incrementAndGet();
+                    }
+                    return null;
+                }));
+            }
+            go.countDown();
+            for (Future<?> attempt : tries) {
+                attempt.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(3, allowed.get());
+        assertTrue(throttle.isBlocked(ATTACKER_IP, VICTIM));
+    }
+
+    @Test
+    void aRightPasswordGivesBackTheCountTryStartTook() {
+        LoginThrottle throttle = throttle();
+        // more right passwords than the IP limit: none of them count
+        for (int i = 0; i < 5; i++) {
+            assertTrue(throttle.tryStart(VICTIM_IP, VICTIM));
+            throttle.succeeded(VICTIM_IP, VICTIM);
+        }
+        assertFalse(throttle.isBlocked(VICTIM_IP, "other@sru.edu"));
+        // and a banned account's right password doesn't count either
+        for (int i = 0; i < 5; i++) {
+            assertTrue(throttle.tryStart(VICTIM_IP, VICTIM));
+            throttle.cancel(VICTIM_IP, VICTIM);
+        }
         assertFalse(throttle.isBlocked(VICTIM_IP, VICTIM));
     }
 

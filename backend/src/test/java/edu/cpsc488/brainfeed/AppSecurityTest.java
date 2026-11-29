@@ -3,8 +3,10 @@ package edu.cpsc488.brainfeed;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,6 +109,19 @@ class AppSecurityTest {
         String big = "{\"name\":\"" + "a".repeat(20_000) + "\"}";
         HttpResponse<String> response = server.send("POST", "/api/echo", big);
         // 413 from Jetty, or 400 when RequestBodies turns the unreadable body into its usual error
+        assertTrue(response.statusCode() == 413 || response.statusCode() == 400, "status " + response.statusCode());
+        assertFalse(response.body().contains("aaaa"));
+    }
+
+    @Test
+    void hugeBodiesWithNoContentLengthAreRefusedToo() {
+        start(false);
+        byte[] big = ("{\"name\":\"" + "a".repeat(20_000) + "\"}").getBytes(StandardCharsets.UTF_8);
+        // a body of unknown length is sent chunked, so the size cap can't rely on Content-Length
+        HttpResponse<String> response = server.send(server.builder("/api/echo")
+                .header("Content-Type", "application/json")
+                .header("Origin", ApiServer.ORIGIN)
+                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(big))));
         assertTrue(response.statusCode() == 413 || response.statusCode() == 400, "status " + response.statusCode());
         assertFalse(response.body().contains("aaaa"));
     }

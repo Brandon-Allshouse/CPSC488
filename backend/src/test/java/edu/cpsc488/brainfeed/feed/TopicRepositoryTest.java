@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -132,5 +133,11 @@ class TopicRepositoryTest {
         List<TopicRepository.SearchTopic> missing = topics.neverFetched(List.of(math, space));
         assertEquals(List.of(space), missing.stream().map(TopicRepository.SearchTopic::id).toList());
         assertEquals("astronomy space explained", missing.get(0).searchQuery());
+    }
+
+    @Test
+    void existingIdsOnlyReturnsRealTopics() {
+        assertEquals(Set.of(math, space), topics.existingIds(List.of(math, space, 99_999)));
+        assertEquals(Set.of(), topics.existingIds(List.of(99_999)));
     }
 }

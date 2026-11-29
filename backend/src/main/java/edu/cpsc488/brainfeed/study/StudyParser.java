@@ -7,10 +7,12 @@ import edu.cpsc488.brainfeed.llm.UntrustedText;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -108,6 +110,24 @@ final class StudyParser {
             return Optional.empty();
         }
         return Optional.of(new StudyMaterial.Question(question, List.copyOf(options), answerIndex, explanation));
+    }
+
+    /**
+     * The same quiz with each question's options in a random order. Gemma puts the right answer
+     * third most of the time (19 of 24 in our benchmark), so without this, "always pick C" would
+     * score well. Done here instead of asking the model, which can't really pick at random.
+     */
+    static StudyMaterial shuffled(StudyMaterial material, Random random) {
+        List<StudyMaterial.Question> questions = new ArrayList<>();
+        for (StudyMaterial.Question question : material.questions()) {
+            List<String> options = new ArrayList<>(question.options());
+            String answer = options.get(question.answerIndex());
+            Collections.shuffle(options, random);
+            // options are all different (checked in parse), so indexOf finds the right one
+            questions.add(new StudyMaterial.Question(question.question(), List.copyOf(options),
+                    options.indexOf(answer), question.explanation()));
+        }
+        return new StudyMaterial(material.summary(), List.copyOf(questions));
     }
 
     /** A cleaned, non-blank string of at most maxLength characters, or null if it isn't one. */

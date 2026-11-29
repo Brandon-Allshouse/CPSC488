@@ -109,7 +109,23 @@ The BrainFeed logo on the new page goes back to the feed automatically. Then wir
    `FeedSidebar.tsx` if it belongs in the left column too).
 4. Add `QuizPage.test.tsx` next to it.
 
+Pages opened from the Profile menu are loaded with `React.lazy` (see the top of `FeedPage.tsx`), so
+their code only downloads the first time someone opens them. Import a new page the same way and
+render it inside `<Suspense fallback={<PageLoading />}>`. In tests, wait for the page with
+`await screen.findByRole(...)` rather than `getByRole`, since it appears a moment later.
+
 Full-screen steps before the feed (like login) use `AuthLayout` instead.
+
+## Performance notes
+
+- `VideoCard` is memoized. Handlers `FeedPage` passes to it must keep the same identity between
+  renders, so wrap them in `useStableCallback` (`lib/useStableCallback.ts`); otherwise every card
+  re-renders on each scroll step.
+- Only Inter's latin and latin-ext files are loaded (`styles/index.css`). Titles in other scripts
+  fall back to the system font.
+- The logo is a 144 px wide PNG, twice its largest size on screen. Keep replacements that small.
+- To save a file from the browser, use `saveFile()` in `lib/download.ts`. It always frees the
+  object URL, even if the click fails.
 
 ## Adding a shadcn/ui component
 

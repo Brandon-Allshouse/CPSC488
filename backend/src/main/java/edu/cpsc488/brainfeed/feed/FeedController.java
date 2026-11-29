@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Endpoints for topics, interests and the video feed. The request and response shapes are in the
@@ -117,7 +116,7 @@ public class FeedController {
     private void handlePutInterests(Context ctx) {
         User user = requireUser(ctx);
         InterestsRequest req = RequestBodies.parse(ctx, InterestsRequest.class);
-        Set<Integer> picked = checkTopicIds(req.topicIds(), validTopicIds());
+        Set<Integer> picked = checkTopicIds(req.topicIds(), knownTopicIds(req.topicIds()));
         topics.replaceInterests(user.id(), picked);
         ctx.json(Map.of("topicIds", List.copyOf(picked)));
     }
@@ -150,7 +149,7 @@ public class FeedController {
     /** GET /api/feed?topics=1,2,3&seed=123&page=0 */
     private void handleFeed(Context ctx) {
         FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"));
-        Set<Integer> topicIds = checkTopicIds(query.topicIds(), validTopicIds());
+        Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds()));
 
         // ask for one extra video so we know if there's another page after this one
         List<Video> found = videos.page(topicIds, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
@@ -221,8 +220,14 @@ public class FeedController {
         return new FeedPage(shown, hasMore ? page + 1 : null, fetching);
     }
 
-    private Set<Integer> validTopicIds() {
-        return topics.listAll().stream().map(Topic::id).collect(Collectors.toSet());
+    // Only looks up the ids that were sent, not the whole catalog (up to 2,000 topics), since this
+    // runs on every feed page. Anything checkTopicIds refuses anyway skips the query.
+    private Set<Integer> knownTopicIds(List<Integer> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > MAX_TOPICS_PER_REQUEST
+                || ids.stream().anyMatch(Objects::isNull)) {
+            return Set.of();
+        }
+        return topics.existingIds(ids);
     }
 
     private User requireUser(Context ctx) {

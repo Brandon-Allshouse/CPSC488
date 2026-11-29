@@ -3,6 +3,7 @@ package edu.cpsc488.brainfeed.topics;
 import edu.cpsc488.brainfeed.feed.Topic;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -98,6 +99,37 @@ class TopicMatcherTest {
         assertEquals(1, TopicMatcher.allowedDistance(5));
         assertEquals(1, TopicMatcher.allowedDistance(8));
         assertEquals(2, TopicMatcher.allowedDistance(9));
+    }
+
+    @Test
+    void theFirstMatchInCatalogOrderWinsAtEachStep() {
+        // find works the keys out once and reuses them, so check it still picks the same topic
+        List<Topic> catalog = List.of(
+                new Topic(1, "Calculus", null, false),
+                new Topic(2, "Calculus 2", 1, false),
+                new Topic(3, "Galaxy", null, false),
+                new Topic(4, "Galaxys", null, true),
+                new Topic(5, "Calculos", null, true));
+        assertEquals(4, TopicMatcher.find("GALAXYS", catalog, true).orElseThrow().topic().id());
+        // no exact name, so the plural step, where both have the singular "galaxy": the first wins
+        assertEquals(3, TopicMatcher.find("Galaxies", catalog, false).orElseThrow().topic().id());
+        // two typos at distance 1: the first one in the catalog is kept
+        TopicMatcher.Match typo = TopicMatcher.find("Calculas", catalog, true).orElseThrow();
+        assertEquals(1, typo.topic().id());
+        assertEquals(TopicMatcher.Kind.SIMILAR, typo.kind());
+        assertEquals(2, TopicMatcher.find("Calculas 2", catalog, true).orElseThrow().topic().id());
+    }
+
+    @Test
+    void matchingABigCatalogFindsTheRightTopic() {
+        List<Topic> catalog = new ArrayList<>();
+        for (int i = 1; i <= 2000; i++) {
+            catalog.add(new Topic(i, "Study Topic " + i, null, true));
+        }
+        catalog.add(new Topic(2001, "Organic Chemistry", null, false));
+        assertEquals(1234, TopicMatcher.find("study topic 1234", catalog, true).orElseThrow().topic().id());
+        assertEquals(2001, TopicMatcher.find("Organic Chemistri", catalog, true).orElseThrow().topic().id());
+        assertEquals(Optional.empty(), TopicMatcher.find("Knitting", catalog, true));
     }
 
     @Test

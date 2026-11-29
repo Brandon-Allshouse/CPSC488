@@ -2,6 +2,8 @@ package edu.cpsc488.brainfeed.topics;
 
 import edu.cpsc488.brainfeed.feed.Topic;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,12 +97,19 @@ final class SubjectGuesser {
                 }
             }
         }
+        // Worked out once, not once per word. A plain list, not Set.of, which throws on a name
+        // with a repeated word like "Bora Bora" and so broke every add after it.
+        List<List<String>> topicWords = new ArrayList<>(catalog.size());
+        for (Topic topic : catalog) {
+            topicWords.add(Arrays.asList(TopicNames.singularKey(topic.name()).split(" ")));
+        }
         for (String word : words) {
             if (word.length() < 3 || STOP_WORDS.contains(word)) {
                 continue;
             }
-            for (Topic topic : catalog) {
-                if (FALLBACK.equals(topic.name()) || !Set.of(TopicNames.singularKey(topic.name()).split(" ")).contains(word)) {
+            for (int i = 0; i < catalog.size(); i++) {
+                Topic topic = catalog.get(i);
+                if (FALLBACK.equals(topic.name()) || !topicWords.get(i).contains(word)) {
                     continue;
                 }
                 Topic subject = topic.parentId() == null ? topic : byId.get(topic.parentId());

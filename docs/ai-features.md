@@ -63,7 +63,9 @@ the box says it was written by AI and can get things wrong.
 
 The model is asked for a 2-3 sentence summary and exactly 2 multiple-choice questions with 4
 options each, as one-line JSON matching a schema (`StudyPrompt`). `StudyParser` then checks it, so
-a saved quiz can end up with 1 or 2 questions.
+a saved quiz can end up with 1 or 2 questions. Before saving, each question's options are shuffled
+(`StudyParser.shuffled`): left alone, gemma4 put the right answer third in 34 of 48 questions, so
+"always pick C" would have scored well.
 
 ### When it runs
 
@@ -102,7 +104,8 @@ is written once, saved in `video_study`, and shared by everyone.
 | Pause after an Ollama error | 1 minute | `PAUSE_AFTER_ERROR` |
 
 Ollama calls also have a 4-minute timeout, and replies are capped at 1,024 tokens for summaries
-(`StudyPrompt.MAX_REPLY_TOKENS`) and 2,048 otherwise (`OllamaClient.MAX_REPLY_TOKENS`).
+(`StudyPrompt.MAX_REPLY_TOKENS`), 128 for topic reviews (`TopicPrompt.MAX_REPLY_TOKENS`) and 2,048
+otherwise (`OllamaClient.MAX_REPLY_TOKENS`).
 
 ### Answers and scoring
 
@@ -124,6 +127,11 @@ model reads and writes, and move the waiting to where nobody sees it:
 - The model is loaded at startup, and the context size never changes (we tried 2,048; it wasn't
   faster per token, and a change forces a reload).
 - Feed pages line up their first videos at low priority.
+- The system prompt is kept short (about 170 tokens). Ollama reads the whole prompt again for every
+  video, since gemma4 can't reuse a cached prefix (only a byte-identical prompt, like a retry), at
+  about 125 tokens a second on a CPU.
+- Ollama's default thread count is kept: with other work on the CPU, more threads made writing
+  much slower (24 threads: 2.8 tokens a second, against 12.7 at the default).
 
 | Measured (same laptop, same day) | Before | After |
 |---|---|---|
@@ -136,6 +144,21 @@ model reads and writes, and move the waiting to where nobody sees it:
 The last row's "before" is without the warm-up and the prefetch (the new prompt either way); the
 sixth video wasn't one of the page's first 5. All 44 replies we checked passed `StudyParser` with
 both questions, and the summaries still only used facts from the description.
+
+| Measured 2026-11-28 (24-thread laptop CPU shared with other work, 6 made-up videos) | Before | After |
+|---|---|---|
+| Prompt tokens per video | 352 | 265 |
+| Reading the prompt (before the first reply token), uncached | ~2.6 s | ~2.2 s |
+| Reply tokens per video | 198 | 187 |
+| Valid replies with both questions | 24/24 | 12/12, plus a prompt-injection video that was ignored |
+| Right answer at A/B/C/D in saved quizzes | 0/8/34/6 | shuffled, about 25% each |
+| Topic review | 318 prompt / 31 reply tokens, 7/7 valid | the same, with replies capped at 128 tokens |
+
+Things we tried that didn't help, so nobody needs to retry them: a shared system-prompt prefix
+(gemma4 re-reads it anyway), more Ollama threads (slower on a busy CPU), repairing bad JSON
+instead of retrying (0 bad replies in 57), and more than one parallel slot (it splits the same
+cores). The next real speed step would be a smaller model such as `gemma4:e2b`, re-checked for
+quality first.
 
 ## Typed topics and the AI review
 
@@ -195,3 +218,6 @@ actually answers. After changing `StudyPrompt.SYSTEM` or `TopicPrompt.SYSTEM`:
 3. Watch `docker compose logs -f backend` for `Ollama reply:` timings, `Wrote study material ...`
    (which attempt it took) and `The model didn't write usable study material ...`.
 4. Keep replies short: the reply length is most of the time per video.
+5. Keep the phrase the echo check relies on ("2-3 plain sentences that teach the main idea of the
+   video's topic"), or update `StudyParser.echoesInstructions` and its test.
+6. Don't ask the model to vary where the right answer goes; we shuffle the options ourselves.

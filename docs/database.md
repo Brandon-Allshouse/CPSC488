@@ -89,6 +89,17 @@ in version order, each time the backend starts (`Database.migrate`).
 - **Never edit a migration after it's merged,** `V1__schema.sql` included. Flyway stores a checksum
   of every applied file and refuses to start if one changes.
 - **Seeded topics** are added with an `INSERT` in a new migration, like the ones in `V1__schema.sql`.
+- **Index every foreign key** that isn't the first column of an existing index. Without one,
+  deleting the parent row (banning a video, removing a topic) scans the whole child table while
+  holding locks. `V3__performance_indexes.sql` added the ones the original schema was missing.
+
+Files so far:
+
+| File | What it does |
+|---|---|
+| `V1__schema.sql` | The whole original schema and the seeded topics |
+| `V2__missed_questions.sql` | `missed_question_clears`, for the Review tab |
+| `V3__performance_indexes.sql` | Indexes measured on a seeded database (2k users, 20k videos, ~100k quiz answers): foreign-key indexes on `youtube_id` in the per-user tables and on `user_interests(topic_id)` (banning a video 21 → 5 ms, removing an AI topic 180 → 12 ms, the admin topic list 121 → 2 ms); a partial index for the missed-questions list; `quiz_attempts_scores_idx`, which lets the weekly leaderboard read only the index; and drops the redundant `saved_videos_user_id_idz` |
 - **Put `CHECK` constraints in the migration** to back up the backend's validation
   ([SECURITY.md](../SECURITY.md), "Checklist for new features").
 

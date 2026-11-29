@@ -121,7 +121,8 @@ public class TopicReviewer {
     private Optional<TopicParser.Review> ask(String name) throws IOException, InterruptedException {
         String prompt = TopicPrompt.userMessage(name, repository.catalog());
         for (int attempt = 0; attempt < 2; attempt++) {
-            Optional<TopicParser.Review> review = TopicParser.parse(llm.chat(TopicPrompt.SYSTEM, prompt, TopicPrompt.SCHEMA));
+            Optional<TopicParser.Review> review = TopicParser.parse(llm.chat(TopicPrompt.SYSTEM, prompt, TopicPrompt.SCHEMA,
+                    TopicPrompt.MAX_REPLY_TOKENS));
             if (review.isPresent()) {
                 return review;
             }

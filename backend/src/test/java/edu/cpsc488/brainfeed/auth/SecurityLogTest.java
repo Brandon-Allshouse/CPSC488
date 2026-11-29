@@ -2,11 +2,14 @@ package edu.cpsc488.brainfeed.auth;
 
 import io.javalin.http.Context;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -79,6 +82,30 @@ class SecurityLogTest {
         assertTrue(line.contains("reason=\"wrong password\""), line);
         // the forged second line from the user agent stays on the same line
         assertEquals(1, line.strip().lines().count(), line);
+    }
+
+    @Test
+    void oneIpFloodingTheSameFailureCantPushOlderLinesOutOfTheFile(@TempDir Path folder) {
+        SecurityLogFile file = new SecurityLogFile(folder.resolve("security.log"), 5_000_000);
+        SecurityLog.writeTo(file);
+        try {
+            SecurityLog.success("login", request("198.51.100.20", "test"), 7L);
+            // before the fix all 5,000 were written, so a few such floods rotated the evidence away
+            captureLog(() -> {
+                for (int i = 0; i < 5_000; i++) {
+                    SecurityLog.failure("cross_site_write", request("203.0.113.7", "test"), null, "origin http://evil.example");
+                }
+                SecurityLog.failure("cross_site_write", request("198.51.100.20", "test"), null, "origin http://other.example");
+            });
+            List<SecurityLogFile.Entry> events = file.readRecent(500);
+            assertEquals(SecurityLog.REPEATS_PER_MINUTE + 2, events.size());
+            // the last written one says the rest are muted, and other IPs are still logged
+            assertTrue(events.get(1).detail().startsWith("repeats muted for a minute"), events.get(1).detail());
+            assertEquals("198.51.100.20", events.get(0).ip());
+            assertEquals("login", events.get(events.size() - 1).event());
+        } finally {
+            SecurityLog.writeTo(null);
+        }
     }
 
     @Test

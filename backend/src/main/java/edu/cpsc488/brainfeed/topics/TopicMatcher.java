@@ -36,34 +36,41 @@ final class TopicMatcher {
     /** The best catalog match for {@code name}. With {@code allowTypos} false, only {@link Kind#EXACT}. */
     static Optional<Match> find(String name, List<Topic> catalog, boolean allowTypos) {
         String key = TopicNames.matchKey(name);
-        for (Topic topic : catalog) {
-            if (TopicNames.matchKey(topic.name()).equals(key)) {
-                return Optional.of(new Match(topic, Kind.EXACT));
+        // Each catalog name's keys are worked out once here and reused by the passes below. Making
+        // them is the slow part (Unicode normalizing and regexes), and the catalog can reach
+        // 2,000 names, so redoing it in every pass was most of the request's time.
+        String[] keys = new String[catalog.size()];
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = TopicNames.matchKey(catalog.get(i).name());
+            if (keys[i].equals(key)) {
+                return Optional.of(new Match(catalog.get(i), Kind.EXACT));
             }
         }
-        String singular = TopicNames.singularKey(name);
-        for (Topic topic : catalog) {
-            if (samePlural(key, singular, topic.name())) {
-                return Optional.of(new Match(topic, Kind.EXACT));
+        String singular = TopicNames.singularOfKey(key);
+        String[] singulars = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            singulars[i] = TopicNames.singularOfKey(keys[i]);
+            if (samePlural(key, singular, keys[i], singulars[i])) {
+                return Optional.of(new Match(catalog.get(i), Kind.EXACT));
             }
         }
         if (!allowTypos) {
             return Optional.empty();
         }
+        String keyDigits = digits(key);
         Topic best = null;
         int bestDistance = Integer.MAX_VALUE;
-        for (Topic topic : catalog) {
-            String otherKey = TopicNames.matchKey(topic.name());
+        for (int i = 0; i < keys.length; i++) {
+            String otherKey = keys[i];
             int allowed = allowedDistance(Math.max(key.length(), otherKey.length()));
-            if (allowed == 0 || !sameStart(key, otherKey) || !digits(key).equals(digits(otherKey))) {
+            if (allowed == 0 || !sameStart(key, otherKey) || !keyDigits.equals(digits(otherKey))) {
                 continue;
             }
             // Both as typed and made singular, so "calculas" (whose singular is "calcula") still
             // finds "Calculus".
-            int distance = Math.min(distance(key, otherKey, allowed),
-                    distance(singular, TopicNames.singularKey(topic.name()), allowed));
+            int distance = Math.min(distance(key, otherKey, allowed), distance(singular, singulars[i], allowed));
             if (distance <= allowed && distance < bestDistance) {
-                best = topic;
+                best = catalog.get(i);
                 bestDistance = distance;
             }
         }
@@ -72,10 +79,8 @@ final class TopicMatcher {
 
     // "Black Hole" and "Black Holes", and "Genetic" and "Genetics" (the singular rule leaves
     // words ending in "ics" alone, so that one needs the plain "add an s" check).
-    private static boolean samePlural(String key, String singular, String otherName) {
-        String otherKey = TopicNames.matchKey(otherName);
-        return TopicNames.singularKey(otherName).equals(singular)
-                || otherKey.equals(key + "s") || key.equals(otherKey + "s");
+    private static boolean samePlural(String key, String singular, String otherKey, String otherSingular) {
+        return otherSingular.equals(singular) || otherKey.equals(key + "s") || key.equals(otherKey + "s");
     }
 
     /** How many edits still count as a typo, for a name this long. */
@@ -90,8 +95,16 @@ final class TopicMatcher {
         return !a.isEmpty() && !b.isEmpty() && a.charAt(0) == b.charAt(0);
     }
 
+    // The ASCII digits, the same as replaceAll("\\D", "") but without compiling a regex per name.
     private static String digits(String text) {
-        return text.replaceAll("\\D", "");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= '0' && c <= '9') {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /**

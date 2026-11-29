@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,7 +171,7 @@ public class OllamaClient implements Llm {
 
     // What every request shares. If any of it changed between requests, Ollama would reload.
     private static ObjectNode baseBody(String model) {
-        ObjectNode body = new ObjectMapper().createObjectNode();
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("model", model);
         body.put("stream", false);
         body.put("keep_alive", KEEP_ALIVE);

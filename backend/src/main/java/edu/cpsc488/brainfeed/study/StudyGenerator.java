@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -131,6 +133,8 @@ public class StudyGenerator {
     private final Descriptions descriptions;
     private final Executor executor;
     private final Clock clock;
+    // Shuffles each quiz's options before saving (see StudyParser.shuffled).
+    private final Random random;
     // Guarded by itself. Every video waiting or being written, so each is only queued once.
     private final Map<String, Job> queued = new HashMap<>();
     // Guarded by queued. Only the ones still waiting, best first.
@@ -147,10 +151,16 @@ public class StudyGenerator {
      * line when it starts, which is how a request gets ahead of prefetches queued before it.
      */
     public StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor) {
-        this(repository, llm, descriptions, executor, Clock.systemUTC());
+        this(repository, llm, descriptions, executor, Clock.systemUTC(), new SecureRandom());
     }
 
     StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock) {
+        this(repository, llm, descriptions, executor, clock, new SecureRandom());
+    }
+
+    StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock,
+                   Random random) {
+        this.random = random;
         this.repository = repository;
         this.llm = llm;
         this.descriptions = descriptions;
@@ -392,7 +402,7 @@ public class StudyGenerator {
                 Optional<StudyMaterial> material = StudyParser.parse(
                         llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
                 if (material.isPresent()) {
-                    repository.save(youtubeId, material.get(), llm.model());
+                    repository.save(youtubeId, StudyParser.shuffled(material.get(), random), llm.model());
                     log.info("Wrote study material for video {} in {} ms ({}, attempt {})", youtubeId,
                             (System.nanoTime() - start) / 1_000_000, job.prefetch() ? "prefetch" : "requested", attempt);
                     return;

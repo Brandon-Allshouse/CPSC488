@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Link2, Play, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { FeedVideo, VideoFeedback } from '../api/feed';
 import type { Playlist } from '../api/playlists';
@@ -86,7 +86,7 @@ function FeedbackButton({ kind, label, tooltipId, pressed, disabled, onClick }: 
  * One video in the feed: thumbnail (the player loads only after play is pressed, so scrolling past
  * videos doesn't load YouTube's trackers), title, thumbs, bookmark menu, links and the summary box.
  */
-export default function VideoCard({
+function VideoCard({
   video,
   topicName,
   saved = false,
@@ -293,3 +293,6 @@ export default function VideoCard({
     </article>
   );
 }
+
+// Memoized: the feed re-renders on every scroll step, and a card only needs to when its own props change.
+export default memo(VideoCard);

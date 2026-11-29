@@ -1,19 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { fetchCurrentUser, logout, type User } from './api/auth';
 import { fetchMyInterests, saveMyInterests } from './api/feed';
 import LoginPage from './pages/LoginPage';
-import InterestsPage from './pages/InterestsPage';
 import FeedPage from './pages/FeedPage';
+import LoadingScreen from './components/PageLoading';
 
-function LoadingScreen() {
-  return (
-    <div className="flex min-h-dvh items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
-      <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-      Loading…
-    </div>
-  );
-}
+// Most visits go straight to the feed, so the interests picker is downloaded only when it's shown.
+const InterestsPage = lazy(() => import('./pages/InterestsPage'));
 
 // Who is using the app right now. Decides which page is shown.
 type Session =
@@ -95,13 +88,15 @@ export default function App() {
       }
       if (editingInterests || interests.length === 0) {
         return (
-          <InterestsPage
-            initial={interests}
-            onSave={handleSaveInterests}
-            onCancel={interests.length > 0 ? () => setEditingInterests(false) : undefined}
-            isGuest={user === null}
-            notice={interestsNotice}
-          />
+          <Suspense fallback={<LoadingScreen />}>
+            <InterestsPage
+              initial={interests}
+              onSave={handleSaveInterests}
+              onCancel={interests.length > 0 ? () => setEditingInterests(false) : undefined}
+              isGuest={user === null}
+              notice={interestsNotice}
+            />
+          </Suspense>
         );
       }
       return (

@@ -61,6 +61,15 @@ class SubjectGuesserTest {
     }
 
     @Test
+    void aCatalogNameWithARepeatedWordDoesNotBreakGuessing() {
+        // Someone can add "Bora Bora". It used to throw on every add that got this far.
+        List<Topic> catalog = List.of(new Topic(3, "Chemistry", null, false), new Topic(5, "Explore", null, false),
+                new Topic(11, "Bora Bora", 3, true), new Topic(10, "Chemical Reactions", 3, false));
+        assertEquals("Chemistry", SubjectGuesser.guess("Bora Lagoon", catalog).map(Topic::name).orElse(null));
+        assertEquals("Explore", SubjectGuesser.guess("Knitting", catalog).map(Topic::name).orElse(null));
+    }
+
+    @Test
     void noKeywordBelongsToTwoSubjects() {
         // otherwise the guess would depend on map order
         Map<String, String> seen = new HashMap<>();

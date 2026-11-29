@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, CircleAlert, Inbox, Loader2 } from 'lucide-react';
 import type { User } from '../api/auth';
 import { ApiError } from '../api/client';
@@ -21,11 +21,16 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { fetchWatchHistory, recordWatch } from '../api/history';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
-import AdminPage from './AdminPage';
-import LeaderboardPage from './LeaderboardPage';
-import YourVideosPage from './YourVideosPage';
-import WatchHistoryPage from './WatchHistoryPage';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
+import { useStableCallback } from '@/lib/useStableCallback';
+import PageLoading from '../components/PageLoading';
+
+// Pages opened from the Profile menu are loaded the first time they're opened, so the feed shows
+// up without first downloading the admin tools, leaderboard and so on.
+const AdminPage = lazy(() => import('./AdminPage'));
+const LeaderboardPage = lazy(() => import('./LeaderboardPage'));
+const YourVideosPage = lazy(() => import('./YourVideosPage'));
+const WatchHistoryPage = lazy(() => import('./WatchHistoryPage'));
 
 // How long to keep checking for videos for brand-new topics: every 3 seconds, for up to a minute.
 const FINDING_CHECK_MS = 3000;
@@ -244,17 +249,19 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     setPlaylists(await fetchMyPlaylists());
   }
 
-  const togglePlaylistSaved = (youtubeId: string, playlistId: number, save: boolean) =>
-    changePlaylists(() => (save ? addToPlaylist(playlistId, youtubeId) : removeFromPlaylist(playlistId, youtubeId)));
+  // The handlers passed to every VideoCard are wrapped in useStableCallback, so the memoized cards
+  // skip re-rendering when only the feed's scroll position or other state changes.
+  const togglePlaylistSaved = useStableCallback((youtubeId: string, playlistId: number, save: boolean) =>
+    changePlaylists(() => (save ? addToPlaylist(playlistId, youtubeId) : removeFromPlaylist(playlistId, youtubeId))));
 
-  const createPlaylistAndSave = (youtubeId: string, name: string) =>
+  const createPlaylistAndSave = useStableCallback((youtubeId: string, name: string) =>
     changePlaylists(async () => {
       const playlist = await createPlaylist(name);
       await addToPlaylist(playlist.id, youtubeId);
-    });
+    }));
 
   // Throws on failure (except an expired session) so the video's own card can show the message.
-  async function changeVideoFeedback(youtubeId: string, feedback: VideoFeedback | null) {
+  const changeVideoFeedback = useStableCallback(async (youtubeId: string, feedback: VideoFeedback | null) => {
     if (!user) {
       onLogout();
       return;
@@ -278,10 +285,13 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
       }
       throw err;
     }
-  }
+  });
 
   async function loadPage(page: number) {
     if (loadingRef.current || page !== nextPageRef.current) return;
+    // The scroll marker can ask for page 0 while a "still finding" re-check is waiting. Cancel that
+    // one so there's only ever one chain of checks.
+    clearTimeout(findingTimer.current);
     loadingRef.current = true;
     setLoading(true);
     setError(null);
@@ -322,7 +332,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   }
 
   // Adds the video to the Study notebook, or takes it out if it's already there.
-  async function toggleSaved(video: FeedVideo) {
+  const toggleSaved = useStableCallback(async (video: FeedVideo) => {
     if (!user) return;
     const save = !savedIds.has(video.youtubeId);
     try {
@@ -338,7 +348,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
       // The save menu shows this error. A failed save must not stop feed pagination.
       throw err;
     }
-  }
+  });
 
   // Each video is exactly as tall as the list, so the scroll position says which one is showing.
   function handleFeedScroll() {
@@ -411,7 +421,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   // Pressing play adds the video to a signed-in user's watch history. It's done in the background:
   // if saving fails, the video still plays, and the history just misses that one.
-  function recordPlay(youtubeId: string) {
+  const recordPlay = useStableCallback((youtubeId: string) => {
     if (user) {
       recordWatch(youtubeId)
         .then(() =>
@@ -423,7 +433,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         )
         .catch(() => undefined);
     }
-  }
+  });
+  const showLeaderboard = useStableCallback(() => setView('leaderboard'));
 
   // The BrainFeed logo: back to the first video when already on the feed.
   function scrollToTop() {
@@ -446,16 +457,22 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     // because leaving the feed removes the marker and coming back draws a new one to watch.
   }, [nextPage, error, view]);
 
-  const topicName = new Map(topics.map((topic) => [topic.id, topic.name]));
-  const pickedTopicNames = topicIds.flatMap((id) => topicName.get(id) ?? []);
+  // Memoized because FeedPage re-renders whenever the video on screen changes while scrolling.
+  const topicName = useMemo(() => new Map(topics.map((topic) => [topic.id, topic.name])), [topics]);
+  const pickedTopicNames = useMemo(() => topicIds.flatMap((id) => topicName.get(id) ?? []), [topicIds, topicName]);
+  const suggestions = useMemo(() => suggestSubjects(topics, topicIds, seed), [topics, topicIds, seed]);
 
   // A video in the notebook and a playlist counts once, same as the Saved tab on "Your videos".
-  const savedCount = new Set([...savedIds, ...(playlists ?? []).flatMap((playlist) => playlist.videos.map((video) => video.youtubeId))]).size;
+  const savedCount = useMemo(
+    () => new Set([...savedIds, ...(playlists ?? []).flatMap((playlist) => playlist.videos.map((video) => video.youtubeId))]).size,
+    [savedIds, playlists],
+  );
+  const likedCount = useMemo(() => Object.values(feedbackByVideo).filter((choice) => choice === 'liked').length, [feedbackByVideo]);
   const activity = user
     ? {
         watchedToday: watchTimes ? formatCapped(countWatchedToday(watchTimes), historyLimit) : '–',
         saved: savedCount,
-        liked: Object.values(feedbackByVideo).filter((choice) => choice === 'liked').length,
+        liked: likedCount,
       }
     : undefined;
 
@@ -467,7 +484,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     onEditInterests,
     onShowLikedVideos: () => { setFocusNotebook(false); setView('liked'); },
     onShowNotebook: () => { setFocusNotebook(true); setView('liked'); },
-    onShowLeaderboard: () => setView('leaderboard'),
+    onShowLeaderboard: showLeaderboard,
     onShowHistory: () => setView('history'),
     onShowAdmin: () => setView('admin'),
     onLogout,
@@ -475,22 +492,24 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   if (view === 'liked') {
     return (
-      <YourVideosPage
-        {...navigation}
-        focusNotebook={focusNotebook}
-        onOpenVideo={openSavedVideo}
-        onRemoveNotebookVideo={removeNotebookVideo}
-        playlists={playlists}
-        playlistsError={playlistsError}
-        onCreatePlaylist={(name) => changePlaylists(() => createPlaylist(name))}
-        onDeletePlaylist={(playlistId) => changePlaylists(() => deletePlaylist(playlistId))}
-        onRemoveFromPlaylist={(playlistId, youtubeId) => changePlaylists(() => removeFromPlaylist(playlistId, youtubeId))}
-      />
+      <Suspense fallback={<PageLoading />}>
+        <YourVideosPage
+          {...navigation}
+          focusNotebook={focusNotebook}
+          onOpenVideo={openSavedVideo}
+          onRemoveNotebookVideo={removeNotebookVideo}
+          playlists={playlists}
+          playlistsError={playlistsError}
+          onCreatePlaylist={(name) => changePlaylists(() => createPlaylist(name))}
+          onDeletePlaylist={(playlistId) => changePlaylists(() => deletePlaylist(playlistId))}
+          onRemoveFromPlaylist={(playlistId, youtubeId) => changePlaylists(() => removeFromPlaylist(playlistId, youtubeId))}
+        />
+      </Suspense>
     );
   }
-  if (view === 'history') return <WatchHistoryPage {...navigation} onOpenVideo={openSavedVideo} />;
-  if (view === 'leaderboard') return <LeaderboardPage {...navigation} />;
-  if (view === 'admin') return <AdminPage {...navigation} />;
+  if (view === 'history') return <Suspense fallback={<PageLoading />}><WatchHistoryPage {...navigation} onOpenVideo={openSavedVideo} /></Suspense>;
+  if (view === 'leaderboard') return <Suspense fallback={<PageLoading />}><LeaderboardPage {...navigation} /></Suspense>;
+  if (view === 'admin') return <Suspense fallback={<PageLoading />}><AdminPage {...navigation} /></Suspense>;
 
   return (
     <div id="feed-page" className="feed-page flex h-dvh flex-col">
@@ -601,7 +620,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           currentIndex={currentIndex}
           loading={loading || finding}
           onSelect={scrollToVideo}
-          suggestions={suggestSubjects(topics, topicIds, seed)}
+          suggestions={suggestions}
           onAddTopic={onAddTopic}
         />
       </div>

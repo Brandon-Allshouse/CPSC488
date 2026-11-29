@@ -17,6 +17,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,6 +32,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StudyGeneratorTest {
 
     static final String VIDEO = "video000001";
+    // Collections.shuffle swaps each spot with nextInt(i), so always answering i - 1 leaves the order alone.
+    static final Random NO_SHUFFLE = new Random() {
+        @Override
+        public int nextInt(int bound) {
+            return bound - 1;
+        }
+    };
     static final String GOOD_REPLY = """
             {"summary": "The video explains derivatives.", "questions": [
               {"question": "What does a derivative measure?",
@@ -353,6 +361,23 @@ class StudyGeneratorTest {
         // it was taken out of the queue, so asking again tries again
         assertEquals(StudyGenerator.Status.PENDING, generator.request(VIDEO).status());
         assertEquals(1, jobs.size());
+    }
+
+    @Test
+    void savedQuizzesHaveTheirOptionsShuffled() {
+        // a Random that always picks 0 moves "Total change" from the front to the back
+        Random alwaysFirst = new Random() {
+            @Override
+            public int nextInt(int bound) {
+                return 0;
+            }
+        };
+        StudyGenerator generator = new StudyGenerator(repository, llm, id -> Optional.empty(), jobs::add, clock, alwaysFirst);
+        generator.request(VIDEO);
+        runJobs();
+        StudyMaterial.Question saved = repository.saved.get(VIDEO).questions().get(0);
+        assertEquals(List.of("Rate of change at one instant", "Average change", "Area", "Total change"), saved.options());
+        assertEquals("Rate of change at one instant", saved.options().get(saved.answerIndex()));
     }
 
     @Test

@@ -8,6 +8,11 @@ import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -154,6 +159,43 @@ class AuthApiTest {
         assertEquals(429, server.send("POST", "/api/auth/login", WRONG).statusCode());
         // even the right password waits now, so guessing can't continue
         assertEquals(429, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+    }
+
+    @Test
+    void sendingWrongPasswordsAllAtOnceStillOnlyGetsTenGuesses() throws Exception {
+        server.send("POST", "/api/auth/register", REGISTER);
+        server.clearCookies();
+        // before the fix every request passed the check before any failure was counted, so a
+        // burst got a full password check each instead of stopping at 10
+        ExecutorService pool = Executors.newFixedThreadPool(30);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 30; i++) {
+                results.add(pool.submit(() -> server.send("POST", "/api/auth/login", WRONG).statusCode()));
+            }
+            int checked = 0;
+            for (Future<Integer> result : results) {
+                int status = result.get();
+                assertTrue(status == 401 || status == 429, "status " + status);
+                if (status == 401) {
+                    checked++;
+                }
+            }
+            assertEquals(10, checked);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(429, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+    }
+
+    @Test
+    void rightPasswordsDontUseUpTheIpLimit() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        // a class sharing one IP logs in a lot; only wrong passwords should count
+        for (int i = 0; i < 15; i++) {
+            assertEquals(200, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+        }
+        assertEquals(401, server.send("POST", "/api/auth/login", WRONG).statusCode());
     }
 
     @Test
