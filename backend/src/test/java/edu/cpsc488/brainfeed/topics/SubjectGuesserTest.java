@@ -20,8 +20,18 @@ class SubjectGuesserTest {
             new Topic(3, "Chemistry", null, false),
             new Topic(4, "Programming", null, false),
             new Topic(5, "Explore", null, false),
+            new Topic(6, "Cybersecurity", null, false),
+            new Topic(7, "History", null, false),
+            new Topic(8, "Languages", null, false),
+            new Topic(9, "Information Technology", null, false),
             new Topic(10, "Chemical Reactions", 3, false),
-            new Topic(11, "Baking Bread", 5, true));
+            new Topic(11, "Baking Bread", 5, true),
+            new Topic(12, "Security Certifications", 6, false),
+            new Topic(13, "Spanish", 8, false),
+            new Topic(14, "Calculus", 1, false),
+            new Topic(15, "DevOps", 9, false),
+            new Topic(16, "Comets", 2, true),
+            new Topic(17, "Network Security", 6, false));
 
     private static String guess(String name) {
         return SubjectGuesser.guess(name, CATALOG).map(Topic::name).orElse(null);
@@ -34,11 +44,53 @@ class SubjectGuesserTest {
         assertEquals("Math", guess("Matrices"));
         assertEquals("Programming", guess("Rust"));
         assertEquals("Programming", guess("C++"));
+        assertEquals("Cybersecurity", guess("Phishing"));
     }
 
     @Test
-    void aWordSharedWithAnExistingTopicPicksItsSubject() {
-        assertEquals("Chemistry", guess("Organic Reactions"));
+    void securityExamNamesGoStraightToSecurityCertifications() {
+        // these share no words with the field, which is how CISSP ended up in Business
+        assertEquals("Security Certifications", guess("CISSP"));
+        assertEquals("Security Certifications", guess("CompTIA Security+"));
+        assertEquals("Security Certifications", guess("Isc2 Cgrc"));
+        assertEquals("Security Certifications", guess("OSCP Certificate"));
+        assertEquals("DevOps", guess("Kubernetes"));
+    }
+
+    @Test
+    void theLastWordCountsFirst() {
+        // "French" is a language keyword, but the French Revolution is history
+        assertEquals("History", guess("French Revolution"));
+    }
+
+    @Test
+    void aSubjectNarrowsToASubSubjectThatSharesAWord() {
+        assertEquals("Spanish", guess("Spanish Verbs"));
+        assertEquals("Calculus", guess("Calculus 3"));
+    }
+
+    @Test
+    void aWordInSeveralSubSubjectsStaysAtTheSubject() {
+        // "security" is in Network Security and Security Certifications, so it says nothing about which
+        assertEquals("Cybersecurity", guess("Security Basics"));
+    }
+
+    @Test
+    void aWordSharedWithAnExistingTopicPicksItsPlace() {
+        assertEquals("Chemical Reactions", guess("Organic Reactions"));
+    }
+
+    @Test
+    void typedTopicsAreNeverWhereANewOneGoes() {
+        // "Comet Tails" shares "comet" with a typed topic: it goes to that topic's subject, not under it
+        assertEquals("Space", guess("Comet Tails"));
+    }
+
+    @Test
+    void aMissingSubSubjectIsSkipped() {
+        // without Security Certifications in the catalog, a cert falls back to the other rules
+        List<Topic> noCerts = CATALOG.stream().filter(t -> t.id() != 12).toList();
+        assertEquals("Explore", SubjectGuesser.guess("CISSP", noCerts).map(Topic::name).orElse(null));
     }
 
     @Test
@@ -54,8 +106,8 @@ class SubjectGuesserTest {
 
     @Test
     void onlySubjectsInTheCatalogAreUsed() {
-        // History is in the keyword list but not in this catalog
-        assertEquals("Explore", guess("Roman Empire"));
+        // Geography is in the keyword list but not in this catalog
+        assertEquals("Explore", guess("Volcano Capitals"));
         assertNull(SubjectGuesser.guess("Knitting", List.of(new Topic(1, "Math", null, false))).orElse(null));
         assertEquals(Optional.empty(), SubjectGuesser.guess("Knitting", List.of()));
     }
@@ -70,14 +122,29 @@ class SubjectGuesserTest {
     }
 
     @Test
-    void noKeywordBelongsToTwoSubjects() {
+    void noKeywordPointsToTwoPlaces() {
         // otherwise the guess would depend on map order
         Map<String, String> seen = new HashMap<>();
-        for (Map.Entry<String, Set<String>> entry : SubjectGuesser.KEYWORDS.entrySet()) {
-            for (String word : entry.getValue()) {
-                String before = seen.put(word, entry.getKey());
-                assertNull(before, word + " is in " + before + " and " + entry.getKey());
+        for (Map<String, Set<String>> keywords : List.of(SubjectGuesser.KEYWORDS, SubjectGuesser.SUB_KEYWORDS)) {
+            for (Map.Entry<String, Set<String>> entry : keywords.entrySet()) {
+                for (String word : entry.getValue()) {
+                    String before = seen.put(word, entry.getKey());
+                    assertNull(before, word + " is in " + before + " and " + entry.getKey());
+                }
             }
         }
+    }
+
+    @Test
+    void keywordsAreInTheFormNamesAreComparedIn() {
+        // names are compared lowercase and singular, so "Kubernetes" has to be listed as "kubernete".
+        // A word in any other form never matches anything.
+        List<String> neverMatch = new java.util.ArrayList<>();
+        for (Map<String, Set<String>> keywords : List.of(SubjectGuesser.KEYWORDS, SubjectGuesser.SUB_KEYWORDS)) {
+            for (Set<String> words : keywords.values()) {
+                words.stream().filter(word -> !word.equals(TopicNames.singularKey(word))).forEach(neverMatch::add);
+            }
+        }
+        assertEquals(List.of(), neverMatch);
     }
 }

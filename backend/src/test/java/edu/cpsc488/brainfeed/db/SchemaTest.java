@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.db;
 
 import org.junit.jupiter.api.Test;
 
+import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
@@ -17,6 +18,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * R__schema.sql is the only schema file and Flyway re-runs it on databases that already have
@@ -70,19 +72,60 @@ class SchemaTest {
 
     @Test
     void theSeededCatalogIsComplete() {
-        // 20 subjects, 100 sub-subjects and Explore, with the ids every database shares
-        assertEquals(121, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'seeded'"));
-        assertEquals(121, TestDatabase.number("SELECT max(id) FROM topics WHERE source = 'seeded'"));
+        // the first catalog: 20 subjects, 100 sub-subjects and Explore, ids 1 to 121
+        assertEquals(121, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'seeded' AND id <= 121"));
         assertEquals(20, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'seeded' AND parent_id IS NULL AND id <= 20"));
+        // the later ones, from 1,000,001 up, so they can't take an id a typed topic already has
+        assertEquals(17, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'seeded' AND id > 1000000"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'seeded' AND id BETWEEN 122 AND 1000000"));
+        assertEquals(1000017, TestDatabase.number("SELECT max(id) FROM topics WHERE source = 'seeded'"));
+    }
+
+    @Test
+    void theNewSubjectsExistWithTheRightParents() {
+        assertEquals(3, TestDatabase.number("SELECT count(*) FROM topics WHERE parent_id IS NULL AND source = 'seeded' "
+                + "AND name IN ('Cybersecurity', 'Information Technology', 'AI and Data Science')"));
+        // Cybersecurity is the old Programming sub-subject, promoted, so its id and followers stay
+        assertEquals(37, TestDatabase.topicId("Cybersecurity"));
+        assertEquals("Network Security,Cryptography,Ethical Hacking,Incident Response,Cloud Security,"
+                + "Governance Risk and Compliance,Security Certifications", children("Cybersecurity"));
+        assertEquals("Computer Networking,Linux,IT Support,Cloud Computing,DevOps", children("Information Technology"));
+        // Machine Learning moved over from Programming and keeps its id
+        assertEquals("Machine Learning,Data Analysis,Deep Learning,Generative AI", children("AI and Data Science"));
+        assertEquals(38, TestDatabase.topicId("Machine Learning"));
+        assertEquals("Python,JavaScript,Java,Web Development,Data Structures and Algorithms,Databases",
+                children("Programming"));
+    }
+
+    @Test
+    void nothingIsMoreThanThreeLevelsDeep() {
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics t JOIN topics p ON p.id = t.parent_id "
+                + "JOIN topics g ON g.id = p.parent_id WHERE g.parent_id IS NOT NULL"));
+    }
+
+    @Test
+    void theIdCounterStaysBelowTheNewSeeds() {
+        assertEquals(999999, TestDatabase.number("SELECT max_value FROM pg_sequences WHERE sequencename = 'topics_id_seq'"));
+        assertTrue(TestDatabase.number("SELECT last_value FROM topics_id_seq") < 1000000);
+    }
+
+    private static String children(String subject) {
+        return TestDatabase.text("SELECT string_agg(t.name, ',' ORDER BY t.id) FROM topics t JOIN topics s ON s.id = t.parent_id "
+                + "WHERE s.name = ? AND t.source = 'seeded'", subject);
     }
 
     private static void runSchemaFile() throws IOException, SQLException {
+        runSchemaFile(TestDatabase.get());
+    }
+
+    /** Runs R__schema.sql on this database (or schema, see DatabaseMigrationTest) the way Flyway would. */
+    static void runSchemaFile(DataSource dataSource) throws IOException, SQLException {
         String sql;
         try (InputStream in = SchemaTest.class.getClassLoader().getResourceAsStream(FILE)) {
             assertNotNull(in);
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        try (Connection connection = TestDatabase.get().getConnection();
+        try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
             statement.execute(sql);
         }

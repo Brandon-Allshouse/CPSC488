@@ -21,15 +21,17 @@ public class VideoRepository {
     }
 
     /**
-     * Saves videos from a YouTube search. Videos we already have are left as they are, and videos
-     * an admin banned are skipped, so a refresh can never bring them back.
+     * Saves videos from a YouTube search, and videos an admin banned are skipped, so a refresh can
+     * never bring them back. Videos we already have keep their topic and title; only a missing
+     * length is filled in, so videos saved before we looked lengths up get one at the next refresh.
      */
     void saveAll(List<Video> videos) {
         String sql = """
-                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at)
-                SELECT ?, ?, ?, ?, ?
+                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at, duration_seconds)
+                SELECT ?, ?, ?, ?, ?, ?
                 WHERE NOT EXISTS (SELECT 1 FROM banned_videos WHERE youtube_id = ?)
-                ON CONFLICT (youtube_id) DO NOTHING
+                ON CONFLICT (youtube_id) DO UPDATE SET duration_seconds = EXCLUDED.duration_seconds
+                    WHERE videos.duration_seconds IS NULL AND EXCLUDED.duration_seconds IS NOT NULL
                 """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -39,7 +41,8 @@ public class VideoRepository {
                 ps.setString(3, v.title());
                 ps.setString(4, v.channelTitle());
                 ps.setObject(5, v.publishedAt());
-                ps.setString(6, v.youtubeId());
+                ps.setObject(6, v.durationSeconds(), java.sql.Types.INTEGER);
+                ps.setString(7, v.youtubeId());
                 ps.addBatch();
             }
             ps.executeBatch();
@@ -53,7 +56,9 @@ public class VideoRepository {
      * gives the same order, so the frontend keeps its seed while scrolling and pages never repeat
      * or skip videos. A new seed (e.g. on page reload) gives a new order.
      *
-     * <p>A subject's id also brings in its sub-subjects' videos, so picking Math includes Algebra 2.
+     * <p>A topic's id also brings in everything under it, two levels down: picking Math includes
+     * Algebra 2, and picking Cybersecurity includes a typed CISSP under Security Certifications.
+     * The schema never nests deeper than that.
      *
      * <p>The shuffle hashes every matching video on every page, so the hash has to be cheap:
      * hashtextextended (Postgres's own seeded hash) is about 10 times faster than md5, which made
@@ -61,8 +66,9 @@ public class VideoRepository {
      */
     public List<Video> page(Collection<Integer> topicIds, long seed, int offset, int limit) {
         String sql = """
-                SELECT youtube_id, title, channel_title, topic_id, published_at FROM videos
-                WHERE topic_id IN (SELECT id FROM topics WHERE id = ANY (?) OR parent_id = ANY (?))
+                SELECT youtube_id, title, channel_title, topic_id, published_at, duration_seconds FROM videos
+                WHERE topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
+                                   WHERE t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
                 ORDER BY hashtextextended(youtube_id, ?), youtube_id
                 LIMIT ? OFFSET ?
                 """;
@@ -72,9 +78,10 @@ public class VideoRepository {
             Array ids = conn.createArrayOf("integer", topicIds.toArray());
             ps.setArray(1, ids);
             ps.setArray(2, ids);
-            ps.setLong(3, seed);
-            ps.setInt(4, limit);
-            ps.setInt(5, offset);
+            ps.setArray(3, ids);
+            ps.setLong(4, seed);
+            ps.setInt(5, limit);
+            ps.setInt(6, offset);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     videos.add(new Video(
@@ -82,7 +89,8 @@ public class VideoRepository {
                             rs.getString("title"),
                             rs.getString("channel_title"),
                             rs.getInt("topic_id"),
-                            rs.getObject("published_at", OffsetDateTime.class)));
+                            rs.getObject("published_at", OffsetDateTime.class),
+                            rs.getObject("duration_seconds", Integer.class)));
                 }
             }
         } catch (SQLException e) {

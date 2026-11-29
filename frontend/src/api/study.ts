@@ -15,7 +15,8 @@ export interface StudyQuestion {
  * again in a minute. unavailable: the summary writer is off or couldn't do this video right now.
  */
 export type VideoStudy =
-  | { status: 'ready'; summary: string; questions: StudyQuestion[] }
+  // source: what the model read. Quizzes from before transcripts come back as 'description'.
+  | { status: 'ready'; summary: string; questions: StudyQuestion[]; source?: 'transcript' | 'description' }
   | { status: 'pending' | 'busy' | 'unavailable' };
 
 /** What the backend said about one answer. */

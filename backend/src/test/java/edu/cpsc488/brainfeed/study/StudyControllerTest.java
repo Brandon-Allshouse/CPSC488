@@ -179,6 +179,18 @@ class StudyControllerTest {
     }
 
     @Test
+    void readyQuizzesSayWhatTheyWereWrittenFrom() {
+        StudyMaterial fromTranscript = new StudyMaterial("Summary.", List.of(), StudyMaterial.Source.TRANSCRIPT);
+        assertEquals("transcript", StudyController.body(
+                new StudyGenerator.Result(StudyGenerator.Status.READY, fromTranscript)).get("source"));
+        // old quizzes (and every quiz from before transcripts) are from the description
+        assertEquals("description", StudyController.body(
+                new StudyGenerator.Result(StudyGenerator.Status.READY, new StudyMaterial("Summary.", List.of())))
+                .get("source"));
+        assertFalse(StudyController.body(StudyGenerator.Result.of(StudyGenerator.Status.PENDING)).containsKey("source"));
+    }
+
+    @Test
     void unavailableWhenTheDailyLimitIsUsedUp() throws Exception {
         repository.writtenToday = StudyGenerator.DAILY_LIMIT;
         assertEquals("unavailable", mapper.readTree(get(StudyGeneratorTest.VIDEO).body()).get("status").asText());

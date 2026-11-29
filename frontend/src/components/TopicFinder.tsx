@@ -61,10 +61,13 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
     change('');
   }
 
-  // "in Space", so people can tell Physics' Mechanics from another one
+  // "in Space", so people can tell Physics' Mechanics from another one. A typed topic filed under a
+  // sub-subject gets the whole path: "in Cybersecurity › Security Certifications".
   function where(topic: Topic) {
-    const subject = topic.parentId === null ? undefined : byId.get(topic.parentId);
-    return subject ? ` in ${subject.name}` : '';
+    const parent = topic.parentId === null ? undefined : byId.get(topic.parentId);
+    if (!parent) return '';
+    const grandparent = parent.parentId === null ? undefined : byId.get(parent.parentId);
+    return grandparent ? ` in ${grandparent.name} › ${parent.name}` : ` in ${parent.name}`;
   }
 
   /** Picks a topic we already have and says what happened. */

@@ -127,7 +127,7 @@ final class StudyParser {
             questions.add(new StudyMaterial.Question(question.question(), List.copyOf(options),
                     options.indexOf(answer), question.explanation()));
         }
-        return new StudyMaterial(material.summary(), List.copyOf(questions));
+        return new StudyMaterial(material.summary(), List.copyOf(questions), material.source());
     }
 
     /** A cleaned, non-blank string of at most maxLength characters, or null if it isn't one. */

@@ -11,6 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Runs against the real test database (see TestDatabase).
@@ -47,6 +48,39 @@ class VideoRepositoryTest {
     }
 
     @Test
+    void videoLengthsAreSavedAndComeBackInTheFeed() {
+        videos.saveAll(List.of(video("video000001", math, "Long lesson").withDuration(3720),
+                video("video000002", math, "No length yet")));
+        List<Video> page = videos.page(List.of(math), 1, 0, 10);
+        assertEquals(Integer.valueOf(3720), page.stream().filter(v -> v.youtubeId().equals("video000001"))
+                .findFirst().orElseThrow().durationSeconds());
+        assertEquals(null, page.stream().filter(v -> v.youtubeId().equals("video000002"))
+                .findFirst().orElseThrow().durationSeconds());
+    }
+
+    @Test
+    void aRefreshFillsInAMissingLengthButChangesNothingElse() {
+        videos.saveAll(List.of(video("video000001", math, "First title")));
+        videos.saveAll(List.of(video("video000001", math, "Changed title").withDuration(185)));
+        assertEquals(185, TestDatabase.number("SELECT duration_seconds FROM videos WHERE youtube_id = 'video000001'"));
+        assertEquals("First title", TestDatabase.text("SELECT title FROM videos WHERE youtube_id = 'video000001'"));
+    }
+
+    @Test
+    void aKnownLengthIsntOverwrittenOrWiped() {
+        videos.saveAll(List.of(video("video000001", math, "Lesson").withDuration(185)));
+        videos.saveAll(List.of(video("video000001", math, "Lesson").withDuration(999)));
+        videos.saveAll(List.of(video("video000001", math, "Lesson")));
+        assertEquals(185, TestDatabase.number("SELECT duration_seconds FROM videos WHERE youtube_id = 'video000001'"));
+    }
+
+    @Test
+    void theDatabaseRefusesImpossibleLengths() {
+        assertThrows(RuntimeException.class,
+                () -> videos.saveAll(List.of(video("video000001", math, "Too long").withDuration(90_000))));
+    }
+
+    @Test
     void bannedVideosAreNeverSavedAgain() {
         TestDatabase.exec("INSERT INTO banned_videos (youtube_id, reason) VALUES ('video000001', 'spam')");
         videos.saveAll(List.of(video("video000001", math, "Banned"), video("video000002", math, "Fine")));
@@ -60,6 +94,24 @@ class VideoRepositoryTest {
         List<Video> page = videos.page(List.of(math), 1, 0, 10);
         assertEquals(2, page.size());
         assertTrue(page.stream().noneMatch(v -> v.topicId() == space));
+    }
+
+    @Test
+    void aTypedTopicUnderASubSubjectShowsUpForItsSubject() {
+        // Cybersecurity > Security Certifications > CISSP: picking either of the top two brings CISSP in
+        int cybersecurity = TestDatabase.topicId("Cybersecurity");
+        int certs = TestDatabase.topicId("Security Certifications");
+        int cissp = (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source) "
+                + "VALUES (?, 'CISSP', 'cissp exam prep', 'ai') RETURNING id", certs);
+        videos.saveAll(List.of(video("video000001", cissp, "CISSP"), video("video000002", certs, "Certs"),
+                video("video000003", math, "Math")));
+        assertEquals(List.of("video000001", "video000002"), ids(videos.page(List.of(cybersecurity), 1, 0, 10)));
+        assertEquals(List.of("video000001", "video000002"), ids(videos.page(List.of(certs), 1, 0, 10)));
+        assertEquals(List.of("video000001"), ids(videos.page(List.of(cissp), 1, 0, 10)));
+    }
+
+    private static List<String> ids(List<Video> page) {
+        return page.stream().map(Video::youtubeId).sorted().toList();
     }
 
     @Test

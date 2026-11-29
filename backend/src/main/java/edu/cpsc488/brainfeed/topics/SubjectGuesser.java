@@ -11,15 +11,20 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Picks a subject for a new topic in microseconds, so adding doesn't wait on the LLM. It's a
- * first guess: {@link TopicReviewer} moves the topic later if the model knows better. In order:
+ * Picks where a new topic goes in microseconds, so adding doesn't wait on the LLM. It's a first
+ * guess: {@link TopicReviewer} moves the topic later if the model knows better. In order:
  * <ol>
- *   <li>a word from the name in the keyword list below ("black holes" has "hole", so Space)</li>
+ *   <li>a word from the name that points at a seeded sub-subject ("CISSP" is a security
+ *       certification, "Kubernetes" is DevOps)</li>
+ *   <li>a word in the subject keyword list ("black holes" has "hole", so Space)</li>
  *   <li>a word shared with a topic or subject we have ("Organic Reactions" shares "reaction"
  *       with Chemical Reactions, so Chemistry)</li>
  *   <li>otherwise {@link #FALLBACK}</li>
  * </ol>
- * Only subjects that exist in the catalog are returned.
+ * A subject found by 2 or 3 goes one level down when one of its seeded sub-subjects shares a word
+ * with the name ("Spanish Verbs" goes to Languages, then Spanish). Words are tried from the last
+ * one back, since an English name's main word is usually last: "French Revolution" is history,
+ * not French. Only places that exist in the catalog are returned.
  */
 final class SubjectGuesser {
 
@@ -31,12 +36,16 @@ final class SubjectGuesser {
     static final Map<String, Set<String>> KEYWORDS = Map.ofEntries(
             Map.entry("Space", Set.of("planet", "star", "galaxy", "hole", "nebula", "comet", "asteroid", "moon",
                     "mar", "jupiter", "saturn", "astronomy", "astrophysics", "rocket", "orbit", "nasa", "telescope",
-                    "universe", "cosmos", "exoplanet", "supernova", "eclipse")),
+                    "universe", "cosmo", "exoplanet", "supernova", "eclipse")),
             Map.entry("Math", Set.of("math", "algebra", "calculus", "geometry", "equation", "fraction", "matrix",
                     "matrice", "probability", "number", "integral", "derivative", "vector", "proof", "topology")),
             Map.entry("Programming", Set.of("coding", "code", "python", "java", "javascript", "typescript", "rust",
-                    "c++", "c#", "react", "html", "css", "sql", "linux", "git", "api", "software", "algorithm",
-                    "programming", "docker", "kubernete", "aws", "cloud", "ai", "network", "computer", "hacking")),
+                    "c++", "c#", "react", "html", "css", "git", "api", "software", "algorithm", "programming",
+                    "computer")),
+            Map.entry("Cybersecurity", Set.of("security", "cybersecurity", "infosec", "malware", "phishing",
+                    "ransomware", "antivirus", "password")),
+            Map.entry("Information Technology", Set.of("comptia", "sysadmin")),
+            Map.entry("AI and Data Science", Set.of("ai", "artificial")),
             Map.entry("Physics", Set.of("physics", "quantum", "gravity", "force", "energy", "motion", "optics",
                     "magnet", "particle", "nuclear", "atomic")),
             Map.entry("Chemistry", Set.of("chemistry", "chemical", "molecule", "element", "acid", "reaction",
@@ -72,39 +81,75 @@ final class SubjectGuesser {
             Map.entry("Business", Set.of("business", "marketing", "startup", "sale", "management", "accounting",
                     "leadership", "entrepreneurship")));
 
-    // Too common to say anything about the subject.
+    // Words that name something only one seeded sub-subject covers: mostly exam and tool names,
+    // which share no words with the field ("CISSP", "CCNA", "Kubernetes"). Singular form, like
+    // KEYWORDS. Kept to names people really type; the review handles the rest.
+    static final Map<String, Set<String>> SUB_KEYWORDS = Map.ofEntries(
+            Map.entry("Security Certifications", Set.of("cissp", "cism", "cisa", "ccsp", "sscp", "cgrc", "crisc",
+                    "isc2", "oscp", "ceh", "gsec", "giac", "security+", "cysa+", "pentest+", "casp+")),
+            Map.entry("Ethical Hacking", Set.of("hacking", "hacker", "pentest", "pentesting", "ctf")),
+            Map.entry("Cryptography", Set.of("cryptography", "encryption", "cipher")),
+            Map.entry("Network Security", Set.of("firewall", "vpn")),
+            Map.entry("Incident Response", Set.of("forensic", "siem")),
+            Map.entry("Governance Risk and Compliance", Set.of("compliance", "gdpr", "hipaa")),
+            Map.entry("Computer Networking", Set.of("networking", "ccna", "ccnp", "network+", "tcp", "subnet",
+                    "router", "routing", "dns", "ethernet", "wifi")),
+            Map.entry("Linux", Set.of("linux", "ubuntu", "unix", "bash")),
+            Map.entry("IT Support", Set.of("a+", "helpdesk")),
+            Map.entry("Cloud Computing", Set.of("aws", "azure", "gcp", "cloud", "serverless")),
+            Map.entry("DevOps", Set.of("devop", "docker", "kubernete", "terraform", "ansible", "jenkin")),
+            Map.entry("Databases", Set.of("sql", "mysql", "postgresql", "postgre", "mongodb", "database")),
+            Map.entry("Deep Learning", Set.of("neural", "pytorch", "tensorflow")),
+            Map.entry("Generative AI", Set.of("llm", "chatgpt", "gpt", "genai")),
+            Map.entry("Data Analysis", Set.of("analytics", "tableau", "visualization")),
+            Map.entry("Management", Set.of("pmp", "agile", "scrum")));
+
+    // Too common to say anything about where a topic goes.
     private static final Set<String> STOP_WORDS = Set.of("and", "the", "for", "with", "basic", "intro",
-            "introduction", "advanced", "how", "what", "learn", "learning", "beginner", "101");
+            "introduction", "advanced", "how", "what", "learn", "learning", "beginner", "101", "exam",
+            "certification", "certificate", "course", "fundamental");
 
     private SubjectGuesser() {
     }
 
-    /** The subject a new topic called {@code name} should start under, or empty if there's none to use. */
+    /**
+     * Where a new topic called {@code name} should start: a subject or a seeded sub-subject, or
+     * empty if there's none to use.
+     */
     static Optional<Topic> guess(String name, List<Topic> catalog) {
         Map<String, Topic> subjects = new HashMap<>();
-        Map<Integer, Topic> byId = new HashMap<>();
+        Map<String, Topic> subSubjects = new HashMap<>();
+        Map<Integer, Topic> byId = AiTopicRepository.byId(catalog);
         for (Topic topic : catalog) {
-            byId.put(topic.id(), topic);
             if (topic.parentId() == null) {
                 subjects.put(topic.name(), topic);
+            } else if (AiTopicRepository.canHoldTopics(topic, byId)) {
+                subSubjects.put(topic.name(), topic);
             }
         }
         String[] words = TopicNames.singularKey(name).split(" ");
-        for (String word : words) {
-            for (Map.Entry<String, Set<String>> entry : KEYWORDS.entrySet()) {
-                if (entry.getValue().contains(word) && subjects.containsKey(entry.getKey())) {
-                    return Optional.of(subjects.get(entry.getKey()));
-                }
+        // A plain list, not Set.of, which throws on a name with a repeated word like "Bora Bora".
+        List<String> nameWords = Arrays.asList(words);
+        for (int i = words.length - 1; i >= 0; i--) {
+            Optional<Topic> sub = lookUp(words[i], SUB_KEYWORDS, subSubjects);
+            if (sub.isPresent()) {
+                return sub;
             }
         }
-        // Worked out once, not once per word. A plain list, not Set.of, which throws on a name
-        // with a repeated word like "Bora Bora" and so broke every add after it.
+        for (int i = words.length - 1; i >= 0; i--) {
+            Optional<Topic> subject = lookUp(words[i], KEYWORDS, subjects);
+            if (subject.isPresent()) {
+                return Optional.of(narrow(subject.get(), nameWords, catalog));
+            }
+        }
+        // Worked out once, not once per word.
         List<List<String>> topicWords = new ArrayList<>(catalog.size());
         for (Topic topic : catalog) {
             topicWords.add(Arrays.asList(TopicNames.singularKey(topic.name()).split(" ")));
         }
-        for (String word : words) {
-            if (word.length() < 3 || STOP_WORDS.contains(word)) {
+        for (int w = words.length - 1; w >= 0; w--) {
+            String word = words[w];
+            if (!meaningful(word)) {
                 continue;
             }
             for (int i = 0; i < catalog.size(); i++) {
@@ -112,13 +157,56 @@ final class SubjectGuesser {
                 if (FALLBACK.equals(topic.name()) || !topicWords.get(i).contains(word)) {
                     continue;
                 }
-                Topic subject = topic.parentId() == null ? topic : byId.get(topic.parentId());
+                Topic subject = topic;
+                while (subject != null && subject.parentId() != null) {
+                    subject = byId.get(subject.parentId());
+                }
                 // Topics in Explore were never placed, so they don't tell us anything.
                 if (subject != null && !FALLBACK.equals(subject.name())) {
-                    return Optional.of(subject);
+                    return Optional.of(narrow(subject, nameWords, catalog));
                 }
             }
         }
         return Optional.ofNullable(subjects.get(FALLBACK));
+    }
+
+    private static Optional<Topic> lookUp(String word, Map<String, Set<String>> keywords, Map<String, Topic> places) {
+        for (Map.Entry<String, Set<String>> entry : keywords.entrySet()) {
+            if (entry.getValue().contains(word) && places.containsKey(entry.getKey())) {
+                return Optional.of(places.get(entry.getKey()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The subject's seeded sub-subject that shares a word with the name, or the subject. The word
+     * has to be in only one of its sub-subjects: "security" is in three of Cybersecurity's, so
+     * "Security Basics" stays at Cybersecurity instead of landing in whichever comes first.
+     */
+    private static Topic narrow(Topic subject, List<String> nameWords, List<Topic> catalog) {
+        Map<String, List<Topic>> subsByWord = new HashMap<>();
+        for (Topic topic : catalog) {
+            if (topic.ai() || !Integer.valueOf(subject.id()).equals(topic.parentId())) {
+                continue;
+            }
+            for (String word : TopicNames.singularKey(topic.name()).split(" ")) {
+                List<Topic> subs = subsByWord.computeIfAbsent(word, w -> new ArrayList<>());
+                if (!subs.contains(topic)) {
+                    subs.add(topic);
+                }
+            }
+        }
+        for (int i = nameWords.size() - 1; i >= 0; i--) {
+            List<Topic> subs = subsByWord.get(nameWords.get(i));
+            if (meaningful(nameWords.get(i)) && subs != null && subs.size() == 1) {
+                return subs.get(0);
+            }
+        }
+        return subject;
+    }
+
+    private static boolean meaningful(String word) {
+        return word.length() >= 3 && !STOP_WORDS.contains(word);
     }
 }

@@ -133,6 +133,98 @@ class TopicReviewerTest {
     }
 
     @Test
+    void placesATopicUnderASubSubject() {
+        int cissp = add("CISSP");
+        llm.replies.add(TopicParserTest.review(false, "Cybersecurity", "Security Certifications", "CISSP exam prep"));
+        reviewer.queue(cissp);
+        assertEquals(TestDatabase.topicId("Security Certifications"),
+                TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", cissp));
+        // the prompt offered it
+        assertTrue(llm.prompts.get(0).contains("Cybersecurity: Network Security"));
+    }
+
+    // A topic the old review put in Business, the way CISSP really was on the dev database.
+    private int oldPlacement(String name, String subject) {
+        int id = add(name);
+        TestDatabase.exec("UPDATE topics SET parent_id = ?, reviewed_at = now(), review_version = NULL WHERE id = ?",
+                TestDatabase.topicId(subject), id);
+        return id;
+    }
+
+    @Test
+    void aStartupReReviewsTopicsAnOlderVersionPlaced() {
+        int cissp = oldPlacement("CISSP", "Business");
+        llm.replies.add(TopicParserTest.review(false, "Cybersecurity", "Security Certifications", "CISSP exam prep"));
+        reviewer.queueWaiting();
+        assertEquals(TestDatabase.topicId("Security Certifications"),
+                TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", cissp));
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", cissp));
+        assertEquals("CISSP exam prep", TestDatabase.text("SELECT search_query FROM topics WHERE id = ?", cissp));
+    }
+
+    @Test
+    void aReReviewDoesNotDeleteOnTheModelsWordAlone() {
+        // it passed a review already and people may follow it, so a flag now is left for an admin
+        int cissp = oldPlacement("CISSP", "Business");
+        TestDatabase.exec("INSERT INTO user_interests (user_id, topic_id) VALUES (?, ?)", user, cissp);
+        llm.replies.add(TopicParserTest.review(true, "Cybersecurity", "Security Certifications", "x explained"));
+        reviewer.queueWaiting();
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topics WHERE id = ?", cissp));
+        assertEquals(TestDatabase.topicId("Business"), TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", cissp));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM user_interests WHERE topic_id = ?", cissp));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM banned_topic_names"));
+        // and it isn't asked about again until the next version
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", cissp));
+    }
+
+    @Test
+    void aReReviewStillRemovesWhatTheDenylistNowBlocks() {
+        TestDatabase.exec("INSERT INTO topics (parent_id, name, search_query, source, created_by, reviewed_at) "
+                + "VALUES (?, 'Nsfw Clips', 'x', 'ai', ?, now())", TestDatabase.topicId("Explore"), user);
+        reviewer.queueWaiting();
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE name = 'Nsfw Clips'"));
+        assertTrue(repository.isBanned("Nsfw Clips"));
+        // the list is exact, so the model wasn't needed
+        assertTrue(llm.prompts.isEmpty());
+    }
+
+    @Test
+    void aNewTopicWaitsForAtMostOneReReview() {
+        Deque<Runnable> tasks = new ArrayDeque<>();
+        TopicReviewer queued = new TopicReviewer(repository, llm, tasks::add, AiTopicRepositoryTest.ROOMY);
+        add("Knitting");
+        oldPlacement("CISSP", "Business");
+        oldPlacement("CompTIA Security+", "Programming");
+        for (int i = 0; i < 4; i++) {
+            llm.replies.add(TopicParserTest.review(false, "Cybersecurity", "Security Certifications", "exam prep"));
+        }
+        queued.queueWaiting();
+        // someone types a topic while the re-reviews are running
+        tasks.poll().run();
+        int typed = add("Origami Boats");
+        queued.queue(typed);
+        while (!tasks.isEmpty()) {
+            tasks.poll().run();
+        }
+        List<String> order = llm.prompts.stream().map(p -> p.substring(p.indexOf("<topic>"))).toList();
+        assertEquals(List.of("<topic>Knitting</topic>", "<topic>CISSP</topic>", "<topic>Origami Boats</topic>",
+                "<topic>CompTIA Security+</topic>"), order);
+        assertTrue(repository.nextStale(TopicReviewer.REVIEW_VERSION).isEmpty());
+        assertEquals(List.of(), repository.unreviewed(10));
+    }
+
+    @Test
+    void reReviewsStopWhenTheModelIsDown() {
+        int cissp = oldPlacement("CISSP", "Business");
+        oldPlacement("CompTIA Security+", "Programming");
+        llm.replies.add(new IOException("connection refused"));
+        reviewer.queueWaiting();
+        // one try, then it waits for the next start instead of looping
+        assertEquals(1, llm.prompts.size());
+        assertEquals(cissp, repository.nextStale(TopicReviewer.REVIEW_VERSION).orElseThrow().id());
+    }
+
+    @Test
     void aRejectedQueueDoesNotThrow() {
         TopicReviewer shutDown = new TopicReviewer(repository, llm, task -> {
             throw new java.util.concurrent.RejectedExecutionException();

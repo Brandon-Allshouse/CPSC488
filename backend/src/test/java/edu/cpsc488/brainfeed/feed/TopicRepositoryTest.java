@@ -42,13 +42,14 @@ class TopicRepositoryTest {
     @Test
     void listsSubjectsAlphabeticallyThenSubSubjects() {
         List<Topic> all = topics.listAll();
-        // 20 subjects and 100 sub-subjects, plus the Explore subject (all seeded in R__schema.sql)
-        assertEquals(121, all.size());
+        // 23 subjects and 114 sub-subjects, plus the Explore subject (all seeded in R__schema.sql)
+        assertEquals(138, all.size());
         List<Topic> subjects = all.stream().filter(topic -> topic.parentId() == null).toList();
-        assertEquals(21, subjects.size());
-        assertEquals("Art", subjects.get(0).name());
+        assertEquals(24, subjects.size());
+        assertEquals("AI and Data Science", subjects.get(0).name());
+        assertEquals("Art", subjects.get(1).name());
         // every subject comes before every sub-subject
-        assertNull(all.get(20).parentId());
+        assertNull(all.get(23).parentId());
         assertEquals(math, all.stream().filter(t -> t.name().equals("Algebra 2")).findFirst().orElseThrow().parentId());
         assertTrue(all.stream().noneMatch(Topic::ai));
     }
@@ -105,7 +106,7 @@ class TopicRepositoryTest {
         topics.replaceInterests(user, List.of(space));
         List<TopicRepository.SearchTopic> due = topics.dueForRefresh(Duration.ofDays(7));
         assertEquals(space, due.get(0).id());
-        assertEquals(121, due.size());
+        assertEquals(138, due.size());
     }
 
     @Test

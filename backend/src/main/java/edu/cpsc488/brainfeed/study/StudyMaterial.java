@@ -1,14 +1,41 @@
 package edu.cpsc488.brainfeed.study;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * A video's summary and quiz questions, written by the LLM and checked by {@link StudyParser}.
  * Every string here started as LLM output, so the frontend shows it as plain text only.
+ *
+ * @param source what the model read: the video's transcript or its description
  */
-public record StudyMaterial(String summary, List<Question> questions) {
+public record StudyMaterial(String summary, List<Question> questions, Source source) {
 
     /** One multiple-choice question. answerIndex points into options (0-3). */
     public record Question(String question, List<String> options, int answerIndex, String explanation) {
+    }
+
+    /** What the model wrote from. Saved in video_study.source and sent to the page in lowercase. */
+    public enum Source {
+        TRANSCRIPT,
+        DESCRIPTION;
+
+        /** The database value. NULL is a quiz from before transcripts, which all came from descriptions. */
+        static Source fromDatabase(String value) {
+            return "transcript".equals(value) ? TRANSCRIPT : DESCRIPTION;
+        }
+
+        String value() {
+            return name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** From the description: what every quiz was before transcripts, and what the parser starts with. */
+    public StudyMaterial(String summary, List<Question> questions) {
+        this(summary, questions, Source.DESCRIPTION);
+    }
+
+    StudyMaterial withSource(Source newSource) {
+        return new StudyMaterial(summary, questions, newSource);
     }
 }

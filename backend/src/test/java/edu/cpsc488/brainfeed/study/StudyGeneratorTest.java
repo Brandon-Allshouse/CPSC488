@@ -201,6 +201,61 @@ class StudyGeneratorTest {
         assertEquals(StudyGenerator.Status.READY, generator.request(VIDEO).status());
     }
 
+    // for the transcript tests: counts how often the description was looked up
+    int descriptionLookups = 0;
+
+    StudyGenerator generatorWithTranscripts(StudyGenerator.Transcripts transcripts) {
+        return new StudyGenerator(repository, llm, transcripts, id -> {
+            descriptionLookups++;
+            return descriptions.describe(id);
+        }, jobs::add, clock, NO_SHUFFLE);
+    }
+
+    static final String TRANSCRIPT = "today we look at derivatives, which tell you how fast a function "
+            + "changes at one point, and we find them with the limit of the slope of secant lines";
+
+    @Test
+    void usesTheTranscriptWhenThereIsOneAndSavesThatSource() {
+        StudyGenerator generator = generatorWithTranscripts(id -> Optional.of(TRANSCRIPT));
+        generator.request(VIDEO);
+        runJobs();
+        assertTrue(llm.prompts.get(0).contains("Transcript: today we look at derivatives"));
+        assertTrue(!llm.prompts.get(0).contains("Description:"));
+        assertEquals(StudyMaterial.Source.TRANSCRIPT, repository.saved.get(VIDEO).source());
+        // the description isn't needed, so its YouTube quota unit isn't spent
+        assertEquals(0, descriptionLookups);
+    }
+
+    @Test
+    void fallsBackToTheDescriptionWithoutATranscript() {
+        StudyGenerator generator = generatorWithTranscripts(id -> Optional.empty());
+        generator.request(VIDEO);
+        runJobs();
+        assertTrue(llm.prompts.get(0).contains("Description: Slopes of tangent lines."));
+        assertEquals(StudyMaterial.Source.DESCRIPTION, repository.saved.get(VIDEO).source());
+        assertEquals(1, descriptionLookups);
+    }
+
+    @Test
+    void aBrokenTranscriptFetcherStillLeavesTheDescription() {
+        StudyGenerator generator = generatorWithTranscripts(id -> {
+            throw new IllegalStateException("bug in the fetcher");
+        });
+        generator.request(VIDEO);
+        runJobs();
+        assertEquals(StudyMaterial.Source.DESCRIPTION, repository.saved.get(VIDEO).source());
+        assertEquals(StudyGenerator.Status.READY, generator.request(VIDEO).status());
+    }
+
+    @Test
+    void theSourceSurvivesTheShuffle() {
+        StudyGenerator generator = new StudyGenerator(repository, llm, id -> Optional.of(TRANSCRIPT),
+                descriptions, jobs::add, clock, new Random(7));
+        generator.request(VIDEO);
+        runJobs();
+        assertEquals(StudyMaterial.Source.TRANSCRIPT, repository.saved.get(VIDEO).source());
+    }
+
     @Test
     void unknownVideosAreNotFound() {
         assertEquals(StudyGenerator.Status.NOT_FOUND, generator().request("unknown0001").status());

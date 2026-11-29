@@ -75,7 +75,8 @@ class DatabaseMigrationTest {
         // the seeded topics weren't added a second time
         assertEquals(topicsBefore, count("SELECT count(*) FROM {s}.topics"));
         // and the id counter didn't go back below the AI topic, which would break the next insert
-        assertEquals(count("SELECT max(id) FROM {s}.topics"), count("SELECT last_value FROM {s}.topics_id_seq"));
+        // (the seeds from 1,000,001 up are deliberately out of its range)
+        assertEquals(count("SELECT max(id) FROM {s}.topics WHERE id < 1000000"), count("SELECT last_value FROM {s}.topics_id_seq"));
     }
 
     @Test

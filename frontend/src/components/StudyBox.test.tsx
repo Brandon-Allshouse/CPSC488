@@ -54,6 +54,22 @@ describe('StudyBox', () => {
     expect(screen.getByText(/Written by AI/)).toBeTruthy();
   });
 
+  it('says the quiz came from the captions when the model read them', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ ...ready, source: 'transcript' } as VideoStudy);
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByText(/from what the video says \(its captions\)/)).toBeTruthy();
+  });
+
+  it('says it only had the description otherwise, including for older quizzes', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ ...ready, source: 'description' } as VideoStudy);
+    const { unmount } = render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByText(/title and description/)).toBeTruthy();
+    unmount();
+    vi.mocked(fetchVideoStudy).mockResolvedValue(ready);
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByText(/title and description/)).toBeTruthy();
+  });
+
   it('keeps checking while the summary is being written', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchVideoStudy).mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce(ready);

@@ -21,6 +21,8 @@ export interface Video {
   channelTitle: string;
   topicId: number;
   publishedAt: string;
+  /** Length in seconds; null for videos saved before we looked lengths up. */
+  durationSeconds?: number | null;
 }
 
 /**
@@ -28,7 +30,7 @@ export interface Video {
  * date, since it may not be in the feed pages loaded so far.
  */
 export type FeedVideo = Pick<Video, 'youtubeId' | 'title' | 'channelTitle'> &
-  Partial<Pick<Video, 'topicId' | 'publishedAt'>>;
+  Partial<Pick<Video, 'topicId' | 'publishedAt' | 'durationSeconds'>>;
 
 export interface FeedPage {
   videos: Video[];

@@ -1,0 +1,8 @@
+{
+  "events": [
+    { "tStartMs": 0, "dDurationMs": 28000, "id": 1 },
+    { "tStartMs": 0, "segs": [ { "utf8": "[Music]" } ] },
+    { "tStartMs": 9000, "segs": [ { "utf8": "[Music]" } ] },
+    { "tStartMs": 18000, "segs": [ { "utf8": "wow" } ] }
+  ]
+}

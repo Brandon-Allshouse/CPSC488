@@ -1,0 +1,27 @@
+{
+  "wireMagic": "pb3",
+  "events": [
+    { "tStartMs": 0, "dDurationMs": 236640, "id": 1, "wpWinPosId": 1, "wsWinStyleId": 1 },
+    { "tStartMs": 240, "dDurationMs": 3760, "wWinId": 1, "segs": [
+      { "utf8": "[Music]" } ] },
+    { "tStartMs": 1240, "dDurationMs": 3760, "wWinId": 1, "segs": [
+      { "utf8": "hey", "acAsrConf": 0 }, { "utf8": " econ", "tOffsetMs": 119 }, { "utf8": " students", "tOffsetMs": 440 },
+      { "utf8": " today", "tOffsetMs": 800 }, { "utf8": " we", "tOffsetMs": 920 }, { "utf8": " talk", "tOffsetMs": 1000 },
+      { "utf8": " about", "tOffsetMs": 1100 }, { "utf8": " economies", "tOffsetMs": 1200 }, { "utf8": " of", "tOffsetMs": 1300 },
+      { "utf8": " scale", "tOffsetMs": 1400 } ] },
+    { "tStartMs": 1910, "dDurationMs": 2090, "wWinId": 1, "aAppend": 1, "segs": [ { "utf8": "\n" } ] },
+    { "tStartMs": 5000, "dDurationMs": 4000, "wWinId": 1, "segs": [
+      { "utf8": ">> when" }, { "utf8": " a" }, { "utf8": " firm" }, { "utf8": " grows" }, { "utf8": " its" },
+      { "utf8": " long" }, { "utf8": " run" }, { "utf8": " average" }, { "utf8": " total" }, { "utf8": " cost" },
+      { "utf8": " falls" } ] },
+    { "tStartMs": 9000, "dDurationMs": 4000, "wWinId": 1, "segs": [
+      { "utf8": "that" }, { "utf8": " is" }, { "utf8": " called" }, { "utf8": " economies" }, { "utf8": " of" },
+      { "utf8": " scale" }, { "utf8": " and" }, { "utf8": " when" }, { "utf8": " it" }, { "utf8": " rises" },
+      { "utf8": " we" }, { "utf8": " call" }, { "utf8": " it" }, { "utf8": " diseconomies" }, { "utf8": " of" },
+      { "utf8": " scale" } ] },
+    { "tStartMs": 13000, "dDurationMs": 2000, "wWinId": 1, "segs": [ { "utf8": "[Applause]" } ] },
+    { "tStartMs": 15000, "dDurationMs": 4000, "wWinId": 1, "segs": [
+      { "utf8": "the" }, { "utf8": " flat" }, { "utf8": " part" }, { "utf8": " in" }, { "utf8": " between" },
+      { "utf8": " is" }, { "utf8": " constant" }, { "utf8": " returns" }, { "utf8": " to" }, { "utf8": " scale" } ] }
+  ]
+}

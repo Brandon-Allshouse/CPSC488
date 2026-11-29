@@ -44,17 +44,20 @@ with `COOKIE_SECURE=true`.
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
 | GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`      | `200 { videos, nextPage, fetching }`; see below         |
 
-Topics come in two levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2) has its
-subject's id. Asking for a subject's id in `/api/feed` or saving it as an interest includes all
-of its sub-subjects. The list comes back with subjects first (A to Z), then sub-subjects in the
-order they're usually learned. `ai` is true for topics a user added by typing them (see
-"Topic finder API"). To add a seeded topic, add a row to the seed list in `R__schema.sql` (see
-[database.md](database.md#migrations)).
+Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
+has its subject's id; a topic a user typed can also sit under a seeded sub-subject (Cybersecurity ›
+Security Certifications › CISSP). Asking for a topic's id in `/api/feed` or saving it as an
+interest includes everything under it. The list comes back with subjects first (A to Z), then the
+rest in id order (sub-subjects in the order they're usually learned). `ai` is true for topics a
+user added by typing them (see "Topic finder API"). To add a seeded topic, see
+[database.md](database.md#migrations).
 
 The topic list and feed are public, so guests can use them; guests' interests stay in the browser.
 `nextPage` is null at the end. `fetching` is true when some of the topics have never been searched
 and that search is happening now, so ask for page 0 again in a few seconds.
-A `video` is `{ youtubeId, title, channelTitle, topicId, publishedAt }`. Pages hold 10 videos. The
+A `video` is `{ youtubeId, title, channelTitle, topicId, publishedAt, durationSeconds }`; `durationSeconds`
+is null for videos saved before lengths were looked up (they get one at their topic's next refresh).
+Videos can be any length: short clips and full lessons are mixed. Pages hold 10 videos. The
 feed comes in a shuffled order, and the same `seed` always gives the same order, so keep it while
 scrolling. Videos are served from our database (each topic is re-searched about once a week by
 `FeedRefresher`, see [architecture.md](architecture.md#youtube-quota)), so browsing never spends
@@ -142,7 +145,7 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 
 | Method | Path                              | Body | Success response |
 |--------|-----------------------------------|------|------------------|
-| GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions? }`. `400` for an invalid id, `404` if the video isn't in our database |
+| GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions?, source? }`. `400` for an invalid id, `404` if the video isn't in our database |
 | POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist, or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
 | GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you } }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `429` past 30 a minute per IP |
 
@@ -150,6 +153,8 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 
 - `ready`: `summary` (a string) and `questions` (1-3 of `{ question, options }`, where `options`
   has 4 strings) are included. The right answer and explanation only come back from `answers`.
+  `source` is `"transcript"` when the model read the video's captions and `"description"` when it
+  only had the YouTube description (also for quizzes written before transcripts).
 - `pending`: it's being written. The first request for a video starts this. Ask again in a few seconds.
 - `busy`: 20 videos are already waiting. Ask again in a minute.
 - `unavailable`: Ollama is off or down, the daily limit is used up, or the model failed on this
@@ -209,8 +214,8 @@ ignoring case, spacing and punctuation ("Pre Algebra" is Pre-Algebra), then sing
 ("black hole"), then a small typo (an edit distance of 1 for 5-8 characters, 2 from 9 on, none for
 4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A typo
 match comes back with `similar: true`; send the same name with `asTyped: true` to skip typo
-matching and add it as typed. A new topic goes under a quick guess at its subject
-(`SubjectGuesser`), or under **Explore** (seeded in `R__schema.sql`). Its videos are fetched right
+matching and add it as typed. A new topic goes under a quick guess (`SubjectGuesser`): a subject
+or one of its seeded sub-subjects, or under **Explore** (seeded in `R__schema.sql`). Its videos are fetched right
 away (see [architecture.md](architecture.md#youtube-quota)), and it's queued for the AI review,
 which may move it, give it a better YouTube search, or remove it and block its name (see
 [ai-features.md](ai-features.md#typed-topics-and-the-ai-review)).

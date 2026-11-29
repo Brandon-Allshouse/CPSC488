@@ -43,6 +43,7 @@ import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
 import edu.cpsc488.brainfeed.study.StudyGenerator;
 import edu.cpsc488.brainfeed.study.StudyRepository;
+import edu.cpsc488.brainfeed.study.TranscriptFetcher;
 import edu.cpsc488.brainfeed.topics.AiTopicRepository;
 import edu.cpsc488.brainfeed.topics.TopicFinder;
 import edu.cpsc488.brainfeed.topics.TopicFinderController;
@@ -266,7 +267,17 @@ public class App {
             thread.setDaemon(true);
             return thread;
         });
-        StudyGenerator generator = new StudyGenerator(new StudyRepository(dataSource), llm, descriptions, worker);
+        // yt-dlp is only in the Docker image. Without it, summaries come from descriptions as before.
+        StudyGenerator.Transcripts transcripts = StudyGenerator.NO_TRANSCRIPTS;
+        Optional<TranscriptFetcher> fetcher = TranscriptFetcher.installed();
+        if (fetcher.isPresent()) {
+            transcripts = fetcher.get();
+            log.info("Summaries read video transcripts when there are English captions");
+        } else {
+            log.info("Summaries use descriptions only: yt-dlp isn't installed");
+        }
+        StudyGenerator generator = new StudyGenerator(new StudyRepository(dataSource), llm, transcripts, descriptions,
+                worker);
         // Loads the model in the background so the first summary doesn't wait ~10 seconds for it.
         // If Ollama isn't up yet this only logs a warning.
         generator.warmUp();

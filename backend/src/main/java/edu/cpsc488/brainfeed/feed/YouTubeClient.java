@@ -14,7 +14,9 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -26,7 +28,8 @@ import java.util.regex.Pattern;
  * <p>We treat everything YouTube sends back like user input: video ids have to look like real
  * YouTube ids, and titles get control characters removed and a length cap.
  *
- * <p>Each search costs 100 of our 10,000 free quota units per day; a description lookup costs 1.
+ * <p>Each search costs 100 of our 10,000 free quota units per day; a description lookup or a
+ * length lookup (up to 50 videos) costs 1.
  */
 public class YouTubeClient {
 
@@ -37,6 +40,8 @@ public class YouTubeClient {
     static final int MAX_CHANNEL = 200;
     // YouTube allows 5,000; StudyPrompt cuts it down much further before it reaches the LLM
     static final int MAX_DESCRIPTION = 5000;
+    // a day; YouTube caps uploads at 12 hours. Matches videos_duration_range in R__schema.sql.
+    static final int MAX_DURATION = 86_400;
 
     private final String apiKey;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -50,18 +55,37 @@ public class YouTubeClient {
     }
 
     /**
-     * Gets up to 50 short, embeddable videos for the search query.
+     * Gets up to 50 embeddable videos of any length for the search query, with their lengths.
      *
      * @throws IOException if YouTube can't be reached or sends back an error. The message never
      *                     has the API key in it, so it's fine to log.
      */
     public List<Video> search(int topicId, String query) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(searchUrl(query, apiKey)))
+        List<Video> videos = parseResults(get(searchUrl(query, apiKey)), topicId);
+        if (videos.isEmpty()) {
+            return videos;
+        }
+        // search.list doesn't include the length. One videos.list call covers all 50 for 1 quota
+        // unit (a search costs 100). If it fails the videos are still worth having, just unlabelled.
+        Map<String, Integer> lengths;
+        try {
+            lengths = parseDurations(get(durationsUrl(videos.stream().map(Video::youtubeId).toList(), apiKey)));
+        } catch (IOException e) {
+            lengths = Map.of();
+        }
+        List<Video> withLengths = new ArrayList<>(videos.size());
+        for (Video video : videos) {
+            withLengths.add(video.withDuration(lengths.get(video.youtubeId())));
+        }
+        return withLengths;
+    }
+
+    private JsonNode get(String url) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(10))
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-
         HttpResponse<String> response;
         try {
             response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -69,8 +93,7 @@ public class YouTubeClient {
             // Only log the exception type, just in case a message ever includes the URL (and key).
             throw new IOException("YouTube request failed: " + e.getClass().getSimpleName());
         }
-
-        return parseResults(readBody(response.statusCode(), response.body()), topicId);
+        return readBody(response.statusCode(), response.body());
     }
 
     /**
@@ -83,18 +106,7 @@ public class YouTubeClient {
         if (!VIDEO_ID.matcher(videoId).matches()) {
             return Optional.empty();
         }
-        HttpRequest request = HttpRequest.newBuilder(URI.create(videosUrl(videoId, apiKey)))
-                .timeout(Duration.ofSeconds(10))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-        HttpResponse<String> response;
-        try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            throw new IOException("YouTube request failed: " + e.getClass().getSimpleName());
-        }
-        return parseDescription(readBody(response.statusCode(), response.body()));
+        return parseDescription(get(videosUrl(videoId, apiKey)));
     }
 
     /**
@@ -133,15 +145,54 @@ public class YouTubeClient {
         return description.isBlank() ? Optional.empty() : Optional.of(description);
     }
 
+    /**
+     * Any length and any category, on purpose. We used to ask for under 4 minutes in the
+     * "Education" category, but uploaders pick the category themselves and most tech and
+     * certification channels use "Science &amp; Technology". For "ISC2 CGRC" that left 6 relevant
+     * results out of 45 (the rest was filler), against 40 of 50 with no filters, about half of
+     * them short. Broad topics stayed as relevant (Algebra 2: 46 vs 47 of 50) and now get some
+     * long lessons too. Safe search, the topic query and admin bans still apply.
+     */
     static String searchUrl(String query, String apiKey) {
         return SEARCH_URL
                 + "?part=snippet&type=video&maxResults=50"
                 + "&videoEmbeddable=true&safeSearch=strict"
-                + "&videoDuration=short"   // under 4 minutes
-                + "&videoCategoryId=27"    // YouTube's "Education" category
                 + "&relevanceLanguage=en"
                 + "&q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
                 + "&key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8);
+    }
+
+    /** videos.list for just the lengths of these ids (all already checked against VIDEO_ID). */
+    static String durationsUrl(List<String> videoIds, String apiKey) {
+        return VIDEOS_URL
+                + "?part=contentDetails&maxResults=50"
+                + "&id=" + URLEncoder.encode(String.join(",", videoIds), StandardCharsets.UTF_8)
+                + "&fields=" + URLEncoder.encode("items(id,contentDetails(duration))", StandardCharsets.UTF_8)
+                + "&key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Video id to length in seconds, from a videos.list response. YouTube writes lengths as ISO
+     * 8601 ("PT12M34S", "P1DT2H"). Anything that doesn't parse, or is outside 0 to MAX_DURATION
+     * (the database CHECK), is left out rather than stored wrong.
+     */
+    static Map<String, Integer> parseDurations(JsonNode body) {
+        Map<String, Integer> lengths = new HashMap<>();
+        for (JsonNode item : body.path("items")) {
+            String id = item.path("id").asText("");
+            if (!VIDEO_ID.matcher(id).matches()) {
+                continue;
+            }
+            try {
+                long seconds = Duration.parse(item.path("contentDetails").path("duration").asText("")).toSeconds();
+                if (seconds >= 0 && seconds <= MAX_DURATION) {
+                    lengths.put(id, (int) seconds);
+                }
+            } catch (DateTimeParseException e) {
+                // no usable length, so the card just won't show one
+            }
+        }
+        return lengths;
     }
 
     /** Turns a search.list response into videos, skipping anything that looks wrong. */
