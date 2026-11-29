@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-// Tests the input checks and ban rules in AdminController. The endpoints and SQL need a database,
-// so they'll be covered by the API tests later.
+// Tests the input checks and ban rules in AdminController, without a database. The SQL is tested
+// in AdminRepositoryTest, and who can reach the routes in AccessControlTest.
 class AdminControllerTest {
 
     private static final User ADMIN = new User(1, "admin@sru.edu", "testadmin", OffsetDateTime.now(), true);

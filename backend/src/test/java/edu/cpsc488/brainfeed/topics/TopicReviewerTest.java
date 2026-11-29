@@ -21,10 +21,17 @@ class TopicReviewerTest {
     static class FakeLlm implements Llm {
         final Deque<Object> replies = new ArrayDeque<>();
         final List<String> prompts = new ArrayList<>();
+        final List<Integer> replyCaps = new ArrayList<>();
 
         @Override
         public String model() {
             return "gemma4:e4b";
+        }
+
+        @Override
+        public String chat(String system, String user, JsonNode schema, int maxReplyTokens) throws IOException {
+            replyCaps.add(maxReplyTokens);
+            return chat(system, user, schema);
         }
 
         @Override
@@ -64,6 +71,14 @@ class TopicReviewerTest {
         assertEquals(TestDatabase.topicId("Art"), TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", knitting));
         assertEquals("knitting basics for beginners", TestDatabase.text("SELECT search_query FROM topics WHERE id = ?", knitting));
         assertTrue(llm.prompts.get(0).contains("<topic>Knitting</topic>"));
+    }
+
+    @Test
+    void reviewsUseTheSmallReplyCap() {
+        int knitting = add("Knitting");
+        llm.replies.add(TopicParserTest.review(false, "Art", "knitting basics for beginners"));
+        reviewer.queue(knitting);
+        assertEquals(List.of(TopicPrompt.MAX_REPLY_TOKENS), llm.replyCaps);
     }
 
     @Test

@@ -22,6 +22,9 @@ final class TopicPrompt {
 
     // Keeps the prompt small for a 4B model on a CPU once the catalog grows.
     static final int MAX_SUBJECTS = 60;
+    // Real reviews were 28-35 tokens. Without a tighter cap a model stuck repeating itself would
+    // hold the review thread for the general 2,048 tokens (over a minute on a CPU).
+    static final int MAX_REPLY_TOKENS = 128;
 
     static final String SYSTEM = """
             You check topics that people add to BrainFeed, an app of short educational videos. Between \

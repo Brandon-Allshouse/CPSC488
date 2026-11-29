@@ -29,8 +29,8 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   const [topics, setTopics] = useState<Topic[] | null>(null);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initial));
   // Sections that start open: ones with an earlier pick, plus the section of any topic added from
-  // the topic box, so the user can see it there. Only ever grows, so sections the user opens or closes stay
-  // that way while they pick.
+  // the topic box, so the user can see it there. Only ever grows, so sections the user opens or
+  // closes stay that way while they pick.
   const [startOpen, setStartOpen] = useState(() => new Set(initial));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -166,9 +166,8 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
             .map((subject) => {
               const subs = topics.filter((topic) => topic.parentId === subject.id);
               const picked = [subject, ...subs].filter((topic) => selected.has(topic.id)).length;
-              // Sections start open if something in them was already picked.
               if (!matches(subject, subs)) return null;
-              // While searching, matching subjects open so the matching topic is visible.
+              // Open if something in it was picked already, or while searching, so the match shows.
               const open = Boolean(search) || [subject, ...subs].some((topic) => startOpen.has(topic.id));
               return (
                 <details

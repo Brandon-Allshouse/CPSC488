@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { Label } from '@/components/ui/label';
 
-// Language dropdown. UI only for now: picking a language doesn't translate anything yet.
-// To make it work later, either add a translation library (e.g. react-i18next) for the app's text,
-// or send the language to the backend so YouTubeClient searches in it (it currently hardcodes
-// relevanceLanguage=en).
+// Picking a language doesn't translate anything yet. To make it work, add a translation library
+// (e.g. react-i18next) for the app's text, or send the language to the backend so YouTubeClient
+// searches in it (it hardcodes relevanceLanguage=en).
 const LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Español' },
@@ -15,7 +14,7 @@ const LANGUAGES = [
   { code: 'ja', label: '日本語' },
 ];
 
-/** The language dropdown on the interests page. Remembers the pick but doesn't translate yet. */
+/** The language dropdown on the interests page. The pick is only kept while the page is open. */
 export default function LanguageSelect() {
   const [language, setLanguage] = useState('en');
   return (

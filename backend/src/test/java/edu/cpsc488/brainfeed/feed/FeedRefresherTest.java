@@ -142,8 +142,6 @@ class FeedRefresherTest {
         work.forEach(Runnable::run);
     }
 
-    // ---- the hourly run ----
-
     @Test
     void searchesEachDueTopicAndSavesTheVideos() {
         topics.due = List.of(topic(1, "math explained"), topic(2, "history explained"));
@@ -219,8 +217,6 @@ class FeedRefresherTest {
 
         assertTrue(topics.marked.isEmpty());
     }
-
-    // ---- fetching new picks right away ----
 
     @Test
     void newlyPickedTopicsGetFetchedRightAway() {

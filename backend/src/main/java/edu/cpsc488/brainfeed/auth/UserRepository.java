@@ -75,7 +75,7 @@ public class UserRepository {
         } catch (SQLException e) {
             if (UNIQUE_VIOLATION.equals(e.getSQLState())) {
                 // Postgres names the violated index in the message. "users_username_key" is
-                // defined in V1__schema.sql; rename both together.
+                // defined in R__schema.sql; rename both together.
                 String detail = String.valueOf(e.getMessage());
                 if (detail.contains("users_username_key")) {
                     throw ApiException.conflict("That username is already taken.");

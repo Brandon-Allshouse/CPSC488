@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -136,5 +138,34 @@ class StudyParserTest {
     void optionsComeBackInTheSameOrder() {
         List<String> options = StudyParser.parse(reply(GOOD_QUESTION)).orElseThrow().questions().get(0).options();
         assertEquals(List.of("Total change", "Rate of change at one instant", "Average change", "Area under a curve"), options);
+    }
+
+    @Test
+    void shufflingMovesTheAnswerKeyWithItsOption() {
+        StudyMaterial.Question question = new StudyMaterial.Question("Where is the Krebs cycle?",
+                List.of("Cytoplasm", "Nucleus", "Mitochondrial matrix", "Ribosome"), 2, "It's in the matrix.");
+        StudyMaterial material = new StudyMaterial("The Krebs cycle makes NADH.", List.of(question));
+        for (int seed = 0; seed < 50; seed++) {
+            StudyMaterial.Question mixed = StudyParser.shuffled(material, new Random(seed)).questions().get(0);
+            assertEquals("Mitochondrial matrix", mixed.options().get(mixed.answerIndex()));
+            assertEquals(Set.copyOf(question.options()), Set.copyOf(mixed.options()));
+            assertEquals(question.question(), mixed.question());
+            assertEquals(question.explanation(), mixed.explanation());
+        }
+    }
+
+    @Test
+    void shufflingSpreadsTheAnswerOverAllFourSpots() {
+        // the model put the answer third almost every time; after shuffling every spot gets used
+        StudyMaterial.Question question = new StudyMaterial.Question("Q?", List.of("a", "b", "c", "d"), 2, "Because.");
+        StudyMaterial material = new StudyMaterial("Summary.", List.of(question));
+        int[] spots = new int[4];
+        Random random = new Random(488);
+        for (int i = 0; i < 400; i++) {
+            spots[StudyParser.shuffled(material, random).questions().get(0).answerIndex()]++;
+        }
+        for (int count : spots) {
+            assertTrue(count > 60, "each spot should get roughly 100 of 400, got " + java.util.Arrays.toString(spots));
+        }
     }
 }

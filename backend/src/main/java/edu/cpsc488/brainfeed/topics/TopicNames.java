@@ -31,6 +31,8 @@ final class TopicNames {
     // Control characters other than tabs and line breaks (which just become spaces). A NUL byte
     // in a name is never a typo, so it's refused instead of quietly removed.
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}&&[^\\t\\n\\r]]");
+    // What matchKey drops. Compiled once, since matching runs it on every catalog name.
+    private static final Pattern NOT_IN_KEY = Pattern.compile("[^\\p{L}\\p{N} +#]");
     // Small words stay lowercase in titles ("Lord of the Flies"), except as the first word.
     private static final Set<String> SMALL_WORDS = Set.of("a", "an", "and", "as", "at", "by", "for", "in", "of",
             "on", "or", "the", "to", "vs", "with");
@@ -132,15 +134,19 @@ final class TopicNames {
      */
     static String matchKey(String name) {
         String text = Normalizer.normalize(name, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
-                .replace("&", " and ").replace('-', ' ').replace('/', ' ')
-                .replaceAll("[^\\p{L}\\p{N} +#]", "");
-        return UntrustedText.oneLine(text);
+                .replace("&", " and ").replace('-', ' ').replace('/', ' ');
+        return UntrustedText.oneLine(NOT_IN_KEY.matcher(text).replaceAll(""));
     }
 
     /** {@link #matchKey} with each word made singular, so "Black Hole" and "Black Holes" are equal. */
     static String singularKey(String name) {
+        return singularOfKey(matchKey(name));
+    }
+
+    /** {@link #singularKey} for a name whose {@link #matchKey} is already worked out. */
+    static String singularOfKey(String matchKey) {
         List<String> words = new ArrayList<>();
-        for (String word : matchKey(name).split(" ")) {
+        for (String word : matchKey.split(" ")) {
             words.add(singular(word));
         }
         return String.join(" ", words);

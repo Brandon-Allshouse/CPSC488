@@ -38,6 +38,8 @@ import edu.cpsc488.brainfeed.llm.OllamaClient;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
 import edu.cpsc488.brainfeed.progress.QuizAttemptRepository;
+import edu.cpsc488.brainfeed.review.MissedQuestionController;
+import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
 import edu.cpsc488.brainfeed.study.StudyGenerator;
 import edu.cpsc488.brainfeed.study.StudyRepository;
@@ -166,6 +168,9 @@ public class App {
         StudyController study = new StudyController(studyGenerator,
                 new StudyRepository(dataSource), auth, new QuizAttemptRepository(dataSource));
         LeaderboardController leaderboard = new LeaderboardController(new LeaderboardRepository(dataSource), auth);
+        // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
+        MissedQuestionController missedQuestions = new MissedQuestionController(
+                new MissedQuestionRepository(dataSource), auth);
         // Typed topics are added instantly; the model reviews each one afterwards on its own thread
         // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
         AiTopicRepository aiTopics = new AiTopicRepository(dataSource);
@@ -201,6 +206,7 @@ public class App {
             playlists.register(config.routes);
             study.register(config.routes);
             leaderboard.register(config.routes);
+            missedQuestions.register(config.routes);
             topicFinder.register(config.routes);
         });
 

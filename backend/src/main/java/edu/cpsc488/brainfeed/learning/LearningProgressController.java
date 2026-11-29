@@ -12,7 +12,10 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/** All routes inherit the app's JSON size limit, CSRF checks and security headers. */
+/**
+ * Study notebook progress (/api/me/learning-progress). The user always comes from the session
+ * cookie, never the request. App.java's CSRF, JSON and size checks apply as usual.
+ */
 public class LearningProgressController {
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private final LearningProgressService service;
@@ -42,7 +45,7 @@ public class LearningProgressController {
         context.json(service.snapshot(requireUser(context).id()));
     }
 
-    /** Generates an owner-only file in memory; no private temporary files remain on disk. */
+    /** Built in memory, not in a temp file, so no copy of someone's notebook is left on disk. */
     private void handleExport(Context context) {
         User user = requireUser(context);
         byte[] csv = LearningProgressCsv.encode(service.snapshot(user.id()));
@@ -62,7 +65,8 @@ public class LearningProgressController {
     private void handleReview(Context context) {
         User user = requireUser(context);
         String youtubeId = validateVideoId(context.pathParam("youtubeId"));
-        // This operation has no user-controlled fields, including no owner or timestamps.
+        // The time comes from the server and the user from the session. A body is refused rather
+        // than ignored, so no client can think it set either one.
         if (!context.body().isBlank()) {
             throw ApiException.badRequest("Send no body when marking a review.");
         }

@@ -71,4 +71,37 @@ class LoginRateLimiterTest {
         assertTrue(limiter.isLimited("email:user10049@sru.edu"));
         assertFalse(limiter.isLimited("email:test@sru.edu"));
     }
+
+    @Test
+    void staleKeysAreSweptOutOnceTheWindowHasPassed() throws InterruptedException {
+        LoginRateLimiter limiter = new LoginRateLimiter(1, Duration.ofSeconds(1));
+        for (int i = 0; i < 10_050; i++) {
+            limiter.record("ip:student" + i);
+        }
+        assertTrue(limiter.trackedKeys() >= 10_000);
+        Thread.sleep(1_200);
+        // the map hasn't doubled, but a whole window has gone by, so this sweeps the old ones
+        limiter.record("ip:testuser");
+        assertEquals(1, limiter.trackedKeys());
+        assertTrue(limiter.isLimited("ip:testuser"));
+        assertFalse(limiter.isLimited("ip:student5"));
+    }
+
+    @Test
+    void manyLiveKeysDontMakeEveryAttemptSlow() {
+        // None of these are stale, so a sweep frees nothing. It used to run on every record past
+        // 10,000 keys, which took about 40 seconds for this loop; now it's well under one.
+        LoginRateLimiter limiter = new LoginRateLimiter(2, Duration.ofHours(1));
+        long start = System.nanoTime();
+        for (int i = 0; i < 30_000; i++) {
+            limiter.record("email:student" + i + "@sru.edu");
+        }
+        long millis = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(millis < 5_000, "30,000 records took " + millis + " ms");
+        assertEquals(30_000, limiter.trackedKeys());
+        // and the counts are all still there
+        limiter.record("email:student7@sru.edu");
+        assertTrue(limiter.isLimited("email:student7@sru.edu"));
+        assertFalse(limiter.isLimited("email:student8@sru.edu"));
+    }
 }

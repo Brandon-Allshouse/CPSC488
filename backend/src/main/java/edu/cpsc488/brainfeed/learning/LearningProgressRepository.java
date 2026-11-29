@@ -11,7 +11,10 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Owner-scoped, parameterized PostgreSQL operations. Never accepts an owner from JSON. */
+/**
+ * Reads and writes the {@code learning_progress} table. Every query is limited to one user's
+ * rows, and the user id always comes from the session, never from a request body.
+ */
 public class LearningProgressRepository {
     private final DataSource dataSource;
 
@@ -19,7 +22,7 @@ public class LearningProgressRepository {
         this.dataSource = dataSource;
     }
 
-    /** All notebook entries participate, including those never explicitly assigned a state. */
+    /** Every saved video, newest saved first. One that was never given a status counts as planned. */
     public List<LearningProgress> list(long userId) {
         String sql = """
                 SELECT v.youtube_id, v.title, v.channel_title,
@@ -44,7 +47,10 @@ public class LearningProgressRepository {
         }
     }
 
-    /** Repeated completion keeps its original date; reopening clears completion/review dates. */
+    /**
+     * Marking a video completed again keeps its first completion date. Moving it back to planned
+     * or in progress clears the completion and review dates. Returns false if it isn't saved.
+     */
     public boolean saveStatus(long userId, String youtubeId, String status) {
         String sql = """
                 INSERT INTO learning_progress (user_id, youtube_id, status, completed_at, updated_at)
@@ -59,8 +65,9 @@ public class LearningProgressRepository {
                     THEN learning_progress.updated_at ELSE clock_timestamp() END
                 """;
         return Database.inTransaction(dataSource, connection -> {
-            // The parent lock serializes edits and removal of this notebook entry. Its FK also
-            // prevents orphan progress if a user or a blacklisted video is deleted concurrently.
+            // Locking the saved_videos row makes edits and an unsave of the same video take turns.
+            // The foreign key means no progress row is left behind if the user or the video (on a
+            // ban) is deleted meanwhile.
             if (!lockNotebookEntry(connection, userId, youtubeId)) {
                 return false;
             }
@@ -74,7 +81,7 @@ public class LearningProgressRepository {
         });
     }
 
-    /** Reviews only completed entries; viewing or playing a video does not imply completion. */
+    /** Only completed videos can be reviewed. Returns false otherwise, or if it isn't saved. */
     public boolean markReviewed(long userId, String youtubeId) {
         return Database.inTransaction(dataSource, connection -> {
             if (!lockNotebookEntry(connection, userId, youtubeId)) {

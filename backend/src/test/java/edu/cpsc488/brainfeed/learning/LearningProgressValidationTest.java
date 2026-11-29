@@ -8,7 +8,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Input checks also run without a network listener; the HTTP tests cover request parsing separately. */
+/** The input checks on their own, without a server. LearningProgressControllerTest covers them over HTTP. */
 class LearningProgressValidationTest {
     private final ObjectMapper mapper = new ObjectMapper();
 

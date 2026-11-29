@@ -42,7 +42,10 @@ export function groupByDay<T extends Watched>(videos: T[], now = new Date()) {
     else if (time >= startOfToday - day) label = 'Yesterday';
     else if (time >= startOfToday - 6 * day) label = 'This week';
     else label = 'Older';
-    groups.set(label, [...(groups.get(label) ?? []), video]);
+    // Push instead of copying the group each time, which made this quadratic.
+    const group = groups.get(label);
+    if (group) group.push(video);
+    else groups.set(label, [video]);
   }
   return [...groups].map(([label, items]) => ({ label, videos: items }));
 }

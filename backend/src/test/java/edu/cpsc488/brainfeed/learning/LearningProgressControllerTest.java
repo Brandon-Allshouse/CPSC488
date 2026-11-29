@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Real HTTP/JSON boundaries; repository persistence and constraints have separate integration coverage. */
+/** Real HTTP with App.configure and a fake repository. The SQL is tested in LearningProgressDatabaseTest. */
 class LearningProgressControllerTest {
     private static final String VIDEO = "video000001";
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-11-05T12:00:00Z");

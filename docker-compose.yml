@@ -6,8 +6,17 @@
 
 name: brainfeed
 
+# Docker keeps container logs forever by default, and the security log already has its own capped
+# file, so cap these too: 3 files of 10 MB per service. A flood of requests can't fill the disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
+    logging: *default-logging
     image: postgres:18
     environment:
       POSTGRES_DB: brainfeed
@@ -36,6 +45,7 @@ services:
       - data
 
   backend:
+    logging: *default-logging
     build: ./backend
     # All settings and secrets come from .env (see .env.example)...
     env_file: .env
@@ -71,6 +81,7 @@ services:
   # loads it when it starts and when someone opens the feed, so people rarely wait for that.
   # Ollama has no login, so it gets no port: only the backend can reach it.
   ollama:
+    logging: *default-logging
     image: ollama/ollama:0.40.11
     environment:
       # Keep the model in memory for 30 minutes after the last summary, then free the RAM. The
@@ -105,6 +116,7 @@ services:
       - llm
 
   frontend:
+    logging: *default-logging
     image: node:24-trixie-slim
     working_dir: /app
     # Installs packages (a quick no-op when nothing changed) and starts the Vite dev server.
@@ -133,6 +145,7 @@ services:
   # http://localhost:5050 (see "Looking at the database" in the README). The "tools" profile means
   # it doesn't start with a plain `docker compose up`.
   pgadmin:
+    logging: *default-logging
     image: dpage/pgadmin4:9
     profiles: ["tools"]
     environment:

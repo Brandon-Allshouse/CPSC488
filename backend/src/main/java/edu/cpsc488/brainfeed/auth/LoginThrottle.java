@@ -45,6 +45,36 @@ public class LoginThrottle {
         return perIp.isLimited(ip) || perAccountFromIp.isLimited(pair(ip, email)) || perAccount.isLimited(email);
     }
 
+    /**
+     * Checks the limits and counts this login as a failure in one step, before the password is
+     * hashed. Checking first and counting after the hash let a burst of parallel requests all pass
+     * the check before any was counted (30 at once all got a guess instead of 10). A wrong password
+     * needs nothing more; follow a right one with {@link #succeeded}. If the request dies on a
+     * server error the guess stays counted, which errs on the safe side.
+     *
+     * @return false if blocked, in which case nothing is counted
+     */
+    public synchronized boolean tryStart(String ip, String email) {
+        if (isBlocked(ip, email)) {
+            return false;
+        }
+        recordFailure(ip, email);
+        return true;
+    }
+
+    /** The right password after {@link #tryStart}: the IP gets its count back and the account is cleared. */
+    public void succeeded(String ip, String email) {
+        perIp.undoLast(ip);
+        recordSuccess(ip, email);
+    }
+
+    /** Takes back what {@link #tryStart} counted, for a right password that still can't log in (banned). */
+    public void cancel(String ip, String email) {
+        perIp.undoLast(ip);
+        perAccountFromIp.undoLast(pair(ip, email));
+        perAccount.undoLast(email);
+    }
+
     /** A wrong password (or unknown email). */
     public void recordFailure(String ip, String email) {
         perIp.record(ip);

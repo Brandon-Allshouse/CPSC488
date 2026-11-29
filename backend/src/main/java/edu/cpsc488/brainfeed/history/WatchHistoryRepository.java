@@ -107,7 +107,6 @@ public class WatchHistoryRepository {
         return update("DELETE FROM watch_history WHERE user_id = ? AND youtube_id = ?", userId, youtubeId) > 0;
     }
 
-    /** Deletes the user's whole history. */
     public void clear(long userId) {
         update("DELETE FROM watch_history WHERE user_id = ?", userId, null);
     }

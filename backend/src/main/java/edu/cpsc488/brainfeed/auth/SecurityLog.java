@@ -4,6 +4,8 @@ import io.javalin.http.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
+
 /**
  * Security event log (OWASP Top 10 A09, OWASP Logging Cheat Sheet). Records who did what, from
  * where, and whether it worked, without passwords, session tokens or email addresses. All values
@@ -17,12 +19,24 @@ public final class SecurityLog {
     // startup by App; null in tests, where events only go to the console.
     private static volatile SecurityLogFile file;
 
+    // The file keeps about 10 MB, so one IP repeating a refused request (cross-site POSTs, blocked
+    // logins) could push every older line out within a minute, including the evidence of its own
+    // attack. Past this many of the same failure per IP a minute, the rest aren't written.
+    static final int REPEATS_PER_MINUTE = 60;
+    private static volatile LoginRateLimiter repeats = newRepeatLimiter();
+
     private SecurityLog() {
     }
 
     /** Also saves every event to this file from now on. Called once by App at startup. */
     public static void writeTo(SecurityLogFile logFile) {
         file = logFile;
+        // a new file starts with fresh counts (tests swap files between runs)
+        repeats = newRepeatLimiter();
+    }
+
+    private static LoginRateLimiter newRepeatLimiter() {
+        return new LoginRateLimiter(REPEATS_PER_MINUTE, Duration.ofMinutes(1));
     }
 
     /** Logs an action that worked. {@code userId} is null when nobody is logged in. */
@@ -41,6 +55,16 @@ public final class SecurityLog {
 
     /** Logs a refused or failed action, with a short reason (never a password or email). */
     public static void failure(String event, Context ctx, Long userId, String reason) {
+        LoginRateLimiter limiter = repeats;
+        String key = event + " " + ctx.ip();
+        if (limiter.isLimited(key)) {
+            return;
+        }
+        limiter.record(key);
+        if (limiter.isLimited(key)) {
+            // in front, since clean() cuts long reasons (like a blocked Origin) at 200 characters
+            reason = "repeats muted for a minute: " + reason;
+        }
         log.warn("event={} outcome=failure user={} ip={} reason=\"{}\" ua=\"{}\"",
                 event, userId == null ? "-" : userId, clean(ctx.ip()), clean(reason), clean(ctx.userAgent()));
         saveToFile(event, "failure", userId, ctx, reason);

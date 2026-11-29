@@ -7,7 +7,28 @@
  * in :root (light) and .dark, not the components.
  */
 @import 'tailwindcss';
-@import '@fontsource-variable/inter';
+
+/*
+ * Inter, latin and latin-ext only (copied from @fontsource-variable/inter's index.css). Importing
+ * the whole package also ships cyrillic, greek and vietnamese files we don't need; a YouTube title
+ * in those scripts falls back to the system font below.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -175,6 +196,9 @@
 .video-card {
   scroll-snap-align: start;
   scroll-snap-stop: always;
+  /* The feed keeps every loaded card. This lets the browser skip laying out and painting the ones
+     far off screen; each card's size comes from its own height and width, so scrolling is unchanged. */
+  content-visibility: auto;
 }
 
 /* People who turn off motion in their OS settings get no animations or smooth scrolling. */

@@ -14,6 +14,13 @@ import { scrollInto, useFakeIntersectionObserver } from '../test/fakeIntersectio
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import FeedPage, { suggestSubjects } from './FeedPage';
+import { timeAgo } from '@/lib/format';
+
+// The real timeAgo, but counted: every VideoCard render calls it once.
+vi.mock('@/lib/format', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/format')>();
+  return { ...actual, timeAgo: vi.fn(actual.timeAgo) };
+});
 
 vi.mock('../api/studyNotes', () => ({ fetchStudyNotes: vi.fn().mockResolvedValue([]), saveStudyNote: vi.fn() }));
 
@@ -291,7 +298,7 @@ describe('FeedPage', () => {
     fireEvent.click(screen.getByText('Profile'));
     expect(screen.queryByRole('button', { name: 'Saved' })).toBeNull();
     fireEvent.click(menuItem('Your videos'));
-    expect(screen.getByRole('heading', { name: 'Your videos' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     expect(await within(screen.getByRole('region', { name: 'Study notebook' })).findByRole('button', { name: 'Notebook lesson' })).toBeTruthy();
   });
 
@@ -304,7 +311,7 @@ describe('FeedPage', () => {
     expect(await screen.findByRole('button', { name: 'Saved. Change save locations' })).toBeTruthy();
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Your videos'));
-    const notebook = screen.getByRole('region', { name: 'Study notebook' });
+    const notebook = await screen.findByRole('region', { name: 'Study notebook' });
     const remove = await within(notebook).findByRole<HTMLButtonElement>('button', { name: 'Remove Test video 1 from Study notebook' });
     await waitFor(() => expect(remove.disabled).toBe(false));
     fireEvent.click(remove);
@@ -410,7 +417,7 @@ describe('FeedPage', () => {
 
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Leaderboard'));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to feed' }));
 
     // the bottom marker is a new element now, and it still has to trigger the next page
     scrollToBottom();
@@ -455,6 +462,52 @@ describe('FeedPage', () => {
     expect(screen.getByText('Test video 1')).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
     expect(vi.mocked(fetchFeed).mock.calls[1][2]).toBe(0);
+  });
+
+  it('only keeps one finding check going when the scroll marker fires again while waiting', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchFeed).mockResolvedValue(stillFinding);
+    const { scrollToBottom } = renderFeed();
+    scrollToBottom();
+    await settle();
+    // second trigger a second later, while the first 3 second re-check is still waiting
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    scrollToBottom();
+    await settle();
+    expect(fetchFeed).toHaveBeenCalledTimes(2);
+
+    // t = 3s: the first re-check would fire here if it hadn't been cancelled
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    await settle();
+    expect(fetchFeed).toHaveBeenCalledTimes(2);
+    // t = 4s: the one remaining re-check
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    await settle();
+    expect(fetchFeed).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't re-render every video card when the feed scrolls to the next video", async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1), makeVideo(2), makeVideo(3)], nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    scrollToBottom();
+    await screen.findByText('Test video 3');
+    await settle();
+
+    const list = container.querySelector<HTMLElement>('#feed-list')!;
+    Object.defineProperty(list, 'clientHeight', { value: 500, configurable: true });
+    const rendersBefore = vi.mocked(timeAgo).mock.calls.length;
+    list.scrollTop = 500;
+    fireEvent.scroll(list);
+    list.scrollTop = 1000;
+    fireEvent.scroll(list);
+
+    expect(vi.mocked(timeAgo).mock.calls.length).toBe(rendersBefore);
   });
 
   it('gives up after a minute and says there are no videos yet', async () => {
@@ -533,7 +586,7 @@ describe('FeedPage', () => {
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Leaderboard'));
 
-    expect(screen.getByRole('heading', { name: 'Leaderboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Leaderboard' })).toBeTruthy();
     expect(await screen.findByText('Nobody has points this week')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Update leaderboard' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
@@ -547,7 +600,7 @@ describe('FeedPage', () => {
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Admin'));
 
-    expect(screen.getByRole('heading', { name: 'Admin' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Admin' })).toBeTruthy();
     expect(await screen.findByText('No banned videos.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
     expect(screen.queryByRole('heading', { name: 'Admin' })).toBeNull();
@@ -656,7 +709,7 @@ describe('FeedPage', () => {
 
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Leaderboard'));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to feed' }));
     expect(scrolledTo).toHaveLength(1);
   });
 
@@ -670,12 +723,12 @@ describe('FeedPage', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
   });
 
-  it('comes back to the feed when the BrainFeed logo is clicked on another page', () => {
+  it('comes back to the feed when the BrainFeed logo is clicked on another page', async () => {
     vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
     renderFeed();
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Leaderboard'));
-    expect(screen.getByRole('heading', { name: 'Leaderboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Leaderboard' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'BrainFeed, go to your feed' }));
     expect(screen.queryByRole('heading', { name: 'Leaderboard' })).toBeNull();
@@ -693,7 +746,7 @@ describe('FeedPage', () => {
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Your videos'));
 
-    expect(screen.getByRole('heading', { name: 'Your videos' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /^Liked/ }));
     expect(await screen.findByText('Liked title')).toBeTruthy();
     expect(screen.getByText('Liked creator')).toBeTruthy();
@@ -847,7 +900,7 @@ describe('FeedPage', () => {
 
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Watch history'));
-    expect(screen.getByRole('heading', { name: 'Watch history' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Watch history' })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Watched earlier' }));
 
     const first = container.querySelector('article')!;
@@ -886,7 +939,7 @@ describe('suggestSubjects', () => {
     renderFeed();
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Study notebook'));
-    expect(screen.getByRole('heading', { name: 'Your videos' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     expect(await within(screen.getByRole('region', { name: 'Study notebook' })).findByRole('button', { name: 'Notebook lesson' })).toBeTruthy();
     await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
   });

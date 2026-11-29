@@ -13,9 +13,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Reads and writes the saved_videos table.
- */
+/** Reads and writes the {@code saved_videos} table (the Study notebook). */
 public class SavedVideoRepository {
 
     private final DataSource dataSource;
@@ -28,9 +26,8 @@ public class SavedVideoRepository {
     static final int MAX_SAVED_VIDEOS = 500;
 
     /**
-     * Saves a video for a user. Saving something that is already saved is harmless.
-     *
-     * Returns false if the video does not exist in the videos table.
+     * Saves a video for a user. Saving one that's already saved is harmless. Returns false if the
+     * video isn't in the videos table.
      *
      * @throws ApiException 409 if the user already has {@link #MAX_SAVED_VIDEOS} saved (enforced even
      *                      when several saves arrive at once)
@@ -96,9 +93,6 @@ public class SavedVideoRepository {
         }
     }
 
-    /**
-     * Removes a video from the user's saved list.
-     */
     public void remove(long userId, String youtubeId) {
         String sql = """
                 DELETE FROM saved_videos
@@ -117,9 +111,7 @@ public class SavedVideoRepository {
         }
     }
 
-    /**
-     * Returns all videos saved by a user, newest first.
-     */
+    /** The user's saved videos, newest first. */
     public List<Video> findByUser(long userId) {
         String sql = """
                 SELECT

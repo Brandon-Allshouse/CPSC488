@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// Tests the input checks and paging in FeedController. The endpoints themselves need a database,
-// so they'll be covered by the API tests later.
+// Tests the input checks and paging in FeedController, without a database. The endpoints are
+// tested over real HTTP in FeedApiTest.
 class FeedControllerTest {
 
     private static final Set<Integer> REAL_TOPICS = Set.of(1, 2, 3);

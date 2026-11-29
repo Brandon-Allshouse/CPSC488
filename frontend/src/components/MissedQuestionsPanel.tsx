@@ -1,0 +1,264 @@
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, CircleAlert, Layers, Loader2, RotateCcw, XCircle } from 'lucide-react';
+import { ApiError } from '../api/client';
+import type { SavedVideo } from '../api/feed';
+import { fetchMissedQuestions, retryMissedQuestion, type MissedQuestion, type MissedQuestions, type RetryResult } from '../api/missedQuestions';
+import StatTile from './StatTile';
+import { Alert } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { cn } from '@/lib/utils';
+
+interface Props {
+  onOpenVideo: (video: SavedVideo) => void;
+  onSessionExpired: () => void;
+}
+
+type Attempt = { choice: number; result: RetryResult };
+
+function keyOf(question: MissedQuestion) {
+  return `${question.youtubeId}:${question.questionIndex}`;
+}
+
+/** The parent keys this component by account id; private data is discarded on account changes. */
+export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: Props) {
+  const [data, setData] = useState<MissedQuestions | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [attempts, setAttempts] = useState<Record<string, Attempt>>({});
+  const [sending, setSending] = useState<{ key: string; choice: number } | null>(null);
+  const [answerError, setAnswerError] = useState<{ key: string; message: string } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const pending = useRef(false);
+  const mounted = useRef(false);
+  const cards = useRef(new Map<string, HTMLElement>());
+  const listTop = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchMissedQuestions()
+      .then((loaded) => {
+        if (cancelled) return;
+        setData(loaded);
+        // A fresh list means wrong retries can be tried again.
+        setAttempts({});
+      })
+      .catch((failure: unknown) => {
+        if (cancelled) return;
+        if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+        else setError(failure instanceof Error ? failure.message : 'Could not load your missed questions.');
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [retry]);
+
+  // After "Next", keyboard and screen reader users land on the following question, not the page top.
+  useEffect(() => {
+    if (!focusKey) return;
+    (cards.current.get(focusKey) ?? listTop.current)?.focus();
+    setFocusKey(null);
+  }, [focusKey, data]);
+
+  function remove(key: string) {
+    setData((current) => {
+      if (!current) return current;
+      const topics = current.topics
+        .map((topic) => ({ ...topic, questions: topic.questions.filter((question) => keyOf(question) !== key) }))
+        .filter((topic) => topic.questions.length > 0);
+      const removed = current.topics.reduce((sum, topic) => sum + topic.questions.length, 0)
+        - topics.reduce((sum, topic) => sum + topic.questions.length, 0);
+      return { total: Math.max(0, current.total - removed), topics };
+    });
+    setAttempts((current) => {
+      const rest = { ...current };
+      delete rest[key];
+      return rest;
+    });
+  }
+
+  function next(key: string) {
+    const order = data?.topics.flatMap((topic) => topic.questions.map(keyOf)) ?? [];
+    const at = order.indexOf(key);
+    setFocusKey(order[at + 1] ?? order[at - 1] ?? 'top');
+    remove(key);
+  }
+
+  async function refresh() {
+    try {
+      const loaded = await fetchMissedQuestions();
+      if (!mounted.current) return;
+      setData(loaded);
+      // Keep results only for questions still on the list, so the totals stay right.
+      const keys = new Set(loaded.topics.flatMap((topic) => topic.questions.map(keyOf)));
+      setAttempts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => keys.has(key))));
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+      else setError(failure instanceof Error ? failure.message : 'Could not load your missed questions.');
+    }
+  }
+
+  async function answer(question: MissedQuestion, choice: number) {
+    if (pending.current) return;
+    pending.current = true;
+    const key = keyOf(question);
+    setSending({ key, choice });
+    setAnswerError(null);
+    setMessage(null);
+    try {
+      const result = await retryMissedQuestion(question.youtubeId, question.questionIndex, choice);
+      if (mounted.current) setAttempts((current) => ({ ...current, [key]: { choice, result } }));
+    } catch (failure) {
+      if (!mounted.current) return;
+      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+      else if (failure instanceof ApiError && failure.status === 404) {
+        // Usually cleared in another tab. Drop it now and reload so the rest of the list is current too.
+        remove(key);
+        setMessage('That question was already cleared. Your list is up to date.');
+        await refresh();
+      } else {
+        setAnswerError({ key, message: failure instanceof Error ? failure.message : "Couldn't check your answer. Try again." });
+      }
+    } finally {
+      pending.current = false;
+      if (mounted.current) setSending(null);
+    }
+  }
+
+  // Counts a right retry as done straight away, even before "Next" takes it off the screen.
+  const clearedOnScreen = Object.values(attempts).filter((attempt) => attempt.result.cleared).length;
+  const remaining = data ? Math.max(0, data.total - clearedOnScreen) : 0;
+
+  function renderQuestion(question: MissedQuestion) {
+    const key = keyOf(question);
+    const attempt = attempts[key];
+    const result = attempt?.result;
+    const checking = sending?.key === key;
+    const titleId = `missed-${question.youtubeId}-${question.questionIndex}`;
+    return (
+      <Card
+        key={key}
+        ref={(element: HTMLDivElement | null) => { if (element) cards.current.set(key, element); else cards.current.delete(key); }}
+        tabIndex={-1}
+        role="group"
+        aria-labelledby={titleId}
+        className="missed-question min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        <CardHeader className="gap-1">
+          <button
+            type="button"
+            className="cursor-pointer text-left text-sm font-medium break-words text-muted-foreground underline-offset-4 hover:text-primary hover:underline"
+            title="Watch in your feed"
+            onClick={() => onOpenVideo({ youtubeId: question.youtubeId, title: question.videoTitle, creator: question.creator })}
+          >
+            {question.videoTitle}
+          </button>
+          <p id={titleId} className="font-medium break-words">{question.question}</p>
+          <p className="text-xs text-muted-foreground">Missed on <time dateTime={question.missedAt}>{new Date(question.missedAt).toLocaleDateString()}</time></p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            {question.options.map((option, index) => {
+              const isAnswer = result !== undefined && index === result.answerIndex;
+              const isChoice = attempt?.choice === index || (checking && sending.choice === index);
+              const isFirst = index === question.yourChoice;
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  className={cn(
+                    'missed-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
+                    isAnswer && 'border-success/60 bg-success/10 hover:bg-success/10',
+                    result && isChoice && !isAnswer && 'border-destructive/60 bg-destructive/10 hover:bg-destructive/10',
+                    result && !isAnswer && !isChoice && 'opacity-60 hover:bg-transparent',
+                  )}
+                  aria-pressed={isChoice}
+                  // Off while any retry is sending, so a double click can't send two answers.
+                  disabled={sending !== null || result !== undefined}
+                  onClick={() => void answer(question, index)}
+                >
+                  {checking && isChoice && <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />}
+                  {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
+                  {result && isChoice && !isAnswer && <XCircle aria-label="Your retry" className="mt-0.5 size-4 shrink-0 text-destructive" />}
+                  <span className="min-w-0 flex-1 break-words">{option}</span>
+                  {isFirst && <Badge variant="outline" className="shrink-0">Your first answer</Badge>}
+                </button>
+              );
+            })}
+          </div>
+          {answerError?.key === key && <p role="alert" className="text-sm text-destructive">{answerError.message}</p>}
+          <div role="status" className="text-sm text-muted-foreground">
+            {result && (
+              <p>
+                <strong className={result.correct ? 'text-success' : 'text-destructive'}>
+                  {result.cleared ? 'Cleared. ' : result.correct ? 'Correct. ' : 'Not quite. '}
+                </strong>
+                {result.explanation}
+                {!result.correct && ' This one stays on your list, so you can try it again later.'}
+              </p>
+            )}
+          </div>
+          {result?.cleared && (
+            <Button size="sm" onClick={() => next(key)}>Next</Button>
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <section aria-label="Review what you missed" className="missed-questions space-y-4">
+      <p ref={listTop} tabIndex={-1} className="text-sm text-muted-foreground outline-none">
+        Questions you got wrong the first time. Get one right to clear it. Retries don't change your points.
+      </p>
+      {error && (
+        <Alert role="alert" variant="destructive">
+          <CircleAlert aria-hidden="true" />
+          <span>{error}</span>
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => setRetry((value) => value + 1)}>
+            <RotateCcw aria-hidden="true" />Retry
+          </Button>
+        </Alert>
+      )}
+      {message && <p role="status" className="text-sm text-primary">{message}</p>}
+      {loading && <p role="status" className="flex items-center gap-2 text-sm"><Loader2 aria-hidden="true" className="size-4 animate-spin" />Loading your missed questions...</p>}
+      {!loading && data && (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Review totals">
+            <StatTile icon={<RotateCcw />} label="To review" value={remaining} hint={remaining === 1 ? 'question' : 'questions'} />
+            <StatTile icon={<Layers />} label="Topics" value={data.topics.length} />
+            {clearedOnScreen > 0 && <StatTile icon={<CheckCircle2 />} label="Cleared" value={clearedOnScreen} hint="press Next to move on" />}
+          </div>
+          {data.topics.length === 0 ? (
+            <p className="rounded-xl border p-6 text-sm text-muted-foreground">
+              Nothing to review. Questions you miss in the feed's quizzes show up here.
+            </p>
+          ) : (
+            data.topics.map((topic) => {
+              const headingId = `missed-topic-${topic.topicId}`;
+              return (
+                <section key={topic.topicId} aria-labelledby={headingId} className="space-y-3">
+                  <h3 id={headingId} className="flex items-center gap-2 text-base font-semibold">
+                    <span className="min-w-0 break-words">{topic.subject ? `${topic.topic} · ${topic.subject}` : topic.topic}</span>
+                    <Badge variant="secondary">{topic.questions.length}</Badge>
+                  </h3>
+                  <div className="grid gap-3 lg:grid-cols-2">{topic.questions.map(renderQuestion)}</div>
+                </section>
+              );
+            })
+          )}
+        </>
+      )}
+    </section>
+  );
+}

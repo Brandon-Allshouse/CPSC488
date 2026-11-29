@@ -1,0 +1,156 @@
+# Frontend
+
+How the React app looks and behaves, and how to extend it. The folder layout and how pages are
+chosen are in [architecture.md](architecture.md#frontend).
+
+## Styling
+
+The UI is built from [shadcn/ui](https://ui.shadcn.com) components styled with
+[Tailwind CSS](https://tailwindcss.com). shadcn/ui isn't a library you install: its components are
+short source files you copy into `src/components/ui/` and own. Colors come from the variables at the
+top of `src/styles/index.css` (`background`, `card`, `primary`, `muted`, `destructive`, ...), so changing a
+color there changes it everywhere. Icons come from [lucide-react](https://lucide.dev).
+
+## Getting around
+
+- **The BrainFeed logo and name** (top left, on every signed-in page) go back to the feed. On the
+  feed itself they scroll back to the first video.
+- **A title on "Your videos" or "Watch history"** (both in the Profile menu) opens that video in the feed. If it's
+  already loaded, the feed scrolls to it; if not, it's added at the top. Either way it's outlined
+  for a few seconds, and scrolling carries on from there. A video is never shown twice.
+- **The bookmark button** on a video (signed-in users only) opens "Save to": tick the Study
+  notebook or a playlist to save the video there, untick to remove it, or type a name to make a new
+  playlist with the video in it (`SaveMenu.tsx`). Playlists are managed on the Saved tab of "Your
+  videos".
+- **The feed's side columns** show on wide screens only. The left one has the same links as the
+  Profile menu plus the topics the feed is built from. The right one ("Up next", 1280px and wider)
+  lists the next five videos (click one to jump to it). ↓/J and ↑/K still move through the feed.
+- **Your progress** (left column, signed-in users): videos watched today, saved videos and liked
+  videos. "Today" comes from the watch history, which only keeps 25 videos, so it shows "25+" when
+  the history is full. Built in `lib/activity.ts`; there's no stats endpoint yet.
+- **Explore more subjects** (under "Up next"): up to four subjects the feed isn't built from yet.
+  "Add" saves it to your interests (in the browser only for guests) and the feed starts over with
+  it mixed in. Which four you see changes each visit (`suggestSubjects` in `FeedPage.tsx`).
+- **Video Summary** (under each video): pressing play, or "Summarize and quiz me", asks for the
+  video's summary and 2 quiz questions. The first time anyone asks for a video it takes 10-60
+  seconds while the model writes it; after that it's saved and shows up instantly for everyone.
+  Picking an answer sends it to the backend, which says whether it's right and why. Signed-in users
+  see "+10 points" for a right first answer and their streak; guests see "Log in to earn points".
+  "Retake" clears the answers (retakes are checked but never score again), and "See the
+  leaderboard" opens the leaderboard. Built in `StudyBox.tsx`.
+- **Your videos → Review** (signed in only): your missed quiz questions by topic. Pick an option
+  to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
+  stays on the list and unlocks again next time the tab loads, so you can't just click the answer
+  you were shown. Click a video title to watch it in the feed. Built in `MissedQuestionsPanel.tsx`.
+- **Under each video:** "YouTube" opens the video on youtube.com in a new tab, and "Copy link"
+  copies that link. Copying needs https or localhost; otherwise the button says "Couldn't copy".
+- **Summary tiles** at the top of Watch history (videos watched, today, channels, top channel) and
+  Your videos (saved, study notebook, playlists, liked) use the `StatTile` component. Watch history
+  is also grouped into Today, Yesterday, This week and Older.
+- **Login page:** on screens 1024px and wider, a panel next to the form says what BrainFeed does
+  (`ProductPitch.tsx`). It lists only features that exist, and its subject counts come from
+  `/api/topics`, so they're always real. Add features to it as they ship, not before.
+- **Type a topic** (interests page, `TopicFinder.tsx`): one box. As you type, topics we already
+  have are suggested from the list the page loaded (no request per keystroke; arrow keys and
+  click work) and the subject list below narrows to match. Enter (or "Add") picks it:
+  - a topic we have, even in another case or plural ("black hole"), is picked right away in the
+    browser: "Added Algebra 2 to your topics" or "You already follow Algebra 2"
+  - anything else goes to `POST /api/me/topics`, which answers in well under a second. A likely
+    typo picks the close topic ("calculas" gives Calculus) with an "Add “calculas” instead" button;
+    otherwise the topic is made on the spot under a quick guess at its subject (a keyword list,
+    then words shared with topics we have, else **Explore**), followed for you, and its YouTube
+    search starts right away. Signed-in users only; guests are asked to log in.
+  - in the background the model then reviews it (`TopicReviewer`): it moves it to a better
+    subject (or a new one, like "Cooking"), writes a better YouTube search ("CompTIA Security+
+    exam prep"), and removes it if it's harmful (see [ai-features.md](ai-features.md)).
+  Topics users added have a small sparkle next to their name. Picks made while typing are kept.
+- **Your videos** (Profile menu): tabs for Saved (the Study notebook, then playlists), Learning
+  progress (signed-in users), Liked and Disliked. "Study notebook" in the Profile menu or the
+  sidebar opens the same page scrolled to the notebook. See [StudyNotebook.md](StudyNotebook.md)
+  for the notebook and [api.md](api.md#learning-progress) for the progress rules.
+- **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
+  videos, AI-added topics, recent admin actions with a CSV download, and the security log.
+- **Leaderboard:** the top 20 by quiz points, with a "This week" / "All time" toggle, your own
+  rank, points, right answers and streak (even outside the top 20), and "Update leaderboard" to
+  reload. Guests see the board and a line asking them to log in. Built in `LeaderboardPage.tsx`.
+- **Keyboard:** ↓ or J for the next video, ↑ or K for the previous one. The Profile menu closes with
+  Escape or a click outside it.
+
+## Adding a page
+
+Every signed-in page uses the same template, `PageLayout`. It draws the header and Profile menu,
+the title and "Back to feed", so a new page only contains its own content:
+
+```tsx
+import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+
+export default function QuizPage(navigation: PageNavigation) {
+  return (
+    <PageLayout {...navigation} name="quiz" title="Quiz" description="Test what you just watched.">
+      <Card>
+        <CardHeader>
+          <CardTitle>Question 1</CardTitle>
+        </CardHeader>
+        <CardContent>...</CardContent>
+      </Card>
+    </PageLayout>
+  );
+}
+```
+
+The BrainFeed logo on the new page goes back to the feed automatically. Then wire it up:
+
+1. In `components/layout/PageLayout.tsx`, add `onShowQuiz?: () => void` to `PageNavigation`.
+2. In `pages/FeedPage.tsx`, add `'quiz'` to the `view` state's type, add
+   `onShowQuiz: () => setView('quiz')` to the `navigation` object, and render
+   `<QuizPage {...navigation} />` when `view === 'quiz'`.
+3. In `components/FeedHeader.tsx`, add a Profile menu item that calls `onShowQuiz` (and in
+   `FeedSidebar.tsx` if it belongs in the left column too).
+4. Add `QuizPage.test.tsx` next to it.
+
+Pages opened from the Profile menu are loaded with `React.lazy` (see the top of `FeedPage.tsx`), so
+their code only downloads the first time someone opens them. Import a new page the same way and
+render it inside `<Suspense fallback={<PageLoading />}>`. In tests, wait for the page with
+`await screen.findByRole(...)` rather than `getByRole`, since it appears a moment later.
+
+Full-screen steps before the feed (like login) use `AuthLayout` instead.
+
+## Performance notes
+
+- `VideoCard` is memoized. Handlers `FeedPage` passes to it must keep the same identity between
+  renders, so wrap them in `useStableCallback` (`lib/useStableCallback.ts`); otherwise every card
+  re-renders on each scroll step.
+- Only Inter's latin and latin-ext files are loaded (`styles/index.css`). Titles in other scripts
+  fall back to the system font.
+- The logo is a 144 px wide PNG, twice its largest size on screen. Keep replacements that small.
+- To save a file from the browser, use `saveFile()` in `lib/download.ts`. It always frees the
+  object URL, even if the click fails.
+
+## Adding a shadcn/ui component
+
+Copy the component's code from ui.shadcn.com (the "Manual" install tab) into
+`src/components/ui/`. Imports like `@/lib/utils` already work. Two rules:
+
+- **Avoid components that pop up or position themselves** (Dropdown Menu, Popover, Tooltip,
+  Select, Dialog) unless you really need one. They use Radix, which positions things with inline
+  styles and is hard to test. Our menus use a styled `<details>` element instead (see
+  `FeedHeader.tsx`).
+- **New npm packages need a check first:** run `npm audit`, and don't install a version released in
+  the last two weeks. Brand-new releases are where supply-chain attacks hide.
+
+## Course requirements checklist
+
+| Requirement | Where |
+|---|---|
+| Classes and ids | Tailwind classes everywhere, plus named classes used as hooks (`feed-list`, `video-card`, `auth-backdrop`, ...). Ids on every page (`login-page`, `feed-page`, `admin-page`, ...), on form fields (`email`, `password`), and on headings that label sections |
+| `display: flex` | Tailwind's `flex` class, used across the app (`FeedHeader.tsx`, `PageLayout.tsx`, `VideoCard.tsx`, ...) |
+| CSS animation or transition | `@keyframes fade-in-up` (pages and cards slide in) and `@keyframes pop` (thumbs up/down) in `styles/index.css`; transitions on buttons, links, the menu chevron, the play button and table rows |
+| 2+ font properties changed | `styles/index.css` base layer: `font-family` (Inter), `font-size`, `line-height`, `letter-spacing`, and `font-weight` on headings |
+| 2+ box model properties changed | `margin` on `body` in `styles/index.css`; `padding`, `border`, `border-radius` and `margin` through Tailwind (`p-4`, `border`, `rounded-xl`, `mt-2`) on every card and button |
+| Unobtrusive JavaScript | `index.html` has no inline scripts or `on...=` attributes. All behavior is attached from TypeScript modules, and the production Content-Security-Policy blocks inline scripts and handlers anyway |
+| 10+ functions | 100+ in `src/` (not counting tests), e.g. `handleSubmit`, `switchMode`, `toggle`, `loadPage`, `scrollFeed`, `changeVideoFeedback`, `changePlaylists`, `runAction`, `parseYoutubeId`, `closeMenu`, `cn` |
+| 20+ event listeners | 60+: `onClick`, `onChange` and `onSubmit` handlers on every page; `keydown` listeners for the feed's ↑/↓/J/K shortcuts and for closing the Profile menu and the Save menu with Escape; `pointerdown`/`mousedown` listeners for closing those menus by clicking outside; and two `IntersectionObserver`s (infinite scroll, pausing off-screen videos) |
+| Images, CSS and JS in separate folders | Images in `src/assets/`, CSS in `src/styles/`, and the code in `src/pages/`, `src/components/`, `src/api/` and `src/lib/` (plus the `main.tsx` and `App.tsx` entry files) |
+
+TypeScript counts as JavaScript here; it compiles to plain JavaScript.

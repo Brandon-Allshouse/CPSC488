@@ -1,9 +1,20 @@
--- BrainFeed database schema: the baseline every database starts from.
+-- BrainFeed database schema. This is the only schema file: edit it in place for every change.
 --
--- This replaced the 16 original migrations on 2026-11-28 and builds the same database they did.
--- Flyway runs it on backend startup (see Database.migrate). Never edit it once it's merged:
--- Flyway checksums applied files and refuses to start if one changes. Put schema changes in a new
--- V2__description.sql, V3__..., and so on.
+-- Flyway runs it as a "repeatable" migration (the R__ prefix): on backend startup it runs again
+-- whenever its contents have changed (see Database.migrate). So it runs on brand new databases AND
+-- on ones that already have tables and data, and every statement must be safe to run twice:
+--
+--   new table        CREATE TABLE IF NOT EXISTS ...
+--   new column       ALTER TABLE t ADD COLUMN IF NOT EXISTS ...
+--   new index        CREATE [UNIQUE] INDEX IF NOT EXISTS ...
+--   new constraint   on a new table, inline in CREATE TABLE. On an existing table there's no
+--                    IF NOT EXISTS, so wrap it in a DO block that checks pg_constraint first.
+--   new seed row     INSERT ... ON CONFLICT DO NOTHING
+--   removing things  DROP ... IF EXISTS, in "Cleanup" at the end
+--
+-- A CREATE TABLE IF NOT EXISTS does nothing to a table that already exists, so adding a column
+-- or constraint to an existing table needs its own ALTER below the CREATE, not an edit inside it.
+-- SchemaTest runs this file twice and on an older database to catch mistakes.
 --
 -- Defense in depth: many CHECKs below repeat the backend's own validation, so the database still
 -- refuses bad data if a future code path forgets to validate.
@@ -16,7 +27,7 @@
 -- There's deliberately no endpoint that makes someone an admin, so a bug or a stolen session can't
 -- be used to grant it. Admins are made by hand in the database (see "Admin accounts" in the README).
 -- A banned user can't log in, and banning ends all of their sessions (AdminRepository.banUser).
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id            BIGSERIAL   PRIMARY KEY,
     email         TEXT        NOT NULL,
     username      TEXT        NOT NULL,
@@ -32,7 +43,8 @@ CREATE TABLE users (
     last_login_at TIMESTAMPTZ,
 
     -- These patterns must match AuthController.java and frontend/src/validation.ts. If you change a
-    -- rule, change all three (here via a new migration).
+    -- rule, change all three. Editing it here only affects new databases: also add a DROP CONSTRAINT
+    -- IF EXISTS plus ADD CONSTRAINT under "Changes to existing tables" at the end (see the header).
     CONSTRAINT users_email_format
         CHECK (char_length(email) <= 254 AND email = lower(email) AND email ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'),
     CONSTRAINT users_username_format
@@ -48,13 +60,13 @@ CREATE TABLE users (
 -- Emails are stored lowercased by the app; usernames keep their casing but must be unique ignoring
 -- case ("Alice" and "alice" can't both exist). UserRepository.create looks for the name
 -- users_username_key in duplicate-key errors, so rename both together.
-CREATE UNIQUE INDEX users_email_key    ON users (email);
-CREATE UNIQUE INDEX users_username_key ON users (lower(username));
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_key    ON users (email);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username));
 
 -- Server-side login sessions (see SessionRepository). Only a SHA-256 hash of the cookie token is
 -- stored, so a leaked database can't be used to hijack sessions. A session is valid while
 -- expires_at is in the future AND last_seen_at is within the idle timeout.
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
     -- only SHA-256 hex digests, never a raw session token
     token_hash   TEXT        PRIMARY KEY CONSTRAINT sessions_token_is_sha256 CHECK (token_hash ~ '^[0-9a-f]{64}$'),
     user_id      BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -63,8 +75,8 @@ CREATE TABLE sessions (
     expires_at   TIMESTAMPTZ NOT NULL
 );
 
-CREATE INDEX sessions_user_id_idx    ON sessions (user_id);
-CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
+CREATE INDEX IF NOT EXISTS sessions_user_id_idx    ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions (expires_at);
 
 
 -- =================================================================================================
@@ -76,16 +88,16 @@ CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
 -- doesn't look further down, so never give a sub-subject its own children.
 --
 -- search_query is what FeedRefresher searches YouTube for; it's never sent to the browser.
-CREATE TABLE topics (
+CREATE TABLE IF NOT EXISTS topics (
     id                SERIAL      PRIMARY KEY,
     -- unique across all topics, since names are shown on their own in the picker
     name              TEXT        NOT NULL UNIQUE CHECK (char_length(name) BETWEEN 1 AND 50),
     search_query      TEXT        NOT NULL CHECK (char_length(search_query) BETWEEN 1 AND 100),
     -- When videos were last fetched; NULL means never. Each search costs 100 of the 10,000 daily
-    -- YouTube API units, so topics are refreshed at most once a day.
+    -- YouTube API units, so each topic is re-searched about once a week (FeedRefresher).
     videos_fetched_at TIMESTAMPTZ,
     parent_id         INT         REFERENCES topics (id) ON DELETE CASCADE,
-    -- 'seeded' came from a migration, 'ai' was suggested by the LLM and added by a user
+    -- 'seeded' comes from this file, 'ai' was suggested by the LLM and added by a user
     source            TEXT        NOT NULL DEFAULT 'seeded' CHECK (source IN ('seeded', 'ai')),
     -- who added it. Only admins see this. Set to NULL if that account is deleted.
     created_by        BIGINT      REFERENCES users (id) ON DELETE SET NULL,
@@ -100,10 +112,10 @@ CREATE TABLE topics (
     CONSTRAINT topics_query_no_control CHECK (search_query !~ '[[:cntrl:]]')
 );
 
-CREATE INDEX topics_parent_id_idx ON topics (parent_id);
+CREATE INDEX IF NOT EXISTS topics_parent_id_idx ON topics (parent_id);
 
 -- The seeded catalog. Ids are written out so every database gets the same ones. To add a seeded
--- topic, insert it in a new migration.
+-- topic, add it to these lists with the next free id; ON CONFLICT keeps reruns from duplicating.
 INSERT INTO topics (id, name, search_query) VALUES
     (1,  'Programming',   'programming explained'),
     (2,  'Math',          'math explained'),
@@ -124,7 +136,8 @@ INSERT INTO topics (id, name, search_query) VALUES
     (17, 'Philosophy',    'philosophy explained'),
     (18, 'Government',    'government and civics explained'),
     (19, 'Engineering',   'engineering explained'),
-    (20, 'Business',      'business basics explained');
+    (20, 'Business',      'business basics explained')
+ON CONFLICT DO NOTHING;
 
 -- Sub-subjects in learning order (Algebra 1 before Algebra 2): the topic list shows them in id order.
 INSERT INTO topics (id, parent_id, name, search_query)
@@ -250,22 +263,29 @@ FROM (VALUES
     (119, 'Business',      'Accounting',                     'accounting basics explained'),
     (120, 'Business',      'Management',                     'management explained')
 ) AS sub (id, subject, name, search_query)
-JOIN topics subject ON subject.name = sub.subject AND subject.parent_id IS NULL;
+JOIN topics subject ON subject.name = sub.subject AND subject.parent_id IS NULL
+ON CONFLICT DO NOTHING;
 
 -- Where a new AI topic goes when we can't tell its subject yet (SubjectGuesser.FALLBACK). Seeded,
 -- so an admin can't remove it (and everything under it) by accident.
 INSERT INTO topics (id, name, search_query) VALUES
-    (121, 'Explore', 'learn something new explained');
+    (121, 'Explore', 'learn something new explained')
+ON CONFLICT DO NOTHING;
 
--- The ids above were given by hand, so move the counter past them.
+-- The ids above were given by hand, so move the counter past them. max(id) also covers AI topics
+-- added since, so running this again never moves the counter backwards.
 SELECT setval('topics_id_seq', (SELECT max(id) FROM topics));
 
 -- Which topics each registered user picked. Guests' picks only live in their browser.
-CREATE TABLE user_interests (
+CREATE TABLE IF NOT EXISTS user_interests (
     user_id  BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     topic_id INT    NOT NULL REFERENCES topics (id) ON DELETE CASCADE,
     PRIMARY KEY (user_id, topic_id)
 );
+
+-- The primary key starts with user_id, so "who follows this topic" (the admin AI topic list,
+-- FeedRefresher picking topics, removing a topic) would scan every user's interests without this.
+CREATE INDEX IF NOT EXISTS user_interests_topic_id_idx ON user_interests (topic_id);
 
 
 -- =================================================================================================
@@ -274,7 +294,7 @@ CREATE TABLE user_interests (
 
 -- Videos found on YouTube. The feed is served only from this table, so browsing never spends
 -- YouTube API quota. Titles come from YouTube and are untrusted: show them as plain text only.
-CREATE TABLE videos (
+CREATE TABLE IF NOT EXISTS videos (
     youtube_id    TEXT        PRIMARY KEY CHECK (youtube_id ~ '^[A-Za-z0-9_-]{11}$'),
     topic_id      INT         NOT NULL REFERENCES topics (id) ON DELETE CASCADE,
     title         TEXT        NOT NULL CHECK (char_length(title) <= 300),
@@ -283,15 +303,20 @@ CREATE TABLE videos (
     fetched_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX videos_topic_id_idx ON videos (topic_id);
+CREATE INDEX IF NOT EXISTS videos_topic_id_idx ON videos (topic_id);
 
 -- One like or dislike per user and video. Private to the user who made it.
-CREATE TABLE user_video_feedback (
+CREATE TABLE IF NOT EXISTS user_video_feedback (
     user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id TEXT   NOT NULL REFERENCES videos (youtube_id) ON DELETE CASCADE,
     feedback   TEXT   NOT NULL CHECK (feedback IN ('liked', 'disliked')),
     PRIMARY KEY (user_id, youtube_id)
 );
+
+-- Every foreign key column needs an index (unless an index already starts with it), or deleting
+-- the parent row scans the whole table while holding locks. Banning a video or removing a topic
+-- deletes videos, and before these indexes removing a topic with 10 videos took 180 ms.
+CREATE INDEX IF NOT EXISTS user_video_feedback_youtube_id_idx ON user_video_feedback (youtube_id);
 
 
 -- =================================================================================================
@@ -302,7 +327,7 @@ CREATE TABLE user_video_feedback (
 -- video row (and everyone's likes of it), and this table is what stops FeedRefresher from saving it
 -- again. It also lets an admin ban a video we haven't fetched yet. The title is copied at ban time
 -- so the admin page can still show what was banned.
-CREATE TABLE banned_videos (
+CREATE TABLE IF NOT EXISTS banned_videos (
     youtube_id TEXT        PRIMARY KEY CHECK (youtube_id ~ '^[A-Za-z0-9_-]{11}$'),
     title      TEXT        CHECK (char_length(title) <= 300),
     reason     TEXT        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 200),
@@ -312,7 +337,7 @@ CREATE TABLE banned_videos (
 
 -- Every ban, unban and topic removal, so admins are accountable for what they do (OWASP Logging
 -- Cheat Sheet). Kept if the admin's account is deleted, with admin_id set to NULL.
-CREATE TABLE admin_actions (
+CREATE TABLE IF NOT EXISTS admin_actions (
     id         BIGSERIAL   PRIMARY KEY,
     admin_id   BIGINT      REFERENCES users (id) ON DELETE SET NULL,
     action     TEXT        NOT NULL CHECK (action IN ('ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic')),
@@ -323,7 +348,7 @@ CREATE TABLE admin_actions (
     ip         INET
 );
 
-CREATE INDEX admin_actions_created_at_idx ON admin_actions (created_at DESC);
+CREATE INDEX IF NOT EXISTS admin_actions_created_at_idx ON admin_actions (created_at DESC);
 
 
 -- =================================================================================================
@@ -333,7 +358,7 @@ CREATE INDEX admin_actions_created_at_idx ON admin_actions (created_at DESC);
 -- The videos each user pressed play on. One row per user and video: watching again just moves it
 -- to the top. WatchHistoryRepository keeps only the newest 25 per user. Private to its user
 -- (admins can't see it either).
-CREATE TABLE watch_history (
+CREATE TABLE IF NOT EXISTS watch_history (
     user_id    BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id TEXT        NOT NULL REFERENCES videos (youtube_id) ON DELETE CASCADE,
     watched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -341,11 +366,13 @@ CREATE TABLE watch_history (
 );
 
 -- Listing and trimming a user's history both read their rows newest first.
-CREATE INDEX watch_history_user_watched_idx ON watch_history (user_id, watched_at DESC);
+CREATE INDEX IF NOT EXISTS watch_history_user_watched_idx ON watch_history (user_id, watched_at DESC);
+-- for deleting a video (see user_video_feedback_youtube_id_idx)
+CREATE INDEX IF NOT EXISTS watch_history_youtube_id_idx ON watch_history (youtube_id);
 
 -- Each user has a "Watch later" playlist (made the first time they open their playlists) plus any
 -- they create. A video can be in several playlists.
-CREATE TABLE playlists (
+CREATE TABLE IF NOT EXISTS playlists (
     id          BIGSERIAL   PRIMARY KEY,
     user_id     BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     name        TEXT        NOT NULL CHECK (char_length(name) BETWEEN 1 AND 50),
@@ -356,31 +383,32 @@ CREATE TABLE playlists (
 
 -- No two playlists of one user with the same name ("Math" and "math" count as the same), and at
 -- most one Watch later each. PlaylistRepository looks for these names in duplicate-key errors.
-CREATE UNIQUE INDEX playlists_user_name_key   ON playlists (user_id, lower(name));
-CREATE UNIQUE INDEX playlists_one_watch_later ON playlists (user_id) WHERE watch_later;
+CREATE UNIQUE INDEX IF NOT EXISTS playlists_user_name_key   ON playlists (user_id, lower(name));
+CREATE UNIQUE INDEX IF NOT EXISTS playlists_one_watch_later ON playlists (user_id) WHERE watch_later;
 
-CREATE TABLE playlist_videos (
+CREATE TABLE IF NOT EXISTS playlist_videos (
     playlist_id BIGINT      NOT NULL REFERENCES playlists (id) ON DELETE CASCADE,
     youtube_id  TEXT        NOT NULL REFERENCES videos (youtube_id) ON DELETE CASCADE,
     added_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (playlist_id, youtube_id)
 );
 
-CREATE INDEX playlist_videos_youtube_id_idx ON playlist_videos (youtube_id);
+CREATE INDEX IF NOT EXISTS playlist_videos_youtube_id_idx ON playlist_videos (youtube_id);
 
 -- The Study notebook's video list.
-CREATE TABLE saved_videos (
+CREATE TABLE IF NOT EXISTS saved_videos (
     user_id    BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id TEXT        NOT NULL REFERENCES videos (youtube_id) ON DELETE CASCADE,
     saved_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, youtube_id)
 );
 
--- (The "idz" is a typo from the original migration, kept so existing names don't change.)
-CREATE INDEX saved_videos_user_id_idz ON saved_videos (user_id);
+-- No separate user_id index: the primary key already finds a user's saved videos. This one is for
+-- deletes of a video, which would otherwise scan every user's notebook.
+CREATE INDEX IF NOT EXISTS saved_videos_youtube_id_idx ON saved_videos (youtube_id);
 
 -- A personal note on a notebook entry. Removing the entry removes the note.
-CREATE TABLE study_notes (
+CREATE TABLE IF NOT EXISTS study_notes (
     user_id    BIGINT      NOT NULL,
     youtube_id TEXT        NOT NULL,
     note       TEXT        NOT NULL DEFAULT '',
@@ -398,7 +426,7 @@ CREATE TABLE study_notes (
 -- The summary and quiz the LLM wrote for a video (study/StudyGenerator). Written the first time
 -- someone asks, then shared by everyone. LLM output is untrusted: the backend checks every field
 -- before saving, and the frontend shows it as plain text only.
-CREATE TABLE video_study (
+CREATE TABLE IF NOT EXISTS video_study (
     youtube_id TEXT        PRIMARY KEY REFERENCES videos (youtube_id) ON DELETE CASCADE,
     summary    TEXT        NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 1000),
     -- [{ question, options: [4 strings], answerIndex, explanation }], 1 to 3 of them
@@ -410,7 +438,7 @@ CREATE TABLE video_study (
 );
 
 -- for the daily generation limit, which counts rows from the last 24 hours
-CREATE INDEX video_study_created_at_idx ON video_study (created_at);
+CREATE INDEX IF NOT EXISTS video_study_created_at_idx ON video_study (created_at);
 
 -- Every signed-in user's quiz answers (see the README's "How scoring works"). The backend checks
 -- each answer against video_study, so the browser never decides what's right.
@@ -419,7 +447,7 @@ CREATE INDEX video_study_created_at_idx ON video_study (created_at);
 -- answers sent at once can't both insert. When an admin bans a video its quiz is deleted and
 -- youtube_id here becomes NULL: the points stay (the user answered in good faith), and since NULLs
 -- never clash in a unique constraint, a later new quiz for that video can be answered again.
-CREATE TABLE quiz_attempts (
+CREATE TABLE IF NOT EXISTS quiz_attempts (
     id             BIGSERIAL   PRIMARY KEY,
     user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id     TEXT        REFERENCES video_study (youtube_id) ON DELETE SET NULL
@@ -435,13 +463,20 @@ CREATE TABLE quiz_attempts (
     CONSTRAINT quiz_attempts_one_per_question UNIQUE (user_id, youtube_id, question_index)
 );
 
--- for "this week" on the leaderboard, which sums points answered since Monday
-CREATE INDEX quiz_attempts_answered_at_idx ON quiz_attempts (answered_at);
+-- The leaderboard sums points by user since a date ("this week" starts Monday). Carrying user_id,
+-- points and correct in the index lets the weekly board read only the index, not every row.
+CREATE INDEX IF NOT EXISTS quiz_attempts_scores_idx ON quiz_attempts (answered_at) INCLUDE (user_id, points, correct);
+-- Banning a video deletes its quiz, which sets youtube_id to NULL here; without this that update
+-- scans every answer.
+CREATE INDEX IF NOT EXISTS quiz_attempts_youtube_id_idx ON quiz_attempts (youtube_id);
+-- "Review what you missed" lists one user's wrong answers newest first. Without this it walked
+-- past everyone else's answers to find 200 of theirs.
+CREATE INDEX IF NOT EXISTS quiz_attempts_missed_idx ON quiz_attempts (user_id, answered_at DESC, id DESC) WHERE NOT correct;
 
 -- Days in a row (UTC) with at least one correct first answer. Stored so the leaderboard doesn't
 -- have to scan everyone's history. A streak whose last_day is before yesterday has ended; the
 -- leaderboard shows it as 0.
-CREATE TABLE quiz_streaks (
+CREATE TABLE IF NOT EXISTS quiz_streaks (
     user_id      BIGINT  PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
     current_days INTEGER NOT NULL CHECK (current_days >= 1),
     last_day     DATE    NOT NULL
@@ -457,14 +492,14 @@ CREATE TABLE quiz_streaks (
 -- topics table's source, created_by and reviewed_at columns are for this.
 
 -- "Algebra 2" and "algebra 2" are the same topic, so AI can't add a near-copy of one we have.
-CREATE UNIQUE INDEX topics_name_lower_idx ON topics (lower(name));
+CREATE UNIQUE INDEX IF NOT EXISTS topics_name_lower_idx ON topics (lower(name));
 -- for the per-user and per-day limits, which count recent AI topics
-CREATE INDEX topics_ai_created_idx ON topics (created_at) WHERE source = 'ai';
+CREATE INDEX IF NOT EXISTS topics_ai_created_idx ON topics (created_at) WHERE source = 'ai';
 -- the review queue, reloaded at startup
-CREATE INDEX topics_unreviewed_idx ON topics (id) WHERE source = 'ai' AND reviewed_at IS NULL;
+CREATE INDEX IF NOT EXISTS topics_unreviewed_idx ON topics (id) WHERE source = 'ai' AND reviewed_at IS NULL;
 
 -- Names an admin removed, so the next person can't just ask the AI to add them again.
-CREATE TABLE banned_topic_names (
+CREATE TABLE IF NOT EXISTS banned_topic_names (
     name_lower TEXT        PRIMARY KEY CHECK (char_length(name_lower) BETWEEN 1 AND 50),
     reason     TEXT        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 200),
     banned_by  BIGINT      REFERENCES users (id) ON DELETE SET NULL,
@@ -477,7 +512,7 @@ CREATE TABLE banned_topic_names (
 -- =================================================================================================
 
 -- Where a user is with each video in their Study notebook. Private, and removed with the entry.
-CREATE TABLE learning_progress (
+CREATE TABLE IF NOT EXISTS learning_progress (
     user_id      BIGINT      NOT NULL,
     youtube_id   TEXT        NOT NULL,
     status       TEXT        NOT NULL DEFAULT 'planned',
@@ -493,3 +528,48 @@ CREATE TABLE learning_progress (
     CONSTRAINT learning_progress_review     CHECK (
         reviewed_at IS NULL OR (status = 'completed' AND reviewed_at >= completed_at))
 );
+
+
+-- =================================================================================================
+-- Reviewing missed questions
+-- =================================================================================================
+
+-- "Review what you missed" (review/MissedQuestionRepository). The missed list isn't stored: it's
+-- read from quiz_attempts (wrong first answers). This only remembers which ones a user has since
+-- retried correctly, so a retry never touches quiz_attempts, the points or the leaderboard.
+--
+-- The primary key makes clearing race-safe: parallel right retries can't insert twice (the
+-- repository uses ON CONFLICT DO NOTHING). It references video_study, not videos, so when a quiz
+-- is deleted (banned video, or rewritten) its clears go with it, just like the answers detach.
+CREATE TABLE IF NOT EXISTS missed_question_clears (
+    user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    youtube_id     TEXT        NOT NULL REFERENCES video_study (youtube_id) ON DELETE CASCADE,
+    -- same range as quiz_attempts.question_index: at most 3 questions a quiz
+    question_index SMALLINT    NOT NULL CHECK (question_index BETWEEN 0 AND 2),
+    cleared_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, youtube_id, question_index)
+);
+
+-- for the cascade: removing a topic deletes every quiz under it
+CREATE INDEX IF NOT EXISTS missed_question_clears_youtube_id_idx ON missed_question_clears (youtube_id);
+
+
+-- =================================================================================================
+-- Changes to existing tables
+-- =================================================================================================
+
+-- Columns and constraints added to a table after it first shipped go here, as ALTERs that are
+-- safe to run again (see the header). None yet.
+
+
+-- =================================================================================================
+-- Cleanup
+-- =================================================================================================
+
+-- Things older databases still have that this schema no longer wants. Each line is a no-op on a
+-- new database. Remove a line once every database has run it (no harm in leaving it either).
+
+-- Replaced by quiz_attempts_scores_idx, which also carries the columns the leaderboard sums.
+DROP INDEX IF EXISTS quiz_attempts_answered_at_idx;
+-- The saved_videos primary key already covers it, so it only made every save write one more index.
+DROP INDEX IF EXISTS saved_videos_user_id_idz;

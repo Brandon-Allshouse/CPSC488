@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -134,7 +135,7 @@ public class OllamaClient implements Llm {
             throw new IOException("Ollama sent back something that isn't JSON (HTTP " + response.statusCode() + ")");
         }
         if (response.statusCode() != 200) {
-            // e.g. 404 "model 'qwen3:4b' not found" while ollama-pull is still downloading it
+            // e.g. 404 "model 'gemma4:e4b' not found" while ollama-pull is still downloading it
             throw new IOException("Ollama returned HTTP " + response.statusCode() + " (" + errorMessage(body) + ")");
         }
         return body;
@@ -170,7 +171,7 @@ public class OllamaClient implements Llm {
 
     // What every request shares. If any of it changed between requests, Ollama would reload.
     private static ObjectNode baseBody(String model) {
-        ObjectNode body = new ObjectMapper().createObjectNode();
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
         body.put("model", model);
         body.put("stream", false);
         body.put("keep_alive", KEEP_ALIVE);

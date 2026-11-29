@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../api/client';
+import { fetchMissedQuestions, retryMissedQuestion, type MissedQuestions, type RetryResult } from '../api/missedQuestions';
+import MissedQuestionsPanel from './MissedQuestionsPanel';
+
+vi.mock('../api/missedQuestions', () => ({ fetchMissedQuestions: vi.fn(), retryMissedQuestion: vi.fn() }));
+const openVideo = vi.fn();
+const expire = vi.fn();
+const list: MissedQuestions = {
+  total: 3,
+  topics: [
+    {
+      topicId: 7, topic: 'Algebra 2', subject: 'Math',
+      questions: [
+        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 0, question: 'What is the vertex form?', options: ['a(x-h)^2+k', 'ax+b', 'x^2', 'ab'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z' },
+        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 2, question: 'What does k shift?', options: ['Left', 'Up', 'Right', 'Nothing'], yourChoice: 0, missedAt: '2026-11-20T12:00:00Z' },
+      ],
+    },
+    {
+      topicId: 9, topic: 'Study tips', subject: null,
+      questions: [
+        { youtubeId: 'video000002', videoTitle: 'Spaced repetition', creator: 'Test Channel', questionIndex: 1, question: 'When should you review?', options: ['Never', 'Right before bed', 'After a gap', 'Only once'], yourChoice: 3, missedAt: '2026-11-21T12:00:00Z' },
+      ],
+    },
+  ],
+};
+const right: RetryResult = { correct: true, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: true };
+const wrong: RetryResult = { correct: false, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: false };
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(structuredClone(list));
+});
+afterEach(cleanup);
+function show() { return render(<MissedQuestionsPanel onOpenVideo={openVideo} onSessionExpired={expire} />); }
+function question(text: string) { return screen.getByRole('group', { name: text }); }
+function toReview() { return screen.getByText('To review').parentElement!.textContent; }
+
+it('groups questions under topic headings in server order', async () => {
+  show();
+  await screen.findByText('What is the vertex form?');
+  const headings = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+  expect(headings).toEqual(['Algebra 2 · Math2', 'Study tips1']);
+  expect(toReview()).toContain('3');
+  expect(screen.getByText(/Retries don't change your points/)).toBeTruthy();
+});
+
+it('shows just the topic name when there is no subject', async () => {
+  show();
+  const heading = await screen.findByRole('heading', { name: /Study tips/ });
+  expect(heading.textContent).not.toContain('·');
+});
+
+it('marks the answer you picked the first time', async () => {
+  show();
+  await screen.findByText('What is the vertex form?');
+  const first = within(question('What is the vertex form?')).getByRole('button', { name: /ax\+b/ });
+  expect(within(first).getByText('Your first answer')).toBeTruthy();
+  expect(within(question('What is the vertex form?')).getAllByText('Your first answer')).toHaveLength(1);
+});
+
+it('opens the video in the feed from its title', async () => {
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Spaced repetition' }));
+  expect(openVideo).toHaveBeenCalledWith({ youtubeId: 'video000002', title: 'Spaced repetition', creator: 'Test Channel' });
+});
+
+it('clears a question after a right retry and removes it on Next', async () => {
+  vi.mocked(retryMissedQuestion).mockResolvedValue(right);
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /a\(x-h\)/ }));
+  expect(retryMissedQuestion).toHaveBeenCalledWith('video000001', 0, 0);
+  expect(await screen.findByText('Cleared.')).toBeTruthy();
+  expect(screen.getByText('Vertex form shows the turning point.')).toBeTruthy();
+  expect(within(question('What is the vertex form?')).getByLabelText('Correct answer')).toBeTruthy();
+  expect(toReview()).toContain('2');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.queryByText('What is the vertex form?')).toBeNull();
+  expect(toReview()).toContain('2');
+  expect(document.activeElement).toBe(question('What does k shift?'));
+});
+
+it('keeps a question with the explanation after a wrong retry', async () => {
+  vi.mocked(retryMissedQuestion).mockResolvedValue(wrong);
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /^x\^2/ }));
+  expect(await screen.findByText('Not quite.')).toBeTruthy();
+  expect(screen.getByText(/stays on your list/)).toBeTruthy();
+  expect(within(question('What is the vertex form?')).getByLabelText('Correct answer')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+  expect(toReview()).toContain('3');
+});
+
+it('sends only one retry when an option is double-clicked', async () => {
+  let finish!: (result: RetryResult) => void;
+  vi.mocked(retryMissedQuestion).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  show();
+  await screen.findByText('What is the vertex form?');
+  const option = within(question('What is the vertex form?')).getByRole('button', { name: /a\(x-h\)/ });
+  fireEvent.click(option);
+  fireEvent.click(option);
+  fireEvent.click(within(question('What does k shift?')).getByRole('button', { name: /Up/ }));
+  expect(retryMissedQuestion).toHaveBeenCalledTimes(1);
+  expect((within(question('What does k shift?')).getByRole('button', { name: /Up/ }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => { finish(right); });
+  expect(await screen.findByText('Cleared.')).toBeTruthy();
+});
+
+it('treats a 404 as already cleared and reloads the list', async () => {
+  const after = structuredClone(list);
+  after.topics[0].questions.shift();
+  after.total = 2;
+  vi.mocked(fetchMissedQuestions).mockResolvedValueOnce(structuredClone(list)).mockResolvedValueOnce(after);
+  vi.mocked(retryMissedQuestion).mockRejectedValue(new ApiError(404, 'That question is not on your list.'));
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /a\(x-h\)/ }));
+  expect(await screen.findByText('That question was already cleared. Your list is up to date.')).toBeTruthy();
+  expect(screen.queryByText('What is the vertex form?')).toBeNull();
+  await waitFor(() => expect(fetchMissedQuestions).toHaveBeenCalledTimes(2));
+  expect(toReview()).toContain('2');
+});
+
+it('shows the rate limit message and lets you try again', async () => {
+  vi.mocked(retryMissedQuestion).mockRejectedValueOnce(new ApiError(429, 'Too many answers. Wait a minute and try again.'));
+  show();
+  await screen.findByText('What is the vertex form?');
+  const option = within(question('What is the vertex form?')).getByRole('button', { name: /a\(x-h\)/ });
+  fireEvent.click(option);
+  expect((await screen.findByRole('alert')).textContent).toBe('Too many answers. Wait a minute and try again.');
+  expect((option as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('sends you to sign in when the session has expired', async () => {
+  vi.mocked(retryMissedQuestion).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /a\(x-h\)/ }));
+  await waitFor(() => expect(expire).toHaveBeenCalledOnce());
+});
+
+it('sends you to sign in when the list load gets a 401', async () => {
+  vi.mocked(fetchMissedQuestions).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+  show();
+  await waitFor(() => expect(expire).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('shows a friendly empty state when nothing was missed', async () => {
+  vi.mocked(fetchMissedQuestions).mockResolvedValue({ total: 0, topics: [] });
+  show();
+  expect(await screen.findByText("Nothing to review. Questions you miss in the feed's quizzes show up here.")).toBeTruthy();
+  expect(toReview()).toContain('0');
+});
+
+it('shows a loading message until the list arrives', async () => {
+  let finish!: (value: MissedQuestions) => void;
+  vi.mocked(fetchMissedQuestions).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  show();
+  expect(screen.getByRole('status').textContent).toContain('Loading your missed questions');
+  await act(async () => { finish(structuredClone(list)); });
+  expect(screen.queryByText(/Loading your missed questions/)).toBeNull();
+});
+
+it('shows a load error with a Retry button that works', async () => {
+  vi.mocked(fetchMissedQuestions).mockRejectedValueOnce(new ApiError(500, 'Something went wrong on our end.'));
+  show();
+  expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong on our end.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('What is the vertex form?')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('renders LLM and YouTube text as plain text, never HTML', async () => {
+  const sneaky = '<img src=x onerror="alert(1)">';
+  vi.mocked(fetchMissedQuestions).mockResolvedValue({
+    total: 1,
+    topics: [{ topicId: 1, topic: sneaky, subject: sneaky, questions: [
+      { youtubeId: 'video000003', videoTitle: sneaky, creator: sneaky, questionIndex: 0, question: sneaky, options: [sneaky, 'b', 'c', 'd'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z' },
+    ] }],
+  });
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: false, answerIndex: 0, explanation: sneaky, cleared: false });
+  const { container } = show();
+  expect((await screen.findAllByText(sneaky, { exact: false })).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: /^c/ }));
+  await screen.findByText('Not quite.');
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.textContent).toContain(sneaky);
+});

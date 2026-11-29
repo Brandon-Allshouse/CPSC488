@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  */
 public class AuthController {
 
-    // Input rules. These are mirrored by CHECK constraints in the database (V1__schema.sql)
+    // Input rules. These are mirrored by CHECK constraints in the database (R__schema.sql)
     // and by frontend/src/validation.ts; the backend is the source of truth.
     private static final int MAX_EMAIL = 254;
     private static final Pattern EMAIL = Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
@@ -123,10 +123,7 @@ public class AuthController {
 
         String ip = ctx.ip();
         if (loginFailures.isBlocked(ip, email)) {
-            SecurityLog.failure("login", ctx, null, "rate limited");
-            throw ApiException.tooManyRequests(
-                    "Too many failed login attempts. Please try again in "
-                            + loginFailures.window().toMinutes() + " minutes.");
+            throw loginThrottled(ctx);
         }
 
         // Oversized input can't match a valid account; reject it without spending time hashing.
@@ -136,12 +133,17 @@ public class AuthController {
             throw ApiException.unauthorized(BAD_CREDENTIALS);
         }
 
+        // Counted as a failure now, before hashing, so parallel requests can't all slip past the
+        // limit; a right password takes it back below.
+        if (!loginFailures.tryStart(ip, email)) {
+            throw loginThrottled(ctx);
+        }
+
         Optional<UserRepository.Credentials> found = users.findByEmail(email);
         String hash = found.map(UserRepository.Credentials::passwordHash).orElse(dummyHash);
         boolean passwordOk = hasher.verify(password, hash);
 
         if (found.isEmpty() || !passwordOk) {
-            loginFailures.recordFailure(ip, email);
             SecurityLog.failure("login", ctx, found.map(c -> c.user().id()).orElse(null),
                     found.isEmpty() ? "unknown account" : "wrong password");
             // Same message either way, so attackers can't tell which emails have accounts.
@@ -151,11 +153,12 @@ public class AuthController {
         // Checked only after the password is right, so this can't be used to find out which
         // accounts are banned.
         if (found.get().banned()) {
+            loginFailures.cancel(ip, email);
             SecurityLog.failure("login", ctx, found.get().user().id(), "account banned");
             throw ApiException.forbidden("This account has been suspended.");
         }
 
-        loginFailures.recordSuccess(ip, email);
+        loginFailures.succeeded(ip, email);
         sessions.deleteExpired();
 
         User user = found.get().user();
@@ -163,6 +166,12 @@ public class AuthController {
         SecurityLog.success("login", ctx, user.id());
         startSession(ctx, user);
         ctx.json(Map.of("user", user));
+    }
+
+    private ApiException loginThrottled(Context ctx) {
+        SecurityLog.failure("login", ctx, null, "rate limited");
+        return ApiException.tooManyRequests("Too many failed login attempts. Please try again in "
+                + loginFailures.window().toMinutes() + " minutes.");
     }
 
     private void handleLogout(Context ctx) {
@@ -234,7 +243,7 @@ public class AuthController {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** Expects an already normalized email. Same rule as users_email_format in V1__schema.sql and validation.ts. */
+    /** Expects an already normalized email. Same rule as users_email_format in R__schema.sql and validation.ts. */
     static boolean isValidEmail(String email) {
         return email.length() <= MAX_EMAIL && EMAIL.matcher(email).matches();
     }

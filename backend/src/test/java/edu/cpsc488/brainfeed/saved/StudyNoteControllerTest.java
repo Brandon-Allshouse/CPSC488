@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Real HTTP/JSON/controller checks with a repository test double. PostgreSQL persistence is verified separately. */
+/** Real HTTP with App.configure and a fake repository. The SQL is tested in SavedRepositoriesTest. */
 class StudyNoteControllerTest {
     private static final String VIDEO = "video000001";
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-22T00:00:00Z");

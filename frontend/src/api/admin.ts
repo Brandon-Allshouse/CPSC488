@@ -2,6 +2,7 @@
 // Every one of them returns 403 unless the logged-in user is an admin.
 
 import { ApiError, OFFLINE_MESSAGE, request } from './client';
+import { saveFile } from '@/lib/download';
 
 export interface AdminStats {
   users: number;
@@ -149,14 +150,7 @@ export async function downloadAuditLog(): Promise<void> {
     throw new ApiError(res.status, message);
   }
   const fileName = SAFE_FILE_NAME.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'brainfeed-audit-log.csv';
-  const url = URL.createObjectURL(await res.blob());
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  saveFile(await res.blob(), fileName);
 }
 
 export async function fetchAiTopics(): Promise<AiTopic[]> {

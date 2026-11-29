@@ -1,5 +1,6 @@
 import type { SavedVideo } from '../api/feed';
 import type { StudyNote } from '../api/studyNotes';
+import { saveFile } from './download';
 
 /** Same limit as the backend and the database CHECK. */
 export const MAX_STUDY_NOTE_LENGTH = 2000;
@@ -22,7 +23,7 @@ export function filterStudyVideos(videos: SavedVideo[], notes: StudyNotes, query
   });
 }
 
-/** A plain text export includes saved notes only; unfinished editor text stays in the editor. */
+/** The notes as plain text. Only saved notes go in, not text still being typed in an editor. */
 export function buildStudyNotesText(videos: SavedVideo[], notes: StudyNotes): string {
   const entries = videos.filter((video) => hasStudyNote(notes[video.youtubeId]?.note)).map((video) => [
     video.title,
@@ -36,12 +37,5 @@ export function buildStudyNotesText(videos: SavedVideo[], notes: StudyNotes): st
 
 /** Starts a download of buildStudyNotesText as brainfeed-study-notes.txt. Nothing is sent to the server. */
 export function downloadStudyNotes(videos: SavedVideo[], notes: StudyNotes): void {
-  const url = URL.createObjectURL(new Blob([buildStudyNotesText(videos, notes)], { type: 'text/plain;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'brainfeed-study-notes.txt';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  saveFile(new Blob([buildStudyNotesText(videos, notes)], { type: 'text/plain;charset=utf-8' }), 'brainfeed-study-notes.txt');
 }

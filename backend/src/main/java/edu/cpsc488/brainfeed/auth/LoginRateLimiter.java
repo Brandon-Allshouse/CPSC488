@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Counts attempts per key (e.g. {@code "ip:1.2.3.4"} or {@code "email:a@b.co"}) over a sliding
@@ -24,6 +25,13 @@ public class LoginRateLimiter {
     private final int maxAttempts;
     private final Duration window;
     private final ConcurrentHashMap<String, Deque<Instant>> attempts = new ConcurrentHashMap<>();
+    // A sweep looks at every key, so it can't run on every record: with 10,000 keys still inside
+    // the window, nothing gets removed and each request paid for a full pass (1.4 ms each at
+    // 30,000 keys). Now the next sweep waits until the map has doubled or a window has passed,
+    // which keeps the cost per record constant on average.
+    private volatile int sweepAtSize = CLEANUP_THRESHOLD;
+    private volatile Instant lastSweep = Instant.now();
+    private final AtomicBoolean sweeping = new AtomicBoolean();
 
     public LoginRateLimiter(int maxAttempts, Duration window) {
         this.maxAttempts = maxAttempts;
@@ -47,21 +55,42 @@ public class LoginRateLimiter {
         }
     }
 
-    /** Counts one attempt for {@code key}. */
     public void record(String key) {
-        if (attempts.size() > CLEANUP_THRESHOLD) {
+        int size = attempts.size();
+        if (size > CLEANUP_THRESHOLD
+                && (size > sweepAtSize || lastSweep.isBefore(Instant.now().minus(window)))) {
             cleanup();
         }
-        Deque<Instant> times = attempts.computeIfAbsent(key, k -> new ArrayDeque<>());
-        synchronized (times) {
-            prune(times);
-            times.addLast(Instant.now());
-        }
+        // compute runs atomically with the sweep's removal of this key, so an attempt can't land
+        // in a list the sweep has just thrown away.
+        attempts.compute(key, (k, times) -> {
+            Deque<Instant> list = times == null ? new ArrayDeque<>() : times;
+            synchronized (list) {
+                prune(list);
+                list.addLast(Instant.now());
+            }
+            return list;
+        });
+    }
+
+    /** Takes back the newest attempt for {@code key}, for one counted up front that turned out fine. */
+    public void undoLast(String key) {
+        attempts.computeIfPresent(key, (k, times) -> {
+            synchronized (times) {
+                times.pollLast();
+                return times.isEmpty() ? null : times;
+            }
+        });
     }
 
     /** Forgets every attempt for {@code key}, e.g. after a correct password. */
     public void reset(String key) {
         attempts.remove(key);
+    }
+
+    /** How many keys are being tracked. For tests. */
+    int trackedKeys() {
+        return attempts.size();
     }
 
     /** Drops timestamps older than the window. Callers must hold the deque's lock. */
@@ -73,11 +102,23 @@ public class LoginRateLimiter {
     }
 
     private void cleanup() {
-        attempts.entrySet().removeIf(entry -> {
-            synchronized (entry.getValue()) {
-                prune(entry.getValue());
-                return entry.getValue().isEmpty();
+        // One sweep at a time; anyone else carries on, since the sweep is only housekeeping.
+        if (!sweeping.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            for (String key : attempts.keySet()) {
+                attempts.computeIfPresent(key, (k, times) -> {
+                    synchronized (times) {
+                        prune(times);
+                        return times.isEmpty() ? null : times;
+                    }
+                });
             }
-        });
+            sweepAtSize = Math.max(CLEANUP_THRESHOLD, attempts.size() * 2);
+            lastSweep = Instant.now();
+        } finally {
+            sweeping.set(false);
+        }
     }
 }

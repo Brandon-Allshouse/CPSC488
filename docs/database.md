@@ -1,0 +1,195 @@
+# Database
+
+PostgreSQL 18, with the schema managed by Flyway. Only the backend connects to it (see
+[architecture.md](architecture.md)).
+
+## Tables
+
+The whole schema is in `backend/src/main/resources/db/migration/R__schema.sql`, grouped the same
+way as below. The comments in that file explain each constraint; this is the overview.
+
+### Users and sessions
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only | `UserRepository`, `AdminRepository` |
+| `sessions` | Login sessions | Only the SHA-256 hash of the cookie token (`sessions_token_is_sha256`). Valid while `expires_at` is in the future and `last_seen_at` is within the idle timeout | `SessionRepository` |
+
+### Topics and interests
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `topics` | Subjects and sub-subjects | Two levels only: `parent_id` null is a subject. `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
+| `user_interests` | Which topics each user follows | Guests' picks aren't stored | `TopicRepository`, `AiTopicRepository` |
+
+The seeded catalog is 20 subjects, 100 sub-subjects and the **Explore** subject (id 121), where a
+typed topic goes when its subject can't be guessed. Ids are written out in the migration so every
+database gets the same ones.
+
+### Videos and feedback
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. The feed is served from here | `VideoRepository` |
+| `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked` | `VideoRepository` |
+
+### Admin
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
+| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null). AI review removals have no admin and no IP | `AdminRepository`, `AiTopicRepository` |
+
+### Watch history, playlists and the Study notebook
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `watch_history` | Videos each user pressed play on | One row per user and video; the repository keeps the newest 25 | `WatchHistoryRepository` |
+| `playlists` | Playlists, including each user's Watch later | Name unique per user ignoring case; at most one Watch later each | `PlaylistRepository` |
+| `playlist_videos` | Videos in each playlist | | `PlaylistRepository` |
+| `saved_videos` | The Study notebook's videos | Separate from playlists | `SavedVideoRepository` |
+| `study_notes` | A note per notebook video | Foreign key to `saved_videos`, so removing the video removes the note. At most 2,000 characters | `StudyNoteRepository` |
+
+### Summaries, quizzes and scoring
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `model` says which model wrote it. Deleted with the video | `StudyRepository` |
+| `quiz_attempts` | Signed-in users' first answers | `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
+| `quiz_streaks` | Current streak per user | A `last_day` before yesterday means the streak has ended | `QuizAttemptRepository`, `LeaderboardRepository` |
+| `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
+
+### AI topics
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `banned_topic_names` | Names removed by an admin or the AI review | Checked before a typed topic is created | `AiTopicRepository`, `AdminRepository` |
+
+AI topics themselves live in `topics` (`source = 'ai'`).
+
+### Learning progress
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `learning_progress` | Planned / in progress / completed per notebook video | Foreign key to `saved_videos`, so it goes when the video leaves the notebook. `completed_at` is set exactly when completed, and a review can't come before completion | `LearningProgressRepository` |
+
+Almost everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so deleting an
+account removes its data.
+
+## Migrations
+
+There is **one schema file**, `backend/src/main/resources/db/migration/R__schema.sql`, and it stays
+the only one. Edit it in place for every change. Don't add `V2__...`-style migration files:
+`SchemaTest` fails if anything else appears in that folder.
+
+How it works: the `R__` prefix makes it a Flyway *repeatable* migration. Each time the backend
+starts (`Database.migrate`), Flyway compares the file's checksum with the one it ran last, and if
+the file changed, it runs the whole file again, on new and existing databases alike. Nobody has to
+reset their database to get a schema change, and existing data stays.
+
+The catch is that **every statement must be safe to run twice**, against a database that already
+has tables and data:
+
+| To add | Write |
+|---|---|
+| A table | `CREATE TABLE IF NOT EXISTS ...`, with its constraints inline |
+| A column to an existing table | `ALTER TABLE t ADD COLUMN IF NOT EXISTS ...` under "Changes to existing tables" |
+| A constraint to an existing table | a `DO` block that checks `pg_constraint` first (Postgres has no `ADD CONSTRAINT IF NOT EXISTS`) |
+| An index | `CREATE [UNIQUE] INDEX IF NOT EXISTS ...` |
+| A seeded topic | a row in the seed `INSERT`s with the next free id; they end in `ON CONFLICT DO NOTHING` |
+| Removing something | `DROP ... IF EXISTS` under "Cleanup" at the end |
+
+Editing a `CREATE TABLE` only changes *new* databases, since `IF NOT EXISTS` skips a table that's
+already there. So a change to an existing table always needs its own `ALTER` below as well. The
+file's header has the same list.
+
+Other rules:
+
+- **Put `CHECK` constraints in the schema** to back up the backend's validation
+  ([SECURITY.md](../SECURITY.md), "Checklist for new features").
+- **Index every foreign key** that isn't the first column of an existing index. Without one,
+  deleting the parent row (banning a video, removing a topic) scans the whole child table while
+  holding locks. The `youtube_id` and `topic_id` indexes were added on 2026-11-28 after measuring a
+  seeded database (2k users, 20k videos, ~100k quiz answers): banning a video went from 21 to 5 ms,
+  removing an AI topic from 180 to 12 ms, and the admin topic list from 121 to 2 ms.
+- Test a change with `docker compose run --rm backend-tests`. `SchemaTest` runs the file a second
+  time on a database with data and checks nothing changed, and `DatabaseMigrationTest` checks that
+  an older database catches up and keeps its data.
+
+**History.** The schema used to be versioned files: 16 of them, merged into `V1__schema.sql` on
+2026-11-28, then `V2` and `V3` the same day, then everything moved into `R__schema.sql`. Databases
+made with any of those still start: their history rows for the old files are ignored
+(`ignoreMigrationPatterns` in `Database.migrate`), and `R__schema.sql` adds whatever they're
+missing. You don't need to reset anything.
+
+If you run the backend or tests from an IDE, delete `backend/target` once (or run `mvn clean`): an
+old build there can still hold copies of the deleted files. `docker compose run --rm backend-tests`
+already cleans it on every run.
+
+## Looking at the database
+
+The database only accepts connections from your own laptop, and `db` has to be running (the app,
+or just `docker compose up -d db`).
+
+### pgAdmin, in the browser
+
+One-time setup: put a password after `PGADMIN_PASSWORD=` in `.env` (a generated secret, or any long
+password). Then:
+
+```powershell
+docker compose --profile tools up -d pgadmin
+```
+
+Open **http://localhost:5050** and log in with `PGADMIN_EMAIL` and `PGADMIN_PASSWORD` from your
+`.env`. In the sidebar, open **Servers → BrainFeed (local)** (set up by `pgadmin/servers.json`). It
+asks for the database password: that's `DB_PASSWORD` from `.env` (tick "Save password"). Then go to
+**Databases → brainfeed → Schemas → public → Tables**. Right-click a table → **View/Edit Data → All
+Rows**, or use **Tools → Query Tool** for SQL. Right-click `brainfeed` → **ERD For Database** draws
+how the tables connect.
+
+- pgAdmin only starts with `--profile tools`. Stop it with `docker compose stop pgadmin`.
+- If your `DB_USER` isn't `brainfeed`, right-click the server → **Properties → Connection** and
+  change the username.
+- The email and password are only read the first time pgAdmin starts. To change them, run
+  `docker volume rm brainfeed_pgadmin-data`.
+- It's a local tool only; see SECURITY.md, Known gaps.
+
+### psql, in the terminal
+
+```powershell
+docker compose exec db sh -c 'psql -U $POSTGRES_USER -d brainfeed'
+```
+
+In Git Bash, if it says `the input device is not a TTY`, put `winpty` in front of the command.
+
+Type SQL at the `brainfeed=#` prompt (`\dt` lists tables, `\d users` describes one, `\q` quits).
+Open the prompt first and then type queries. Don't pass a query with `-c "..."`: Windows
+PowerShell strips the inner quotes. Some useful ones:
+
+```sql
+SELECT id, username, email, is_admin, banned_at FROM users ORDER BY id;      -- accounts
+SELECT name, source FROM topics WHERE source = 'ai' ORDER BY created_at;      -- typed topics
+SELECT t.name, count(*) FROM videos v JOIN topics t ON t.id = v.topic_id
+GROUP BY t.name ORDER BY count(*) DESC LIMIT 10;                             -- topics with the most videos
+SELECT youtube_id, summary, model FROM video_study LIMIT 5;                   -- AI summaries
+```
+
+Stick to looking. If you change data by hand and break something, `docker compose down -v` resets
+the local database (and erases everything in it). To make an account an admin, see "Admin
+accounts" in the README.
+
+## Test databases
+
+Repository and API tests run against a real Postgres through `db/TestDatabase`:
+
+- It uses a separate database, `brainfeed_test`, on the same server. It's dropped and recreated once
+  per test run, so your real `brainfeed` data is never touched. Leave it alone.
+- `TEST_DB_NAME` picks a different name, so two test runs at once don't drop each other's database.
+  It must start with `brainfeed_test` and use only `a-z`, `0-9` and `_`.
+- The server comes from `TEST_DB_URL`, `TEST_DB_USER` and `TEST_DB_PASSWORD`, which
+  `docker-compose.yml` and CI set. Without `TEST_DB_URL` (say, one test run from an IDE) the
+  database tests are skipped, unless `REQUIRE_DB_TESTS=true`.
+- Call `TestDatabase.reset()` in `@BeforeEach`. It empties everything tests write but keeps the
+  seeded topics. Helpers like `addUser("testuser")` and `addVideo(...)` set up rows.
+
+See [testing.md](testing.md) for running them.

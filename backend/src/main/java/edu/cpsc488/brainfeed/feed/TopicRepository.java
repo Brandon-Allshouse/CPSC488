@@ -10,7 +10,9 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Reads and writes the {@code topics} and {@code user_interests} tables. */
 public class TopicRepository {
@@ -43,6 +45,23 @@ public class TopicRepository {
             throw new RuntimeException(e);
         }
         return topics;
+    }
+
+    /** The ones among {@code topicIds} that are real topics. */
+    public Set<Integer> existingIds(Collection<Integer> topicIds) {
+        Set<Integer> found = new HashSet<>();
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT id FROM topics WHERE id = ANY (?)")) {
+            ps.setArray(1, conn.createArrayOf("integer", topicIds.toArray()));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    found.add(rs.getInt("id"));
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        return found;
     }
 
     /** The topic ids the user picked, or an empty list if they haven't picked any yet. */

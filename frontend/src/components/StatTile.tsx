@@ -12,8 +12,8 @@ interface Props {
 }
 
 // One number with a label, like the summary boxes at the top of a dashboard. Used on Watch history,
-// Your videos and in the feed's sidebar. Values come from YouTube or the user in some places
-// (channel names), so they're always rendered as plain text.
+// Your videos and the Leaderboard. Values come from YouTube or the user in some places (channel
+// names), so they're always rendered as plain text.
 export default function StatTile({ icon, label, value, hint, className }: Props) {
   return (
     <div className={cn('stat-tile flex min-w-0 items-start gap-3 rounded-xl border bg-card p-4 shadow-sm', className)}>

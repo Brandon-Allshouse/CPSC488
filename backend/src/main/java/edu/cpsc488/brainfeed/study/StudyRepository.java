@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-/** Reads and writes the {@code video_study} table (V1__schema.sql). */
+/** Reads and writes the {@code video_study} table (R__schema.sql). */
 public class StudyRepository {
 
     /** What the prompt needs to know about a video. All of it came from YouTube, so it's untrusted. */

@@ -1,4 +1,5 @@
 import { ApiError, OFFLINE_MESSAGE, request } from './client';
+import { saveFile } from '@/lib/download';
 
 export type LearningStatus = 'planned' | 'in_progress' | 'completed';
 export interface LearningItem {
@@ -44,7 +45,10 @@ export function markLearningReviewed(youtubeId: string): Promise<void> {
   return request<void>(`/api/me/learning-progress/${encodeURIComponent(youtubeId)}/review`, { method: 'POST' });
 }
 
-/** Downloads an authenticated file; unlike request(), success is CSV rather than JSON. */
+/**
+ * Downloads the notebook's progress as a CSV file. Can't use request() because the answer is a
+ * file, not JSON, but errors still come back as {"error": "..."} and become an ApiError.
+ */
 export async function downloadLearningProgress(): Promise<void> {
   let response: Response;
   try {
@@ -57,14 +61,5 @@ export async function downloadLearningProgress(): Promise<void> {
     const error = body && typeof body.error === 'string' ? body.error.trim() : '';
     throw new ApiError(response.status, error && error.length <= 300 ? error : `Download failed (${response.status})`);
   }
-  const url = URL.createObjectURL(await response.blob());
-  try {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'brainfeed-learning-progress.csv';
-    document.body.appendChild(link);
-    try { link.click(); } finally { link.remove(); }
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
+  saveFile(await response.blob(), 'brainfeed-learning-progress.csv');
 }

@@ -6,17 +6,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A database made before the migrations were merged into V1__schema.sql should stop startup with
- * a message that says how to reset it. Runs in its own schema inside the test database, so the
- * other database tests are left alone.
+ * A database made before the schema became one repeatable file (its history lists the old
+ * versioned files, and it's missing what was added since) must start, catch up, and keep its
+ * data. Runs in its own schema inside the test database, so the other database tests are left alone.
  */
 class DatabaseMigrationTest {
 
-    private static final String SCHEMA = "old_migrations_test";
+    private static final String SCHEMA = "old_database_test";
 
     private HikariDataSource oldDatabase;
 
@@ -30,13 +28,21 @@ class DatabaseMigrationTest {
                 test.getUsername(), test.getPassword());
         Database.migrate(oldDatabase);
 
-        // Make its history look like the old files ran: the old V1 plus a V16 we don't have.
-        TestDatabase.exec("UPDATE " + SCHEMA + ".flyway_schema_history"
-                + " SET script = ?, description = 'users and sessions', checksum = 12345 WHERE version = '1'",
-                Database.OLD_FIRST_MIGRATION);
+        // Turn it into what a database from the old V1__schema.sql looked like: no missed-questions
+        // table, the old leaderboard index, and a history of versioned files we no longer have.
+        TestDatabase.exec("DROP TABLE " + SCHEMA + ".missed_question_clears");
+        TestDatabase.exec("DROP INDEX " + SCHEMA + ".quiz_attempts_scores_idx");
+        TestDatabase.exec("CREATE INDEX quiz_attempts_answered_at_idx ON " + SCHEMA + ".quiz_attempts (answered_at)");
+        TestDatabase.exec("DELETE FROM " + SCHEMA + ".flyway_schema_history");
         TestDatabase.exec("INSERT INTO " + SCHEMA + ".flyway_schema_history"
                 + " (installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)"
-                + " VALUES (16, '16', 'learning progress', 'SQL', 'V16__learning_progress.sql', 678, 'testuser', 5, true)");
+                + " VALUES (1, '1', 'users and sessions', 'SQL', 'V1__users_and_sessions.sql', 111, 'testuser', 5, true),"
+                + " (2, '16', 'learning progress', 'SQL', 'V16__learning_progress.sql', 222, 'testuser', 5, true)");
+
+        // and some data that has to survive
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".users (email, username, password_hash) VALUES (?, ?, ?)",
+                "test@sru.edu", "testuser", TestDatabase.FAKE_HASH);
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".topics (name, search_query, source) VALUES ('Black Holes', 'black holes explained', 'ai')");
     }
 
     @AfterEach
@@ -45,21 +51,41 @@ class DatabaseMigrationTest {
         TestDatabase.exec("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
     }
 
-    @Test
-    void refusesToStartOnAnOldDatabaseAndSaysHowToReset() {
-        IllegalStateException e = assertThrows(IllegalStateException.class, () -> Database.migrate(oldDatabase));
-
-        assertEquals(Database.OLD_DATABASE_MESSAGE, e.getMessage());
-        assertTrue(e.getMessage().contains("docker volume rm brainfeed_brainfeed-pgdata"));
+    private long count(String sql) {
+        return TestDatabase.number(sql.replace("{s}", SCHEMA));
     }
 
     @Test
-    void leavesTheOldHistoryAlone() {
-        assertThrows(IllegalStateException.class, () -> Database.migrate(oldDatabase));
+    void anOldDatabaseStartsAndCatchesUp() {
+        Database.migrate(oldDatabase);
 
-        // no repair or cleanup behind the developer's back
-        assertEquals(2, TestDatabase.number("SELECT count(*) FROM " + SCHEMA + ".flyway_schema_history"));
-        assertEquals(Database.OLD_FIRST_MIGRATION,
-                TestDatabase.text("SELECT script FROM " + SCHEMA + ".flyway_schema_history WHERE version = '1'"));
+        assertEquals(1, count("SELECT count(*) FROM pg_tables WHERE schemaname = '{s}' AND tablename = 'missed_question_clears'"));
+        assertEquals(1, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_scores_idx'"));
+        assertEquals(0, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_answered_at_idx'"));
+        assertEquals(1, count("SELECT count(*) FROM {s}.flyway_schema_history WHERE script = 'R__schema.sql' AND success"));
+    }
+
+    @Test
+    void catchingUpKeepsTheData() {
+        long topicsBefore = count("SELECT count(*) FROM {s}.topics");
+        Database.migrate(oldDatabase);
+
+        assertEquals(1, count("SELECT count(*) FROM {s}.users WHERE username = 'testuser'"));
+        assertEquals(1, count("SELECT count(*) FROM {s}.topics WHERE name = 'Black Holes'"));
+        // the seeded topics weren't added a second time
+        assertEquals(topicsBefore, count("SELECT count(*) FROM {s}.topics"));
+        // and the id counter didn't go back below the AI topic, which would break the next insert
+        assertEquals(count("SELECT max(id) FROM {s}.topics"), count("SELECT last_value FROM {s}.topics_id_seq"));
+    }
+
+    @Test
+    void startingAgainAfterCatchingUpChangesNothing() {
+        Database.migrate(oldDatabase);
+        long historyRows = count("SELECT count(*) FROM {s}.flyway_schema_history");
+
+        Database.migrate(oldDatabase);
+
+        // the file didn't change, so Flyway doesn't run it again
+        assertEquals(historyRows, count("SELECT count(*) FROM {s}.flyway_schema_history"));
     }
 }
