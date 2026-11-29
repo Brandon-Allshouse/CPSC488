@@ -120,7 +120,9 @@ Each job runs on its own single daemon thread, started in `App.main`.
 
 ### YouTube quota
 
-The free quota is 10,000 units a day and each search costs 100, so `FeedRefresher` is careful:
+The free quota is 10,000 units a day and each search costs 100, so `FeedRefresher` is careful.
+Searches ask for any length and any category with strict safe search (see `YouTubeClient.searchUrl`
+for why the old short-only, Education-category filters were dropped).
 
 - **New topics:** when the feed is opened for topics that have never been searched, up to 5 of
   them are searched right away. The feed says "Finding videos for these topics..." and polls
@@ -130,7 +132,8 @@ The free quota is 10,000 units a day and each search costs 100, so `FeedRefreshe
   restart doesn't reset it. After a YouTube error (usually quota or a bad key), new-topic
   searches pause for 15 minutes.
 - Typed topics nobody follows aren't refreshed.
-- Each new AI summary also costs 1 unit for the video's description.
+- Each search is followed by one length lookup for its videos (1 unit for all 50), and each new AI
+  summary costs 1 unit for the video's description. So 80 searches are about 8,080 units.
 
 The feed itself is served from the `videos` table, so scrolling never spends quota.
 

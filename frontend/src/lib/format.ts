@@ -23,3 +23,16 @@ export function timeAgo(iso: string | undefined, now = Date.now()): string | nul
   }
   return 'just now';
 }
+
+/**
+ * A video length the way YouTube shows it: "0:45", "12:04", "1:02:10". Null for a missing or
+ * impossible length, so the card just leaves it out.
+ */
+export function videoLength(seconds: number | null | undefined): string | null {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const whole = Math.floor(seconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const secs = String(whole % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+}

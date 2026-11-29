@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // The review can move topics, make subjects and remove topics, so only tidy replies get through.
 class TopicParserTest {
@@ -41,11 +43,45 @@ class TopicParserTest {
         TopicParser.Review markup = TopicParser.parse(review(false, "<b>Space</b>", "<script>")).orElseThrow();
         assertNull(markup.subject());
         assertNull(markup.searchQuery());
-        TopicParser.Review tooLong = TopicParser.parse(review(false, "a".repeat(31), "b".repeat(81))).orElseThrow();
+        TopicParser.Review tooLong = TopicParser.parse(review(false, "a".repeat(51), "b".repeat(81))).orElseThrow();
         assertNull(tooLong.subject());
         assertNull(tooLong.searchQuery());
-        // a subject is a broad field, not a sentence
-        assertNull(TopicParser.parse(review(false, "The Study Of Many Things", "x explained")).orElseThrow().subject());
+    }
+
+    @Test
+    void longExistingNamesAreKeptButCantBeNewSubjects() {
+        // "AI and Data Science" is four words and real, so the parser keeps it. A NEW subject is
+        // shown to everyone, so that one still has to be a short broad field.
+        assertEquals("AI and Data Science", TopicParser.parse(review(false, "AI and Data Science", "x explained"))
+                .orElseThrow().subject());
+        assertTrue(TopicParser.isNewSubjectName("Cooking"));
+        assertFalse(TopicParser.isNewSubjectName("The Study Of Many Things"));
+        assertFalse(TopicParser.isNewSubjectName("a".repeat(31)));
+    }
+
+    static String review(boolean harmful, String subject, String subSubject, String query) {
+        return "{\"harmful\": " + harmful + ", \"subject\": \"" + subject + "\", \"subSubject\": \"" + subSubject
+                + "\", \"searchQuery\": \"" + query + "\"}";
+    }
+
+    @Test
+    void readsTheSubSubject() {
+        assertEquals(new TopicParser.Review(false, "Cybersecurity", "Security Certifications", "CISSP exam prep"),
+                TopicParser.parse(review(false, "Cybersecurity", "Security Certifications", "CISSP exam prep")).orElseThrow());
+    }
+
+    @Test
+    void anEmptyOrMissingSubSubjectMeansStraightUnderTheSubject() {
+        assertNull(TopicParser.parse(review(false, "Space", "", "stars explained")).orElseThrow().subSubject());
+        assertNull(TopicParser.parse(review(false, "Space", "stars explained")).orElseThrow().subSubject());
+    }
+
+    @Test
+    void aBadSubSubjectIsDroppedButTheRestIsKept() {
+        TopicParser.Review markup = TopicParser.parse(review(false, "Space", "<b>Stars</b>", "stars explained")).orElseThrow();
+        assertNull(markup.subSubject());
+        assertEquals("Space", markup.subject());
+        assertNull(TopicParser.parse(review(false, "Space", "c".repeat(51), "stars explained")).orElseThrow().subSubject());
     }
 
     @Test

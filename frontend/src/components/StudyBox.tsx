@@ -13,7 +13,7 @@ export const STUDY_GIVE_UP_MS = 3 * 60 * 1000;
 type State =
   | { kind: 'idle' }
   | { kind: 'working' }
-  | { kind: 'ready'; summary: string; questions: StudyQuestion[] }
+  | { kind: 'ready'; summary: string; questions: StudyQuestion[]; fromTranscript: boolean }
   | { kind: 'busy' | 'unavailable' | 'slow' | 'error' };
 
 const MESSAGES: Record<'busy' | 'unavailable' | 'slow' | 'error', string> = {
@@ -33,7 +33,7 @@ interface Props {
 
 /**
  * The "Video Summary" box under a video: a short summary and a quick quiz, both written by the
- * backend's LLM from the video's title and description. Loaded only when asked for (or when the
+ * backend's LLM from the video's captions when it can get them, else its title and description. Loaded only when asked for (or when the
  * video plays), so scrolling past videos doesn't queue work for every one of them. Answers are
  * checked by the backend, which also keeps score for signed-in users (first answer only).
  */
@@ -58,7 +58,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
       }
       if (id !== run.current) return;
       if (study.status === 'ready') {
-        setState({ kind: 'ready', summary: study.summary, questions: study.questions });
+        setState({ kind: 'ready', summary: study.summary, questions: study.questions, fromTranscript: study.source === 'transcript' });
         return;
       }
       if (study.status !== 'pending') {
@@ -125,7 +125,9 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
           <p className="study-summary leading-relaxed">{state.summary}</p>
           <Quiz youtubeId={youtubeId} questions={state.questions} onShowLeaderboard={onShowLeaderboard} />
           <p className="text-xs text-muted-foreground">
-            Written by AI from the video&apos;s title and description, so it can get things wrong.
+            {state.fromTranscript
+              ? 'Written by AI from what the video says (its captions), so it can get things wrong.'
+              : "Written by AI from the video's title and description, so it can get things wrong."}
           </p>
         </>
       )}

@@ -57,7 +57,8 @@ public class StudyGenerator {
     // How many videos can wait in line. Past this, people are told to try again shortly.
     static final int MAX_QUEUE = 20;
     // Keeps a busy day from tying up the machine. Also caps the YouTube quota spent on
-    // descriptions (1 unit each, out of the ~2,000 the feed leaves free).
+    // descriptions (1 unit each, out of the ~2,000 the feed leaves free) and how many videos'
+    // captions we fetch (TranscriptFetcher).
     static final int DAILY_LIMIT = 500;
     // Small models sometimes write a bad answer key; one more try usually fixes it.
     static final int ATTEMPTS = 2;
@@ -90,6 +91,17 @@ public class StudyGenerator {
     public interface Descriptions {
         Optional<String> describe(String youtubeId);
     }
+
+    /**
+     * What's said in a video, cleaned ({@link TranscriptFetcher}). Empty if it has no usable
+     * English captions or they can't be fetched; the description is used then.
+     */
+    public interface Transcripts {
+        Optional<String> transcript(String youtubeId);
+    }
+
+    /** For when yt-dlp isn't installed (outside Docker): every summary comes from the description. */
+    public static final Transcripts NO_TRANSCRIPTS = youtubeId -> Optional.empty();
 
     /** What {@link #request} found. Sent to the frontend in lowercase. */
     public enum Status {
@@ -131,6 +143,7 @@ public class StudyGenerator {
     private final StudyRepository repository;
     private final Llm llm;
     private final Descriptions descriptions;
+    private final Transcripts transcripts;
     private final Executor executor;
     private final Clock clock;
     // Shuffles each quiz's options before saving (see StudyParser.shuffled).
@@ -150,19 +163,31 @@ public class StudyGenerator {
      * The executor should run one task at a time: each task writes whichever video is first in
      * line when it starts, which is how a request gets ahead of prefetches queued before it.
      */
+    public StudyGenerator(StudyRepository repository, Llm llm, Transcripts transcripts, Descriptions descriptions,
+                          Executor executor) {
+        this(repository, llm, transcripts, descriptions, executor, Clock.systemUTC(), new SecureRandom());
+    }
+
+    /** Descriptions only, no transcripts (for tests elsewhere that don't care where the text came from). */
     public StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor) {
-        this(repository, llm, descriptions, executor, Clock.systemUTC(), new SecureRandom());
+        this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, Clock.systemUTC(), new SecureRandom());
     }
 
     StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock) {
-        this(repository, llm, descriptions, executor, clock, new SecureRandom());
+        this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, clock, new SecureRandom());
     }
 
     StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock,
                    Random random) {
+        this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, clock, random);
+    }
+
+    StudyGenerator(StudyRepository repository, Llm llm, Transcripts transcripts, Descriptions descriptions,
+                   Executor executor, Clock clock, Random random) {
         this.random = random;
         this.repository = repository;
         this.llm = llm;
+        this.transcripts = transcripts;
         this.descriptions = descriptions;
         this.executor = executor;
         this.clock = clock;
@@ -386,6 +411,16 @@ public class StudyGenerator {
         return repository.writtenInLastDay() >= PREFETCH_DAILY_LIMIT;
     }
 
+    // A bug in the transcript code shouldn't cost the video its summary; the description still works.
+    private Optional<String> transcript(String youtubeId) {
+        try {
+            return transcripts.transcript(youtubeId);
+        } catch (RuntimeException e) {
+            log.warn("Getting the transcript for video {} failed", youtubeId, e);
+            return Optional.empty();
+        }
+    }
+
     private void write(Job job, StudyRepository.VideoInfo video) {
         String youtubeId = job.youtubeId();
         try {
@@ -397,14 +432,24 @@ public class StudyGenerator {
                 return;
             }
             long start = System.nanoTime();
-            String prompt = StudyPrompt.userMessage(video, descriptions.describe(youtubeId).orElse(""));
+            // The transcript first: it's what the video actually teaches. The description is only
+            // looked up without one, which also saves its YouTube quota unit.
+            Optional<String> transcript = transcript(youtubeId);
+            StudyMaterial.Source source = transcript.isPresent()
+                    ? StudyMaterial.Source.TRANSCRIPT
+                    : StudyMaterial.Source.DESCRIPTION;
+            String prompt = transcript.isPresent()
+                    ? StudyPrompt.withTranscript(video, transcript.get())
+                    : StudyPrompt.userMessage(video, descriptions.describe(youtubeId).orElse(""));
             for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
                 Optional<StudyMaterial> material = StudyParser.parse(
                         llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
                 if (material.isPresent()) {
-                    repository.save(youtubeId, StudyParser.shuffled(material.get(), random), llm.model());
-                    log.info("Wrote study material for video {} in {} ms ({}, attempt {})", youtubeId,
-                            (System.nanoTime() - start) / 1_000_000, job.prefetch() ? "prefetch" : "requested", attempt);
+                    repository.save(youtubeId, StudyParser.shuffled(material.get().withSource(source), random),
+                            llm.model());
+                    log.info("Wrote study material for video {} in {} ms ({}, attempt {}, from the {})", youtubeId,
+                            (System.nanoTime() - start) / 1_000_000, job.prefetch() ? "prefetch" : "requested", attempt,
+                            source.value());
                     return;
                 }
             }

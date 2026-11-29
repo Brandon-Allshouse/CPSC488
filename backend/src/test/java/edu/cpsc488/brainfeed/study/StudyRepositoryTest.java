@@ -35,6 +35,38 @@ class StudyRepositoryTest {
     }
 
     @Test
+    void savesWhetherItCameFromTheTranscript() {
+        repository.save("video000001", MATERIAL.withSource(StudyMaterial.Source.TRANSCRIPT), "gemma4:e4b");
+        assertEquals(StudyMaterial.Source.TRANSCRIPT, repository.find("video000001").orElseThrow().source());
+        assertEquals("transcript", TestDatabase.text("SELECT source FROM video_study"));
+    }
+
+    @Test
+    void descriptionQuizzesSaySoToo() {
+        repository.save("video000001", MATERIAL, "gemma4:e4b");
+        assertEquals(StudyMaterial.Source.DESCRIPTION, repository.find("video000001").orElseThrow().source());
+        assertEquals("description", TestDatabase.text("SELECT source FROM video_study"));
+    }
+
+    @Test
+    void oldQuizzesWithNoSourceCountAsDescription() {
+        // rows written before the column existed
+        TestDatabase.exec("""
+                INSERT INTO video_study (youtube_id, summary, questions, model)
+                VALUES ('video000001', 'Old one.', '[{"question":"Q?","options":["a","b","c","d"],"answerIndex":0,"explanation":"E."}]', 'm')
+                """);
+        assertEquals(StudyMaterial.Source.DESCRIPTION, repository.find("video000001").orElseThrow().source());
+    }
+
+    @Test
+    void theDatabaseRefusesAnUnknownSource() {
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("""
+                INSERT INTO video_study (youtube_id, summary, questions, model, source)
+                VALUES ('video000001', 's', '[{}]', 'm', 'comments')
+                """));
+    }
+
+    @Test
     void findsWhichVideosOfAPageAlreadyHaveMaterial() {
         TestDatabase.addVideo("video000002", TestDatabase.topicId("Biology"));
         repository.save("video000001", MATERIAL, "gemma4:e4b");

@@ -19,7 +19,7 @@ way as below. The comments in that file explain each constraint; this is the ove
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topics` | Subjects and sub-subjects | Two levels only: `parent_id` null is a subject. `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
+| `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
 | `user_interests` | Which topics each user follows | Guests' picks aren't stored | `TopicRepository`, `AiTopicRepository` |
 
 The seeded catalog is 20 subjects, 100 sub-subjects and the **Explore** subject (id 121), where a
@@ -30,7 +30,7 @@ database gets the same ones.
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. The feed is served from here | `VideoRepository` |
+| `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. `duration_seconds` (0 to a day, null until looked up) was added later, so it's an `ALTER` under "Changes to existing tables". The feed is served from here | `VideoRepository` |
 | `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked` | `VideoRepository` |
 
 ### Admin
@@ -96,7 +96,7 @@ has tables and data:
 | A column to an existing table | `ALTER TABLE t ADD COLUMN IF NOT EXISTS ...` under "Changes to existing tables" |
 | A constraint to an existing table | a `DO` block that checks `pg_constraint` first (Postgres has no `ADD CONSTRAINT IF NOT EXISTS`) |
 | An index | `CREATE [UNIQUE] INDEX IF NOT EXISTS ...` |
-| A seeded topic | a row in the seed `INSERT`s with the next free id; they end in `ON CONFLICT DO NOTHING` |
+| A seeded topic | a row in the newer seed `INSERT`s after Explore, with the next id after the highest from 1,000,001 up (typed topics use the counter, capped at 999,999, so the ranges never meet). They end in `ON CONFLICT ((lower(name))) DO UPDATE ... WHERE topics.source = 'ai'`, which turns a typed topic with that name into the seed in place. The first list (ids 1-121) stays as it shipped |
 | Removing something | `DROP ... IF EXISTS` under "Cleanup" at the end |
 
 Editing a `CREATE TABLE` only changes *new* databases, since `IF NOT EXISTS` skips a table that's

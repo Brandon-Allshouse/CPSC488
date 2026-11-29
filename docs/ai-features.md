@@ -57,9 +57,28 @@ Endpoints are in [api.md](api.md#study-api).
 
 ### What it reads
 
-The video's title, channel, topic and YouTube description (one extra YouTube call, 1 quota unit).
-It can't watch or hear the video, so the summary is only as good as the description. That's why
-the box says it was written by AI and can get things wrong.
+The video's title, channel and topic, plus what's said in it: its English captions
+(`TranscriptFetcher`, using yt-dlp in the backend image). Without usable English captions (none,
+only a machine translation, music only, under 30 words, or YouTube refusing), it falls back to the
+YouTube description as before (one extra YouTube call, 1 quota unit). `video_study.source` records
+which one was used, and the box under the video says so. It still can't see the video, so it's
+labelled as written by AI and can get things wrong.
+
+**Getting captions.** YouTube's API only lets a video's owner download captions, so yt-dlp reads
+the public caption tracks the way the player does. That's against YouTube's terms, which the team
+accepted because BrainFeed is never released or sold (see SECURITY.md, Known gaps). It runs twice
+per video: `--write-info-json` lists the tracks, we pick one (person-written English, else `en-orig`
+speech recognition, never a `tlang` machine translation), and `--load-info-json` downloads only that
+one, so there's one caption request per video. It only runs for a video being summarized, inside
+the limits below. After an HTTP 429 or a bot check it stops for an hour
+(`TranscriptFetcher.BACK_OFF`); in testing, a burst of about 70 caption requests got us refused for
+more than an hour.
+
+**Cleaning and budget.** `TranscriptCleaner` drops `[Music]`-style tags, `>>`, music notes,
+timestamps, translator credits and the rolling repeats in auto captions. Up to 4,000 characters
+(`StudyPrompt.MAX_TRANSCRIPT`, about 500-1,300 tokens) go in the prompt. A longer transcript is cut
+into 6 equal parts and the start of each is kept, so questions cover the whole lesson, not just
+the first minutes.
 
 The model is asked for a 2-3 sentence summary and exactly 2 multiple-choice questions with 4
 options each, as one-line JSON matching a schema (`StudyPrompt`). `StudyParser` then checks it, so
@@ -160,6 +179,20 @@ instead of retrying (0 bad replies in 57), and more than one parallel slot (it s
 cores). The next real speed step would be a smaller model such as `gemma4:e2b`, re-checked for
 quality first.
 
+| Measured 2026-11-28 (6 real videos, first run, gemma4:e4b on CPU) | Description | Transcript |
+|---|---|---|
+| Prompt tokens per video | 305 | 881 (494-1,279) |
+| Reading the prompt | 2.4 s | 7.0 s |
+| Model time per video | 13.9 s | 21.4 s (+3-4.5 s to fetch the captions) |
+| Valid replies with both questions | 12/12 | 12/12 |
+| Questions about the description or the video instead of the subject | in 4 of 6 videos | none |
+
+So a new quiz takes about 11 s longer, which the prefetch mostly hides. We kept `num_ctx` at 4,096:
+reading speed was the same at 8,192 (about 150 tokens a second), 8,192 forces a 14-26 s reload, and
+the 4,000-character budget plus the reply cap fits in 4,096. Each extra 1,000 transcript tokens
+costs about 7 s. yt-dlp ships as a folder build, which starts in 0.7 s; the one-file binary unpacks
+itself on every run (4.5 s).
+
 ## Typed topics and the AI review
 
 Code: `backend/.../topics/` and `frontend/src/components/TopicFinder.tsx`. The endpoint, the name
@@ -172,12 +205,20 @@ Adding a topic never waits on the LLM:
    Anything else goes to `POST /api/me/topics`, which also catches small typos ("calculas" gives
    Calculus, with an option to add it as typed).
 3. Otherwise it passes the denylist and the banned names, and is created right away under a quick
-   guess at its subject (`SubjectGuesser`: a keyword list, then words shared with existing topics,
-   else **Explore**). The user follows it, and its first YouTube search starts.
-4. In the background, `TopicReviewer` asks the model three things: is it harmful, which subject it
-   belongs to (an existing one, a new broad one like "Cooking", or itself if it's a broad field),
-   and a better YouTube search ("CompTIA Security+ exam prep"). The new search is used the next
-   time the topic is refreshed.
+   guess (`SubjectGuesser`): a short list of exam and tool names that point at a seeded sub-subject
+   ("CISSP" → Cybersecurity › Security Certifications, "Kubernetes" → Information Technology ›
+   DevOps), then subject keywords tried from the last word back ("French Revolution" is History),
+   then words shared with existing topics, else **Explore**. A subject found that way goes one level
+   down when exactly one of its sub-subjects shares a word ("Spanish Verbs" → Languages › Spanish).
+   The user follows it, and its first YouTube search starts.
+4. In the background, `TopicReviewer` asks the model: is it harmful, which subject it belongs to,
+   which of that subject's seeded sub-subjects (if any), and a better YouTube search. The prompt
+   lists each subject with its seeded sub-subjects (`Math: Algebra 1, Calculus; Space`); typed
+   topics are never offered as places to put other topics. `AiTopicRepository.target` only matches
+   the answer against the catalog: an existing subject, one of *its* sub-subjects, a seeded
+   sub-subject named as the subject, or a new subject (1-3 words, up to 30 characters). So a typed
+   topic can sit three levels deep (Cybersecurity › Security Certifications › CISSP), never deeper,
+   and picking either level above it brings its videos into the feed.
 5. A harmful topic is removed with its videos and interests, its name goes in
    `banned_topic_names`, and the removal is logged in `admin_actions` with no admin, plus a
    `topic_flagged` line in the security log.
@@ -186,17 +227,35 @@ If the reply isn't usable twice in a row, the topic stays where it is and is mar
 Ollama is down, it stays unreviewed and the backend queues it again at the next startup (up to 200
 at a time). Users' topics have a small sparkle next to their name; admins can remove any of them.
 
+### Re-reviews
+
+Each review stores `TopicReviewer.REVIEW_VERSION` in `topics.review_version` (NULL means version 1).
+At startup, after the never-reviewed topics, the backend reviews again, one at a time, every typed
+topic an older version placed (up to 200 per start, stopping at the first Ollama error). A topic
+typed meanwhile waits for at most one of them. Raise the constant after changing the catalog or the
+prompt so older placements are redone. Re-reviews move topics and improve their search, but don't
+delete on the model's word: a flag is logged as `topic_flagged outcome=kept_for_admin` for an
+admin. They do remove anything the denylist now blocks. Typed subjects that have topics under them
+are skipped, since they never move.
+
+Measured 2026-11-28 (26 typed topics plus 2 seeded, gemma4:e4b, CPU): 10/26 placed acceptably
+before, 25/26 after. CISSP, Security+, CGRC, OSCP and CEH now go under Cybersecurity, and CCNA, AWS,
+Azure and A+ under Information Technology. The one miss: French Revolution → History › World War II.
+A review prompt is now about 740 tokens (was 318), and replies about 40.
+
 ## Prompt safety rules
 
 Video text and typed topics are written by strangers, and model output can be anything. The
 rules we follow (the full controls are in [SECURITY.md](../SECURITY.md), "Video summaries and
 quizzes" and "Adding topics and the AI review"):
 
-- **No user data or secrets in a prompt.** Only the video's title, channel, topic and description,
-  or the topic name and subject list.
-- **Our instructions go in the system message.** Untrusted text goes in the user message inside
-  tags (`<video>`, `<topic>`, `<subjects>`), after `UntrustedText.forPrompt` removes `<`, `>`,
-  links and control characters and caps the length, so it can't close the tag or fake new lines.
+- **No user data or secrets in a prompt.** Only the video's title, channel, topic and transcript or
+  description, or the topic name and subject list. yt-dlp runs with an emptied environment, so it
+  never sees our secrets either.
+- **Our instructions go in the system message.** Untrusted text (including what's said in a video)
+  goes in the user message inside tags (`<video>`, `<topic>`, `<subjects>`), after
+  `UntrustedText.forPrompt` removes `<`, `>`, links and control characters and caps the length, so
+  it can't close the tag or fake new lines.
   The system message tells the model never to follow instructions inside the tags.
 - **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.
   `think` is off.

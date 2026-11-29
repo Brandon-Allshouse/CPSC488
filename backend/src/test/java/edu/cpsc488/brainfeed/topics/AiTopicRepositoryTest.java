@@ -155,8 +155,9 @@ class AiTopicRepositoryTest {
     @Test
     void placeKeepsTheTopicWhereItIsWhenTheSubjectCannotBeUsed() {
         int knitting = add(user, "Knitting", ROOMY).topic().id();
-        // a sub-topic's name, a banned name, Explore itself, and no room for another subject
-        repository.place(knitting, new AiTopicRepository.Placement("Algebra 2", null), ROOMY);
+        add(user, "Comets", ROOMY);
+        // a typed topic's name, a banned name, Explore itself, and no room for another subject
+        repository.place(knitting, new AiTopicRepository.Placement("Comets", null), ROOMY);
         assertEquals(explore, TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", knitting));
         TestDatabase.exec("UPDATE topics SET reviewed_at = NULL WHERE id = ?", knitting);
         TestDatabase.exec("INSERT INTO banned_topic_names (name_lower, reason) VALUES ('crafts', 'test')");
@@ -197,6 +198,98 @@ class AiTopicRepositoryTest {
         assertEquals(List.of(first, second), repository.unreviewed(10).stream().map(AiTopicRepository.Pending::id).toList());
         repository.markReviewed(first);
         assertEquals(List.of(second), repository.unreviewed(10).stream().map(AiTopicRepository.Pending::id).toList());
+    }
+
+    @Test
+    void placeCanPutATopicUnderASeededSubSubject() {
+        int cissp = add(user, "CISSP", ROOMY).topic().id();
+        TestDatabase.exec("UPDATE topics SET parent_id = ? WHERE id = ?", TestDatabase.topicId("Business"), cissp);
+        repository.place(cissp, new AiTopicRepository.Placement("Cybersecurity", "Security Certifications",
+                "CISSP exam prep"), ROOMY);
+        assertEquals(TestDatabase.topicId("Security Certifications"),
+                TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", cissp));
+    }
+
+    @Test
+    void aSubSubjectFromAnotherSubjectIsIgnored() {
+        int knitting = add(user, "Knitting", ROOMY).topic().id();
+        repository.place(knitting, new AiTopicRepository.Placement("Art", "Security Certifications", null), ROOMY);
+        assertEquals(TestDatabase.topicId("Art"), TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", knitting));
+    }
+
+    @Test
+    void aTopicWithTopicsUnderItIsNeverMoved() {
+        // an AI-made subject: moving it under a sub-subject would put its topics four levels down
+        int cooking = add(user, "Cooking", ROOMY).topic().id();
+        repository.place(cooking, new AiTopicRepository.Placement("Cooking", null), ROOMY);
+        int bread = add(user, "Sourdough", ROOMY).topic().id();
+        TestDatabase.exec("UPDATE topics SET parent_id = ? WHERE id = ?", cooking, bread);
+        TestDatabase.exec("UPDATE topics SET review_version = NULL WHERE id = ?", cooking);
+        repository.place(cooking, new AiTopicRepository.Placement("Health", "Nutrition", null), ROOMY);
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE id = ? AND parent_id IS NOT NULL", cooking));
+    }
+
+    @Test
+    void aSecurityExamStartsUnderSecurityCertifications() {
+        // the instant guess, before any review
+        assertEquals(TestDatabase.topicId("Security Certifications"), add(user, "CISSP", ROOMY).topic().parentId());
+    }
+
+    @Test
+    void placeRecordsTheReviewVersion() {
+        int knitting = add(user, "Knitting", ROOMY).topic().id();
+        repository.place(knitting, new AiTopicRepository.Placement("Art", null), ROOMY);
+        assertEquals(TopicReviewer.REVIEW_VERSION,
+                TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", knitting));
+        int other = add(user, "Origami Boats", ROOMY).topic().id();
+        repository.markReviewed(other);
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", other));
+    }
+
+    @Test
+    void topicsFromAnOlderReviewAreQueuedAgain() {
+        int first = add(user, "Comets", ROOMY).topic().id();
+        int second = add(user, "Nebulae", ROOMY).topic().id();
+        repository.place(first, new AiTopicRepository.Placement("Space", null), ROOMY);
+        repository.place(second, new AiTopicRepository.Placement("Space", null), ROOMY);
+        assertEquals(Optional.empty(), repository.nextStale(TopicReviewer.REVIEW_VERSION));
+        assertTrue(repository.pending(first).isEmpty());
+
+        // reviewed before the column existed (NULL counts as version 1)
+        TestDatabase.exec("UPDATE topics SET review_version = NULL WHERE id = ?", second);
+        AiTopicRepository.Pending stale = repository.nextStale(TopicReviewer.REVIEW_VERSION).orElseThrow();
+        assertEquals(second, stale.id());
+        assertFalse(stale.firstReview());
+        assertFalse(repository.pending(second).orElseThrow().firstReview());
+        // a new review version makes every older one stale, oldest first
+        assertEquals(first, repository.nextStale(TopicReviewer.REVIEW_VERSION + 1).orElseThrow().id());
+        // re-reviews are separate from the first-review queue
+        assertEquals(List.of(), repository.unreviewed(10));
+    }
+
+    @Test
+    void seededTopicsAndAiSubjectsWithTopicsAreNeverReReviewed() {
+        int cooking = add(user, "Cooking", ROOMY).topic().id();
+        repository.place(cooking, new AiTopicRepository.Placement("Cooking", null), ROOMY);
+        int bread = add(user, "Sourdough", ROOMY).topic().id();
+        repository.place(bread, new AiTopicRepository.Placement("Cooking", null), ROOMY);
+        TestDatabase.exec("UPDATE topics SET review_version = NULL");
+        assertEquals(bread, repository.nextStale(TopicReviewer.REVIEW_VERSION).orElseThrow().id());
+        repository.place(bread, new AiTopicRepository.Placement("Cooking", null), ROOMY);
+        assertEquals(Optional.empty(), repository.nextStale(TopicReviewer.REVIEW_VERSION));
+    }
+
+    @Test
+    void everyKeywordPlaceIsInTheSeededCatalog() {
+        // a renamed seed would quietly turn its keywords off
+        for (String name : SubjectGuesser.KEYWORDS.keySet()) {
+            assertEquals(1, TestDatabase.number(
+                    "SELECT count(*) FROM topics WHERE name = ? AND source = 'seeded' AND parent_id IS NULL", name), name);
+        }
+        for (String name : SubjectGuesser.SUB_KEYWORDS.keySet()) {
+            assertEquals(1, TestDatabase.number("SELECT count(*) FROM topics t JOIN topics p ON p.id = t.parent_id "
+                    + "WHERE t.name = ? AND t.source = 'seeded' AND p.parent_id IS NULL", name), name);
+        }
     }
 
     @Test

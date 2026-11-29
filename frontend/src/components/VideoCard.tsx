@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Link2, Play, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { FeedVideo, VideoFeedback } from '../api/feed';
 import type { Playlist } from '../api/playlists';
-import { timeAgo } from '@/lib/format';
+import { timeAgo, videoLength } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import SaveMenu from './SaveMenu';
 import StudyBox from './StudyBox';
@@ -104,6 +104,7 @@ function VideoCard({
   const notebook = canSave && onToggleSaved ? { saved, onToggle: () => onToggleSaved(video) } : undefined;
   const canUsePlaylists = playlists !== undefined && onTogglePlaylist !== undefined && onCreatePlaylist !== undefined;
   const published = timeAgo(video.publishedAt);
+  const length = videoLength(video.durationSeconds);
   const [playing, setPlaying] = useState(false);
   const [savingFeedback, setSavingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -265,6 +266,7 @@ function VideoCard({
           </span>
           {topicName && <span className="rounded-full border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{topicName}</span>}
           {published && <span className="text-xs">{published}</span>}
+          {length && <span className="text-xs tabular-nums"><span className="sr-only">Length </span>{length}</span>}
           <span className="video-links ml-auto flex items-center gap-1">
             <a
               href={watchUrl}

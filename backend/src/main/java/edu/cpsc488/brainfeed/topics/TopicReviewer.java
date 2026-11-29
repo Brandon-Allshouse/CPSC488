@@ -17,19 +17,32 @@ import java.util.concurrent.RejectedExecutionException;
  * <ul>
  *   <li>flags harmful topics: those are removed and their names blocked, like an admin removal,
  *       and logged in admin_actions and the security log</li>
- *   <li>picks a better subject than {@link SubjectGuesser}'s quick guess, moving the topic</li>
+ *   <li>picks a better place than {@link SubjectGuesser}'s quick guess, moving the topic under a
+ *       subject or one of its seeded sub-subjects</li>
  *   <li>writes a better YouTube search than "name explained"</li>
  * </ul>
  * Topics wait in the database (reviewed_at is NULL), so a restart doesn't skip any:
  * {@link #queueWaiting()} runs at startup. Without Ollama nothing is reviewed and topics stay
  * where they were put; the denylist and admins still apply.
+ *
+ * <p>Re-reviews: each review records {@link #REVIEW_VERSION}. Topics placed by an older version
+ * are reviewed again after startup, one at a time, so new subjects or a better prompt reach the
+ * topics placed before them. They only move the topic and improve its search: see
+ * {@link #review(int)} for why they don't delete on the model's word alone.
  */
 public class TopicReviewer {
 
     private static final Logger log = LoggerFactory.getLogger(TopicReviewer.class);
     private static final Logger security = LoggerFactory.getLogger("security");
 
-    // How many waiting topics a restart picks up at once; the rest wait for the next restart.
+    /**
+     * Raise this when the catalog or the prompt changes enough that older placements should be
+     * redone. 2: sub-subjects in the prompt and the Cybersecurity, IT and AI subjects (2026-11-28).
+     */
+    static final int REVIEW_VERSION = 2;
+
+    // How many waiting topics a restart picks up at once; the rest wait for the next restart. The
+    // same cap applies to re-reviews.
     static final int QUEUE_AT_STARTUP = 200;
 
     private final AiTopicRepository repository;
@@ -52,7 +65,10 @@ public class TopicReviewer {
         this.limits = limits;
     }
 
-    /** Queues every topic that's still waiting for a review, e.g. ones added before a restart. */
+    /**
+     * Queues every topic that's still waiting for a review, e.g. ones added before a restart, then
+     * starts re-reviewing the ones an older version placed.
+     */
     public void queueWaiting() {
         if (llm == null) {
             return;
@@ -62,6 +78,7 @@ public class TopicReviewer {
         } catch (RuntimeException e) {
             log.error("Couldn't load topics waiting for review", e);
         }
+        queueNextStale(QUEUE_AT_STARTUP);
     }
 
     /** Queues one new topic for review. Returns right away. */
@@ -83,30 +100,73 @@ public class TopicReviewer {
         }
     }
 
-    /** Reviews one topic now, on this thread. Package-private so tests can run it directly. */
-    void review(int topicId) {
+    /**
+     * Re-reviews older topics one task at a time: each finished one queues the next. A topic
+     * someone types meanwhile lands in the executor between two of them, so it waits for at most
+     * one re-review instead of the whole backlog. Stops at the first failure (Ollama down), and
+     * the rest wait for the next start.
+     */
+    private void queueNextStale(int left) {
+        if (left <= 0) {
+            return;
+        }
+        try {
+            executor.execute(() -> {
+                try {
+                    Optional<AiTopicRepository.Pending> next = repository.nextStale(REVIEW_VERSION);
+                    if (next.isPresent() && !queued.contains(next.get().id()) && review(next.get().id())) {
+                        queueNextStale(left - 1);
+                    }
+                } catch (RuntimeException e) {
+                    log.error("Couldn't load topics to review again", e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            // Shutting down; the next start carries on.
+        }
+    }
+
+    /**
+     * Reviews one topic now, on this thread. Package-private so tests can run it directly.
+     * Returns false if it couldn't be finished (the model was down), so it's tried again later.
+     *
+     * <p>A first review removes a topic the model flags, as before. A re-review doesn't: the
+     * topic already passed a review, people may follow it and have its videos in their playlists,
+     * and removing is permanent, so one flag from a small model isn't enough. It's logged for an
+     * admin to look at instead. A re-review does still remove anything the denylist now blocks,
+     * since that list is exact.
+     */
+    boolean review(int topicId) {
         // Catch everything: this runs on a worker thread, where an exception would only be lost.
         try {
             Optional<AiTopicRepository.Pending> pending = repository.pending(topicId);
             if (pending.isEmpty()) {
-                return;
+                return true;
             }
             AiTopicRepository.Pending topic = pending.get();
+            if (!topic.firstReview() && TopicDenylist.blocks(topic.name())) {
+                remove(topic, "Removed automatically: the name is on the denylist.");
+                return true;
+            }
             Optional<TopicParser.Review> review = ask(topic.name());
             if (review.isEmpty()) {
                 // Two bad replies in a row. Leave the topic as it is rather than retry forever.
                 repository.markReviewed(topicId);
-                return;
+                return true;
             }
             if (review.get().harmful()) {
-                if (repository.removeFlagged(topicId, "Removed automatically: the AI review flagged it as harmful.")) {
-                    security.warn("event=topic_flagged outcome=removed user={} detail=\"topic={}\"",
+                if (topic.firstReview()) {
+                    remove(topic, "Removed automatically: the AI review flagged it as harmful.");
+                } else {
+                    security.warn("event=topic_flagged outcome=kept_for_admin user={} detail=\"topic={}\"",
                             topic.createdBy() == null ? "-" : topic.createdBy(), topicId);
+                    repository.markReviewed(topicId);
                 }
-                return;
+                return true;
             }
             repository.place(topicId, new AiTopicRepository.Placement(review.get().subject(),
-                    review.get().searchQuery()), limits);
+                    review.get().subSubject(), review.get().searchQuery()), limits);
+            return true;
         } catch (IOException e) {
             // Ollama is down or slow. It stays unreviewed and is tried again at the next start.
             log.warn("Topic review failed for topic {}: {}", topicId, e.getMessage());
@@ -114,6 +174,14 @@ public class TopicReviewer {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
             log.error("Topic review failed for topic {}", topicId, e);
+        }
+        return false;
+    }
+
+    private void remove(AiTopicRepository.Pending topic, String reason) {
+        if (repository.removeFlagged(topic.id(), reason)) {
+            security.warn("event=topic_flagged outcome=removed user={} detail=\"topic={}\"",
+                    topic.createdBy() == null ? "-" : topic.createdBy(), topic.id());
         }
     }
 

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchTopics } from '../api/feed';
 import { addTopic } from '../api/topics';
-import InterestsPage from './InterestsPage';
+import InterestsPage, { topicsUnder } from './InterestsPage';
 
 vi.mock('../api/feed', () => ({ fetchTopics: vi.fn() }));
 vi.mock('../api/topics', () => ({ addTopic: vi.fn() }));
@@ -82,6 +82,40 @@ describe('InterestsPage', () => {
     expect(sections.length).toBe(3);
     const algebra = chip('Algebra 2');
     expect(algebra.closest('details')!.querySelector('summary')!.textContent).toBe('Math');
+  });
+
+  describe('typed topics filed under a sub-subject', () => {
+    const deeper = [
+      { id: 37, name: 'Cybersecurity', parentId: null },
+      { id: 1000007, name: 'Security Certifications', parentId: 37 },
+      { id: 125, name: 'CISSP', parentId: 1000007, ai: true },
+      { id: 1000001, name: 'Network Security', parentId: 37 },
+    ];
+
+    it('shows them in their subject, right after their sub-subject and labeled with it', async () => {
+      vi.mocked(fetchTopics).mockResolvedValue(deeper);
+      render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
+      const cissp = await screen.findByRole('button', { name: /CISSP/ });
+
+      expect(cissp.textContent).toContain('Security Certifications ›');
+      expect(cissp.closest('details')!.querySelector('summary')!.textContent).toBe('Cybersecurity');
+      const order = [...cissp.parentElement!.querySelectorAll('button')].map((b) => b.textContent);
+      expect(order.indexOf(cissp.textContent)).toBe(order.indexOf('Security Certifications') + 1);
+    });
+
+    it('can be found by searching, picked, counted and saved', async () => {
+      vi.mocked(fetchTopics).mockResolvedValue(deeper);
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const { container } = render(<InterestsPage initial={[]} onSave={onSave} isGuest={false} />);
+      await screen.findByRole('button', { name: /CISSP/ });
+
+      fireEvent.change(topicBox(), { target: { value: 'ciss' } });
+      const matches = screen.getAllByRole('button', { name: /CISSP/ });
+      fireEvent.click(matches[matches.length - 1]);
+      expect(container.querySelector('details summary')!.textContent).toBe('Cybersecurity · 1 picked');
+      fireEvent.click(chip('Show my feed'));
+      expect(onSave).toHaveBeenCalledWith([125]);
+    });
   });
 
   it('can pick just a sub-subject and save it', async () => {
@@ -281,3 +315,18 @@ describe('InterestsPage', () => {
   });
 });
 
+
+describe('topicsUnder', () => {
+  it('lists each sub-subject followed by the typed topics filed under it', () => {
+    const list = [
+      { id: 37, name: 'Cybersecurity', parentId: null },
+      { id: 50, name: 'Network Security', parentId: 37 },
+      { id: 51, name: 'Security Certifications', parentId: 37 },
+      { id: 125, name: 'CISSP', parentId: 51 },
+      { id: 126, name: 'OSCP', parentId: 51 },
+      { id: 2, name: 'History', parentId: null },
+    ];
+    expect(topicsUnder(list, 37).map((t) => t.name)).toEqual(['Network Security', 'Security Certifications', 'CISSP', 'OSCP']);
+    expect(topicsUnder(list, 2)).toEqual([]);
+  });
+});

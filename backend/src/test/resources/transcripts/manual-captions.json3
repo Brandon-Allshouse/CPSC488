@@ -1,0 +1,13 @@
+{
+  "wireMagic": "pb3",
+  "events": [
+    { "tStartMs": 0, "dDurationMs": 7000, "segs": [ { "utf8": "Translator: Test User\nReviewer: Another Tester" } ] },
+    { "tStartMs": 14259, "dDurationMs": 1247, "segs": [ { "utf8": "Have you ever wondered" } ] },
+    { "tStartMs": 15506, "dDurationMs": 1792, "segs": [ { "utf8": "who has the authority to make laws" } ] },
+    { "tStartMs": 17298, "dDurationMs": 1960, "segs": [ { "utf8": "or punish people who break them?" } ] },
+    { "tStartMs": 19258, "dDurationMs": 2255, "segs": [ { "utf8": "In the United States, power is split" } ] },
+    { "tStartMs": 21513, "dDurationMs": 2255, "segs": [ { "utf8": "between the federal government and the states." } ] },
+    { "tStartMs": 23768, "dDurationMs": 2255, "segs": [ { "utf8": "♪ (Music) ♪" } ] },
+    { "tStartMs": 26023, "dDurationMs": 2255, "segs": [ { "utf8": "This is called federalism, and it was written into the Constitution in 1787." } ] }
+  ]
+}

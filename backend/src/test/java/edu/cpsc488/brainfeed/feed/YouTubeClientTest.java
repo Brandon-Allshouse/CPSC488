@@ -115,13 +115,52 @@ class YouTubeClientTest {
     }
 
     @Test
-    void searchUrlAsksForSafeShortEducationalVideos() {
+    void searchUrlAsksForSafeEmbeddableVideos() {
         String url = YouTubeClient.searchUrl("math", "test-key");
         assertTrue(url.contains("safeSearch=strict"));
         assertTrue(url.contains("videoEmbeddable=true"));
-        assertTrue(url.contains("videoDuration=short"));
-        assertTrue(url.contains("videoCategoryId=27"));
         assertFalse(url.contains(" "));
+    }
+
+    @Test
+    void searchUrlAllowsLongVideosAndAnyCategory() {
+        // Those two filters left "ISC2 CGRC" with 6 relevant results out of 45 (see searchUrl).
+        String url = YouTubeClient.searchUrl("isc2 cgrc", "test-key");
+        assertFalse(url.contains("videoDuration"), url);
+        assertFalse(url.contains("videoCategoryId"), url);
+    }
+
+    @Test
+    void durationsUrlAsksForAllTheIdsAtOnce() {
+        String url = YouTubeClient.durationsUrl(List.of("video000001", "video000002"), "key+odd");
+        assertTrue(url.contains("part=contentDetails"), url);
+        assertTrue(url.contains("&id=video000001%2Cvideo000002"), url);
+        assertTrue(url.contains("&key=key%2Bodd"), url);
+    }
+
+    @Test
+    void readsVideoLengths() throws Exception {
+        JsonNode body = MAPPER.readTree("""
+                {"items": [
+                  {"id": "video000001", "contentDetails": {"duration": "PT3M5S"}},
+                  {"id": "video000002", "contentDetails": {"duration": "PT1H2M"}},
+                  {"id": "video000003", "contentDetails": {"duration": "P0D"}}
+                ]}""");
+        assertEquals(java.util.Map.of("video000001", 185, "video000002", 3720, "video000003", 0),
+                YouTubeClient.parseDurations(body));
+    }
+
+    @Test
+    void lengthsThatLookWrongAreLeftOut() throws Exception {
+        JsonNode body = MAPPER.readTree("""
+                {"items": [
+                  {"id": "not-an-id", "contentDetails": {"duration": "PT3M"}},
+                  {"id": "video000002", "contentDetails": {"duration": "three minutes"}},
+                  {"id": "video000003", "contentDetails": {"duration": "P2D"}},
+                  {"id": "video000004", "contentDetails": {}},
+                  {"id": "video000005", "contentDetails": {"duration": "-PT5M"}}
+                ]}""");
+        assertTrue(YouTubeClient.parseDurations(body).isEmpty());
     }
 
     @Test

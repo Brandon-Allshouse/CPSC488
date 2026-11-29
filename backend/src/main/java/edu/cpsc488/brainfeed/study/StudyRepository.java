@@ -33,7 +33,7 @@ public class StudyRepository {
     }
 
     Optional<StudyMaterial> find(String youtubeId) {
-        String sql = "SELECT summary, questions FROM video_study WHERE youtube_id = ?";
+        String sql = "SELECT summary, questions, source FROM video_study WHERE youtube_id = ?";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, youtubeId);
@@ -42,7 +42,8 @@ public class StudyRepository {
                     return Optional.empty();
                 }
                 List<StudyMaterial.Question> questions = MAPPER.readValue(rs.getString("questions"), QUESTIONS);
-                return Optional.of(new StudyMaterial(rs.getString("summary"), questions));
+                return Optional.of(new StudyMaterial(rs.getString("summary"), questions,
+                        StudyMaterial.Source.fromDatabase(rs.getString("source"))));
             }
         } catch (SQLException | JsonProcessingException e) {
             throw new RuntimeException(e);
@@ -99,8 +100,8 @@ public class StudyRepository {
      */
     void save(String youtubeId, StudyMaterial material, String model) {
         String sql = """
-                INSERT INTO video_study (youtube_id, summary, questions, model)
-                SELECT youtube_id, ?, CAST(? AS jsonb), ? FROM videos WHERE youtube_id = ?
+                INSERT INTO video_study (youtube_id, summary, questions, model, source)
+                SELECT youtube_id, ?, CAST(? AS jsonb), ?, ? FROM videos WHERE youtube_id = ?
                 ON CONFLICT (youtube_id) DO NOTHING
                 """;
         try (Connection conn = dataSource.getConnection();
@@ -108,7 +109,8 @@ public class StudyRepository {
             ps.setString(1, material.summary());
             ps.setString(2, MAPPER.writeValueAsString(material.questions()));
             ps.setString(3, model);
-            ps.setString(4, youtubeId);
+            ps.setString(4, material.source().value());
+            ps.setString(5, youtubeId);
             ps.executeUpdate();
         } catch (SQLException | JsonProcessingException e) {
             throw new RuntimeException(e);

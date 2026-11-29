@@ -25,6 +25,19 @@ interface Props {
  * box (TopicFinder), which narrows the list as you type and adds a topic on Enter. Shown on
  * first login and from "Edit interests".
  */
+/**
+ * Everything under a subject, in order: each sub-subject followed by the typed topics filed under
+ * it (topics go at most three levels deep, see AiTopicRepository.target). Picking the subject
+ * includes all of them in the feed.
+ */
+export function topicsUnder(topics: Topic[], subjectId: number): Topic[] {
+  const result: Topic[] = [];
+  for (const child of topics.filter((topic) => topic.parentId === subjectId)) {
+    result.push(child, ...topics.filter((topic) => topic.parentId === child.id));
+  }
+  return result;
+}
+
 export default function InterestsPage({ initial, onSave, onCancel, isGuest, notice }: Props) {
   const [topics, setTopics] = useState<Topic[] | null>(null);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initial));
@@ -164,7 +177,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
           {topics
             .filter((topic) => topic.parentId === null)
             .map((subject) => {
-              const subs = topics.filter((topic) => topic.parentId === subject.id);
+              const subs = topicsUnder(topics, subject.id);
               const picked = [subject, ...subs].filter((topic) => selected.has(topic.id)).length;
               if (!matches(subject, subs)) return null;
               // Open if something in it was picked already, or while searching, so the match shows.
@@ -194,6 +207,11 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
                   <div className="topic-grid flex flex-wrap gap-2 px-4 pb-4">
                     {[subject, ...subs].map((topic) => {
                       const isPicked = selected.has(topic.id);
+                      // A typed topic under a sub-subject (Cybersecurity › Security Certifications › CISSP)
+                      // shows its sub-subject, so it's clear where it was filed.
+                      const parent = topic.parentId !== subject.id && topic !== subject
+                        ? subs.find((sub) => sub.id === topic.parentId)
+                        : undefined;
                       return (
                         <button
                           key={topic.id}
@@ -206,6 +224,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
                           )}
                         >
                           {isPicked && <Check aria-hidden="true" className="size-3.5" />}
+                          {parent && <span className="text-muted-foreground">{parent.name} ›</span>}
                           {topic === subject ? `All of ${subject.name}` : topic.name}
                           {topic.ai && (
                             <>

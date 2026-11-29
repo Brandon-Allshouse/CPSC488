@@ -54,6 +54,18 @@ describe('VideoCard', () => {
     expect(screen.getByText(/ago$/)).toBeTruthy();
   });
 
+  it('shows how long the video is, for short and long ones', () => {
+    const { rerender } = render(<VideoCard video={{ ...video, durationSeconds: 185 }} />);
+    expect(screen.getByText('3:05').textContent).toBe('Length 3:05');
+    rerender(<VideoCard video={{ ...video, durationSeconds: 3720 }} />);
+    expect(screen.getByText('1:02:00')).toBeTruthy();
+  });
+
+  it('shows no length when it is not known yet', () => {
+    const { container } = render(<VideoCard video={{ ...video, durationSeconds: null }} />);
+    expect(container.textContent).not.toMatch(/Length/);
+  });
+
   it('leaves out the topic and date when it does not have them', () => {
     render(<VideoCard video={{ youtubeId: video.youtubeId, title: video.title, channelTitle: video.channelTitle }} />);
     expect(screen.queryByText(/ago$/)).toBeNull();

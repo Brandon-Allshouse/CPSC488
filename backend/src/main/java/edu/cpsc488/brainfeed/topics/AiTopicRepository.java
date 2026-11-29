@@ -9,7 +9,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -44,13 +46,40 @@ public class AiTopicRepository {
         }
     }
 
-    /** An AI-made topic waiting for its review. createdBy is null if that account was deleted. */
-    record Pending(int id, String name, Integer parentId, Long createdBy) {
+    /**
+     * An AI-made topic waiting for a review. createdBy is null if that account was deleted.
+     * firstReview is false for a topic an older review version already looked at.
+     */
+    record Pending(int id, String name, Integer parentId, Long createdBy, boolean firstReview) {
     }
 
-    /** What the review decided for a topic that's allowed to stay. */
-    record Placement(String subject, String searchQuery) {
+    /** What the review decided for a topic that's allowed to stay. subSubject may be null. */
+    record Placement(String subject, String subSubject, String searchQuery) {
+        Placement(String subject, String searchQuery) {
+            this(subject, null, searchQuery);
+        }
     }
+
+    /** Where a review's answer puts a topic, before the database limits are checked. */
+    sealed interface Target {
+        /** leave it where it is */
+        record Stay() implements Target {
+        }
+
+        /** move it under this existing subject or seeded sub-subject */
+        record Under(int parentId) implements Target {
+        }
+
+        /** the topic is a broad field: make it a subject */
+        record OwnSubject() implements Target {
+        }
+
+        /** make a new subject with this name and put it there */
+        record NewSubject(String name) implements Target {
+        }
+    }
+
+    private static final String PENDING_COLUMNS = "id, name, parent_id, created_by, reviewed_at IS NULL AS first_review";
 
     // Any constant works; it just has to be the same for every caller. Taking it makes creates
     // run one at a time, so the limits below can't be overshot by requests racing each other,
@@ -113,7 +142,7 @@ public class AiTopicRepository {
                 return Result.of(Outcome.CATALOG_FULL);
             }
             Optional<Topic> subject = subjectFor.apply(catalog);
-            if (subject.isEmpty() || subject.get().parentId() != null) {
+            if (subject.isEmpty() || !canHoldTopics(subject.get(), byId(catalog))) {
                 return Result.of(Outcome.NO_SUBJECT);
             }
             return new Result(Outcome.ADDED, insert(conn, subject.get().id(), name, query, userId), null);
@@ -148,18 +177,15 @@ public class AiTopicRepository {
 
     /** AI-made topics the review hasn't looked at yet, oldest first. */
     List<Pending> unreviewed(int limit) {
-        String sql = """
-                SELECT id, name, parent_id, created_by FROM topics
-                WHERE source = 'ai' AND reviewed_at IS NULL ORDER BY id LIMIT ?
-                """;
+        String sql = "SELECT " + PENDING_COLUMNS + " FROM topics "
+                + "WHERE source = 'ai' AND reviewed_at IS NULL ORDER BY id LIMIT ?";
         List<Pending> pending = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, limit);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    pending.add(new Pending(rs.getInt("id"), rs.getString("name"),
-                            rs.getObject("parent_id", Integer.class), rs.getObject("created_by", Long.class)));
+                    pending.add(pendingFrom(rs));
                 }
             }
         } catch (SQLException e) {
@@ -168,20 +194,20 @@ public class AiTopicRepository {
         return pending;
     }
 
-    /** One waiting topic, or empty if it's gone (an admin removed it) or was already reviewed. */
-    Optional<Pending> pending(int topicId) {
-        String sql = """
-                SELECT id, name, parent_id, created_by FROM topics
-                WHERE id = ? AND source = 'ai' AND reviewed_at IS NULL
-                """;
+    /**
+     * The oldest AI topic that an older review version placed, to review again. Topics with
+     * topics under them are skipped: they're AI-made subjects, which a review never moves, so
+     * asking again would only cost model time.
+     */
+    Optional<Pending> nextStale(int version) {
+        String sql = "SELECT " + PENDING_COLUMNS + " FROM topics t "
+                + "WHERE source = 'ai' AND reviewed_at IS NOT NULL AND coalesce(review_version, 1) < ? "
+                + "AND NOT EXISTS (SELECT 1 FROM topics c WHERE c.parent_id = t.id) ORDER BY id LIMIT 1";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, topicId);
+            ps.setInt(1, version);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next()
-                        ? Optional.of(new Pending(rs.getInt("id"), rs.getString("name"),
-                        rs.getObject("parent_id", Integer.class), rs.getObject("created_by", Long.class)))
-                        : Optional.empty();
+                return rs.next() ? Optional.of(pendingFrom(rs)) : Optional.empty();
             }
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -189,11 +215,29 @@ public class AiTopicRepository {
     }
 
     /**
-     * Applies a review that let the topic stay: a better YouTube search, and a better subject.
-     * The subject is an existing one (matched by name), or a new one made for it, or, when the
-     * review says the topic is a subject in its own right ("Cooking"), the topic becomes that
-     * subject. A subject that can't be used (banned, over the limit, taken by a sub-topic) just
-     * leaves the topic where it is. Always marks the topic reviewed. Returns false if it's gone.
+     * One topic that's waiting for a review (never reviewed, or reviewed by an older version), or
+     * empty if it's gone (an admin removed it), seeded, or already reviewed by this version.
+     */
+    Optional<Pending> pending(int topicId) {
+        String sql = "SELECT " + PENDING_COLUMNS + " FROM topics WHERE id = ? AND source = 'ai' "
+                + "AND (reviewed_at IS NULL OR coalesce(review_version, 1) < ?)";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, topicId);
+            ps.setInt(2, TopicReviewer.REVIEW_VERSION);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(pendingFrom(rs)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Applies a review that let the topic stay: a better YouTube search, and a better place (see
+     * {@link #target}). A subject that can't be used (banned, over the limit) leaves the topic
+     * where it is, and so does anything for a topic that has topics under it. Always marks the
+     * topic reviewed by this version. Returns false if it's gone.
      */
     boolean place(int topicId, Placement placement, Limits limits) {
         return Database.inTransaction(dataSource, conn -> {
@@ -203,12 +247,11 @@ public class AiTopicRepository {
             }
             Optional<Pending> found = Optional.empty();
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT id, name, parent_id, created_by FROM topics WHERE id = ? AND source = 'ai' FOR UPDATE")) {
+                    "SELECT " + PENDING_COLUMNS + " FROM topics WHERE id = ? AND source = 'ai' FOR UPDATE")) {
                 ps.setInt(1, topicId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
-                        found = Optional.of(new Pending(rs.getInt("id"), rs.getString("name"),
-                                rs.getObject("parent_id", Integer.class), rs.getObject("created_by", Long.class)));
+                        found = Optional.of(pendingFrom(rs));
                     }
                 }
             }
@@ -217,19 +260,20 @@ public class AiTopicRepository {
             }
             Pending topic = found.get();
             Integer parentId = topic.parentId();
-            String subject = placement.subject();
-            if (subject != null && topic.parentId() != null && !hasChildren(conn, topicId)) {
-                Move move = newParent(conn, topic, subject, limits);
+            // Moving a topic that has topics under it could push them past the three levels the feed reads.
+            if (placement.subject() != null && !hasChildren(conn, topicId)) {
+                Move move = newParent(conn, topic, placement, limits);
                 if (!move.stay()) {
                     parentId = move.parentId();
                 }
             }
             try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE topics SET parent_id = ?, search_query = coalesce(?, search_query), reviewed_at = now() "
-                            + "WHERE id = ?")) {
+                    "UPDATE topics SET parent_id = ?, search_query = coalesce(?, search_query), reviewed_at = now(), "
+                            + "review_version = ? WHERE id = ?")) {
                 ps.setObject(1, parentId);
                 ps.setString(2, placement.searchQuery());
-                ps.setInt(3, topicId);
+                ps.setInt(3, TopicReviewer.REVIEW_VERSION);
+                ps.setInt(4, topicId);
                 ps.executeUpdate();
             }
             return true;
@@ -241,23 +285,82 @@ public class AiTopicRepository {
         static final Move STAY = new Move(true, null);
     }
 
-    private static Move newParent(Connection conn, Pending topic, String subject, Limits limits) throws SQLException {
-        if (SubjectGuesser.FALLBACK.equalsIgnoreCase(subject) || banned(conn, subject) || TopicDenylist.blocks(subject)) {
+    private static Move newParent(Connection conn, Pending topic, Placement placement, Limits limits) throws SQLException {
+        if (banned(conn, placement.subject())) {
             return Move.STAY;
         }
-        if (TopicNames.matchKey(subject).equals(TopicNames.matchKey(topic.name()))) {
+        Target target = target(topic.id(), topic.name(), placement.subject(), placement.subSubject(), catalog(conn));
+        return switch (target) {
+            case Target.Stay stay -> Move.STAY;
+            case Target.Under under -> new Move(false, under.parentId());
             // "Cooking" in Explore becomes the subject Cooking, if there's room for one more.
-            return subjectCount(conn) < limits.maxSubjects() ? new Move(false, null) : Move.STAY;
+            case Target.OwnSubject own -> topic.parentId() != null && subjectCount(conn) < limits.maxSubjects()
+                    ? new Move(false, null) : Move.STAY;
+            case Target.NewSubject made -> subjectCount(conn) >= limits.maxSubjects()
+                    || count(conn, "SELECT count(*) FROM topics", null) >= limits.maxTopics()
+                    ? Move.STAY
+                    : new Move(false, insert(conn, null, made.name(), TopicParser.query(null, made.name()),
+                    topic.createdBy()).id());
+        };
+    }
+
+    /**
+     * Where the review's subject and sub-subject put a topic, given the catalog. No database, so
+     * it's unit tested and the live measurement uses the same rules. The model's words are only
+     * matched against what's already there; the one thing it can create is a new subject.
+     * <ul>
+     *   <li>Explore, a denylisted name, or nothing: stay</li>
+     *   <li>the topic's own name: it becomes a subject</li>
+     *   <li>an existing subject: under it, or under its seeded sub-subject when the model named
+     *       one of that subject's (Cybersecurity, Security Certifications)</li>
+     *   <li>a seeded sub-subject given as the subject: under that sub-subject</li>
+     *   <li>any other existing topic (a typed one): stay, since typed topics never hold others</li>
+     *   <li>anything else: a new subject, if the name is short enough to be a broad field</li>
+     * </ul>
+     */
+    static Target target(int topicId, String topicName, String subject, String subSubject, List<Topic> catalog) {
+        if (subject == null || SubjectGuesser.FALLBACK.equalsIgnoreCase(subject) || TopicDenylist.blocks(subject)) {
+            return new Target.Stay();
         }
-        Optional<Topic> existing = findByMatchKey(conn, subject);
-        if (existing.isPresent()) {
-            return existing.get().parentId() == null ? new Move(false, existing.get().id()) : Move.STAY;
+        String key = TopicNames.matchKey(subject);
+        if (key.equals(TopicNames.matchKey(topicName))) {
+            return new Target.OwnSubject();
         }
-        if (subjectCount(conn) >= limits.maxSubjects()
-                || count(conn, "SELECT count(*) FROM topics", null) >= limits.maxTopics()) {
-            return Move.STAY;
+        Optional<Topic> existing = catalog.stream()
+                .filter(t -> t.id() != topicId && TopicNames.matchKey(t.name()).equals(key)).findFirst();
+        if (existing.isEmpty()) {
+            return TopicParser.isNewSubjectName(subject) ? new Target.NewSubject(subject) : new Target.Stay();
         }
-        return new Move(false, insert(conn, null, subject, TopicParser.query(null, subject), topic.createdBy()).id());
+        Topic found = existing.get();
+        if (found.parentId() == null) {
+            String subKey = subSubject == null ? null : TopicNames.singularKey(subSubject);
+            Optional<Topic> sub = catalog.stream()
+                    .filter(t -> !t.ai() && Integer.valueOf(found.id()).equals(t.parentId())
+                            && TopicNames.singularKey(t.name()).equals(subKey))
+                    .findFirst();
+            return new Target.Under(sub.map(Topic::id).orElse(found.id()));
+        }
+        return canHoldTopics(found, byId(catalog)) ? new Target.Under(found.id()) : new Target.Stay();
+    }
+
+    /** A subject, or a seeded sub-subject right under one. Typed topics never hold other topics. */
+    static boolean canHoldTopics(Topic topic, Map<Integer, Topic> byId) {
+        if (topic.parentId() == null) {
+            return true;
+        }
+        Topic parent = byId.get(topic.parentId());
+        return !topic.ai() && parent != null && parent.parentId() == null;
+    }
+
+    static Map<Integer, Topic> byId(List<Topic> catalog) {
+        Map<Integer, Topic> byId = new HashMap<>();
+        catalog.forEach(t -> byId.put(t.id(), t));
+        return byId;
+    }
+
+    private static Pending pendingFrom(ResultSet rs) throws SQLException {
+        return new Pending(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
+                rs.getObject("created_by", Long.class), rs.getBoolean("first_review"));
     }
 
     /**
@@ -301,11 +404,16 @@ public class AiTopicRepository {
         });
     }
 
-    /** Marks a topic reviewed without changing it, e.g. when the model's reply was unusable twice. */
+    /**
+     * Marks a topic reviewed by this version without changing it, e.g. when the model's reply was
+     * unusable twice, so it isn't asked about again until the version goes up.
+     */
     void markReviewed(int topicId) {
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement("UPDATE topics SET reviewed_at = now() WHERE id = ?")) {
-            ps.setInt(1, topicId);
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE topics SET reviewed_at = now(), review_version = ? WHERE id = ?")) {
+            ps.setInt(1, TopicReviewer.REVIEW_VERSION);
+            ps.setInt(2, topicId);
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -327,8 +435,8 @@ public class AiTopicRepository {
     private static Topic insert(Connection conn, Integer parentId, String name, String query, Long userId)
             throws SQLException {
         String sql = """
-                INSERT INTO topics (parent_id, name, search_query, source, created_by, reviewed_at)
-                VALUES (?, ?, ?, 'ai', ?, CASE WHEN ? THEN now() END)
+                INSERT INTO topics (parent_id, name, search_query, source, created_by, reviewed_at, review_version)
+                VALUES (?, ?, ?, 'ai', ?, CASE WHEN ? THEN now() END, CASE WHEN ? THEN ? END)
                 RETURNING id, name, parent_id, source
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -338,16 +446,13 @@ public class AiTopicRepository {
             ps.setObject(4, userId);
             // A subject the review made is already reviewed; a typed topic waits for its review.
             ps.setBoolean(5, parentId == null);
+            ps.setBoolean(6, parentId == null);
+            ps.setInt(7, TopicReviewer.REVIEW_VERSION);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return map(rs);
             }
         }
-    }
-
-    private static Optional<Topic> findByMatchKey(Connection conn, String name) throws SQLException {
-        String key = TopicNames.matchKey(name);
-        return catalog(conn).stream().filter(topic -> TopicNames.matchKey(topic.name()).equals(key)).findFirst();
     }
 
     private static boolean hasChildren(Connection conn, int topicId) throws SQLException {

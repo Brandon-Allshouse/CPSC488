@@ -100,6 +100,14 @@ describe('TopicFinder', () => {
     expect(onPick).toHaveBeenCalledTimes(1);
   });
 
+  it('gives the whole path for a topic filed under a sub-subject', async () => {
+    const cissp = { id: 125, name: 'CISSP', parentId: 4, ai: true };
+    vi.mocked(addTopic).mockResolvedValue({ topic: cissp, created: true, similar: false });
+    renderFinder();
+    enter('cissp');
+    expect(await screen.findByText(/Added CISSP to your topics in Space › Stars and Galaxies\./)).toBeTruthy();
+  });
+
   it('adds a new topic through the backend and passes it up', async () => {
     const blackHoles = { id: 121, name: 'Black Holes', parentId: 2, ai: true };
     vi.mocked(addTopic).mockResolvedValue({ topic: blackHoles, created: true, similar: false });

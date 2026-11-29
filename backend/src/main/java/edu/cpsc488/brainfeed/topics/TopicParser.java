@@ -18,15 +18,24 @@ import java.util.regex.Pattern;
 final class TopicParser {
 
     /**
-     * The model's review, cleaned. subject and searchQuery are null when the model wrote
-     * something unusable; the topic then just stays where it is.
+     * The model's review, cleaned. subject, subSubject and searchQuery are null when the model
+     * wrote something unusable (or, for subSubject, nothing); the topic then just stays where it
+     * is, or goes straight under the subject. subSubject is only ever matched against seeded
+     * sub-subjects, never created.
      */
-    record Review(boolean harmful, String subject, String searchQuery) {
+    record Review(boolean harmful, String subject, String subSubject, String searchQuery) {
+        Review(boolean harmful, String subject, String searchQuery) {
+            this(harmful, subject, null, searchQuery);
+        }
     }
 
+    // A subject or sub-subject the model names. Existing ones can be long ("Governance Risk and
+    // Compliance"), so this is only a sanity cap; a NEW subject is held to the two below
+    // (isNewSubjectName), since that one is shown to everyone.
+    static final int MAX_NAME = 50;
     static final int MAX_SUBJECT = 30;
-    static final int MAX_QUERY = 80;
     static final int MAX_SUBJECT_WORDS = 3;
+    static final int MAX_QUERY = 80;
 
     // Letters and digits in any language, plus spaces and & ' . , + # ( ) / : -
     // No < > " ` so a name can't look like markup or break out of our prompt's tags later.
@@ -52,13 +61,17 @@ final class TopicParser {
         if (root == null || !root.isObject() || !root.path("harmful").isBoolean()) {
             return Optional.empty();
         }
-        String subject = name(root.get("subject"), MAX_SUBJECT);
-        if (subject != null && subject.split(" ").length > MAX_SUBJECT_WORDS) {
-            subject = null;
-        }
+        String subject = name(root.get("subject"), MAX_NAME);
+        // Optional: an empty string (or leaving it out) means "straight under the subject".
+        String subSubject = name(root.get("subSubject"), MAX_NAME);
         String text = UntrustedText.field(root.get("searchQuery"), MAX_QUERY);
         String query = text != null && QUERY.matcher(text).matches() ? text : null;
-        return Optional.of(new Review(root.get("harmful").booleanValue(), subject, query));
+        return Optional.of(new Review(root.get("harmful").booleanValue(), subject, subSubject, query));
+    }
+
+    /** True if the model may make a new subject with this name: a broad field, not a sentence. */
+    static boolean isNewSubjectName(String name) {
+        return name.length() <= MAX_SUBJECT && name.split(" ").length <= MAX_SUBJECT_WORDS;
     }
 
     /** A cleaned topic or subject name, or null if it doesn't fit the format. */

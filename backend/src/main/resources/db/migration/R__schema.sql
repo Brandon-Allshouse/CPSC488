@@ -19,6 +19,11 @@
 -- Defense in depth: many CHECKs below repeat the backend's own validation, so the database still
 -- refuses bad data if a future code path forgets to validate.
 
+-- Every rerun skips what already exists, and Postgres says so with a NOTICE per table and index,
+-- which Flyway logs as WARN (about 50 lines). Only real warnings are worth showing. LOCAL means
+-- it ends with this run instead of sticking to a pooled connection.
+SET LOCAL client_min_messages = warning;
+
 
 -- =================================================================================================
 -- Users and sessions
@@ -84,8 +89,9 @@ CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions (expires_at);
 -- =================================================================================================
 
 -- A topic with no parent_id is a subject (Math); one with a parent is a sub-subject (Algebra 2).
--- Picking a subject gets you videos from it and all of its sub-subjects. Only two levels: the feed
--- doesn't look further down, so never give a sub-subject its own children.
+-- Picking a subject gets you videos from it and everything under it. At most three levels: a typed
+-- topic can sit under a seeded sub-subject (Cybersecurity > Security Certifications > CISSP), and
+-- the feed looks exactly that far down (VideoRepository.page), so nothing goes deeper.
 --
 -- search_query is what FeedRefresher searches YouTube for; it's never sent to the browser.
 CREATE TABLE IF NOT EXISTS topics (
@@ -113,9 +119,12 @@ CREATE TABLE IF NOT EXISTS topics (
 );
 
 CREATE INDEX IF NOT EXISTS topics_parent_id_idx ON topics (parent_id);
+-- "Algebra 2" and "algebra 2" are the same topic, so AI can't add a near-copy of one we have.
+-- Made before the seeds, since the newer seed INSERTs below name it in ON CONFLICT.
+CREATE UNIQUE INDEX IF NOT EXISTS topics_name_lower_idx ON topics (lower(name));
 
--- The seeded catalog. Ids are written out so every database gets the same ones. To add a seeded
--- topic, add it to these lists with the next free id; ON CONFLICT keeps reruns from duplicating.
+-- The first seeded catalog, ids 1 to 121. These lists are closed: new seeds go in the block after
+-- Explore, with high ids (it explains why). ON CONFLICT keeps reruns from duplicating.
 INSERT INTO topics (id, name, search_query) VALUES
     (1,  'Programming',   'programming explained'),
     (2,  'Math',          'math explained'),
@@ -160,6 +169,7 @@ FROM (VALUES
     (34,  'Programming',   'Web Development',                'web development explained'),
     (35,  'Programming',   'Data Structures and Algorithms', 'data structures and algorithms explained'),
     (36,  'Programming',   'Databases',                      'databases sql explained'),
+    -- these two move to their own subjects below; this list stays as it shipped
     (37,  'Programming',   'Cybersecurity',                  'cybersecurity explained'),
     (38,  'Programming',   'Machine Learning',               'machine learning explained'),
 
@@ -272,9 +282,78 @@ INSERT INTO topics (id, name, search_query) VALUES
     (121, 'Explore', 'learn something new explained')
 ON CONFLICT DO NOTHING;
 
--- The ids above were given by hand, so move the counter past them. max(id) also covers AI topics
--- added since, so running this again never moves the counter backwards.
-SELECT setval('topics_id_seq', (SELECT max(id) FROM topics));
+-- Subjects added 2026-11-28. Typed topics showed what was missing: CISSP and Security+ ended up in
+-- Business and Programming because there was nowhere better to put them.
+--   Cybersecurity           its own field (certs, hacking, risk and compliance), not a kind of
+--                           programming. The old Programming sub-subject (id 37) becomes the
+--                           subject, so its videos and followers stay.
+--   Information Technology  networking, cloud, Linux and IT support (CCNA, AWS, Azure, A+) are
+--                           running systems, not writing code or engineering.
+--   AI and Data Science     one of the most asked-about fields; Machine Learning (id 38) moves
+--                           here from Programming.
+--
+-- Ids start at 1,000,001 instead of "the next free id": typed topics take ids from the same
+-- counter, so 122, 123... can already be AI topics on a real database (on one dev database
+-- Explore itself became 123 that way). The counter is capped below 1,000,000 further down, so the
+-- two ranges can never meet. Put later seeds after the highest id here.
+--
+-- If someone already typed one of these names, that AI topic becomes the seed in place (ON
+-- CONFLICT ... DO UPDATE): same id, so its followers, videos and quizzes stay, and it moves to
+-- where the seed belongs. A seeded row with the name is left alone, so reruns change nothing.
+UPDATE topics SET parent_id = NULL WHERE id = 37 AND source = 'seeded' AND parent_id IS NOT NULL;
+
+INSERT INTO topics (id, name, search_query) VALUES
+    (1000001, 'Information Technology', 'information technology explained'),
+    (1000002, 'AI and Data Science',    'ai and data science explained')
+ON CONFLICT ((lower(name))) DO UPDATE
+    SET name = EXCLUDED.name, parent_id = NULL, source = 'seeded', search_query = EXCLUDED.search_query
+    WHERE topics.source = 'ai';
+
+UPDATE topics t SET parent_id = s.id
+FROM topics s
+WHERE t.id = 38 AND t.source = 'seeded' AND s.name = 'AI and Data Science' AND s.parent_id IS NULL
+  AND t.parent_id IS DISTINCT FROM s.id;
+
+-- In learning order, like the first list.
+INSERT INTO topics (id, parent_id, name, search_query)
+SELECT sub.id, subject.id, sub.name, sub.search_query
+FROM (VALUES
+    (1000003, 'Cybersecurity',          'Network Security',               'network security explained'),
+    (1000004, 'Cybersecurity',          'Cryptography',                   'cryptography explained'),
+    (1000005, 'Cybersecurity',          'Ethical Hacking',                'ethical hacking explained'),
+    (1000006, 'Cybersecurity',          'Incident Response',              'cybersecurity incident response explained'),
+    (1000007, 'Cybersecurity',          'Cloud Security',                 'cloud security explained'),
+    (1000008, 'Cybersecurity',          'Governance Risk and Compliance', 'governance risk and compliance explained'),
+    (1000009, 'Cybersecurity',          'Security Certifications',        'cybersecurity certification exam prep'),
+
+    (1000010, 'Information Technology', 'Computer Networking',            'computer networking explained'),
+    (1000011, 'Information Technology', 'Linux',                          'linux basics explained'),
+    (1000012, 'Information Technology', 'IT Support',                     'it support basics explained'),
+    (1000013, 'Information Technology', 'Cloud Computing',                'cloud computing explained'),
+    (1000014, 'Information Technology', 'DevOps',                         'devops explained'),
+
+    (1000015, 'AI and Data Science',    'Data Analysis',                  'data analysis explained'),
+    (1000016, 'AI and Data Science',    'Deep Learning',                  'deep learning explained'),
+    (1000017, 'AI and Data Science',    'Generative AI',                  'generative ai explained')
+) AS sub (id, subject, name, search_query)
+JOIN topics subject ON subject.name = sub.subject AND subject.parent_id IS NULL
+ON CONFLICT ((lower(name))) DO UPDATE
+    SET name = EXCLUDED.name, parent_id = EXCLUDED.parent_id, source = 'seeded', search_query = EXCLUDED.search_query
+    WHERE topics.source = 'ai';
+
+-- Never more than three levels, since the feed looks no further. Taking over a typed subject as a
+-- sub-subject above moves its topics one level down, which is fine; this lifts anything that would
+-- end up a fourth level to its grandparent instead.
+UPDATE topics t SET parent_id = p.parent_id
+FROM topics p, topics g
+WHERE t.parent_id = p.id AND p.parent_id = g.id AND g.parent_id IS NOT NULL;
+
+-- Typed topics get ids from this counter, so keep it below the seeds from 1,000,001 up. Past the
+-- cap a new topic fails to save instead of taking a seed's id. The ids above were given by hand,
+-- so move the counter past the first list; GREATEST keeps a rerun from moving it backwards.
+ALTER SEQUENCE topics_id_seq MAXVALUE 999999;
+SELECT setval('topics_id_seq', GREATEST((SELECT max(id) FROM topics WHERE id < 1000000),
+                                        (SELECT last_value FROM topics_id_seq)));
 
 -- Which topics each registered user picked. Guests' picks only live in their browser.
 CREATE TABLE IF NOT EXISTS user_interests (
@@ -491,8 +570,7 @@ CREATE TABLE IF NOT EXISTS quiz_streaks (
 -- away, after the backend checks every field, and the LLM reviews them in the background. The
 -- topics table's source, created_by and reviewed_at columns are for this.
 
--- "Algebra 2" and "algebra 2" are the same topic, so AI can't add a near-copy of one we have.
-CREATE UNIQUE INDEX IF NOT EXISTS topics_name_lower_idx ON topics (lower(name));
+-- topics_name_lower_idx (no near-copies by case) is made next to the topics table, before the seeds.
 -- for the per-user and per-day limits, which count recent AI topics
 CREATE INDEX IF NOT EXISTS topics_ai_created_idx ON topics (created_at) WHERE source = 'ai';
 -- the review queue, reloaded at startup
@@ -559,7 +637,25 @@ CREATE INDEX IF NOT EXISTS missed_question_clears_youtube_id_idx ON missed_quest
 -- =================================================================================================
 
 -- Columns and constraints added to a table after it first shipped go here, as ALTERs that are
--- safe to run again (see the header). None yet.
+-- safe to run again (see the header).
+
+-- Video length in seconds (YouTubeClient looks it up after each search), so cards can show it now
+-- that the feed has long videos too. NULL until a video's topic is next refreshed. Up to a day;
+-- YouTube caps uploads at 12 hours.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS duration_seconds INTEGER
+    CONSTRAINT videos_duration_range CHECK (duration_seconds BETWEEN 0 AND 86400);
+
+-- What the model read to write a summary and quiz (StudyGenerator): the video's captions or its
+-- description. NULL on quizzes written before transcripts, which all came from the description.
+-- The transcript itself isn't kept: it's only needed once, and it can be long.
+ALTER TABLE video_study ADD COLUMN IF NOT EXISTS source TEXT
+    CONSTRAINT video_study_source_valid CHECK (source IN ('transcript', 'description'));
+
+-- Which version of the AI review (TopicReviewer.REVIEW_VERSION) last looked at an AI topic. NULL on
+-- topics reviewed before this column existed, which counts as version 1. Raising the constant
+-- re-reviews older topics at the next start, so a better catalog or prompt reaches them too.
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS review_version INTEGER
+    CONSTRAINT topics_review_version_range CHECK (review_version BETWEEN 1 AND 1000);
 
 
 -- =================================================================================================

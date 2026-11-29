@@ -89,6 +89,8 @@ public class StudyController {
             body.put("questions", result.material().questions().stream()
                     .map(q -> Map.of("question", q.question(), "options", q.options()))
                     .toList());
+            // "transcript" or "description", so the page can say what the quiz is based on
+            body.put("source", result.material().source().value());
         }
         return body;
     }

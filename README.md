@@ -21,7 +21,7 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Sign up for an account, or just browse as a guest
 - Pick interests up front, change them whenever: a whole subject (Math), just part of it (Algebra 2),
   or every subject at once with "Select all subjects"
-- Scrollable feed of educational videos
+- Scrollable feed of educational videos, short clips and full-length lessons mixed, each showing its length
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
   title takes you back to that video in your feed (using them to tune the feed is next on the roadmap)
 - Save videos with the bookmark button: every account has a "Watch later" playlist, and you can make

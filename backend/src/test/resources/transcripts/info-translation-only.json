@@ -1,0 +1,9 @@
+{
+  "id": "2gojNLDr6ds",
+  "subtitles": {},
+  "automatic_captions": {
+    "en": [ { "ext": "json3", "url": "https://www.youtube.com/api/timedtext?v=2gojNLDr6ds&kind=asr&lang=fr&tlang=en&fmt=json3" } ],
+    "fr-orig": [ { "ext": "json3", "url": "https://www.youtube.com/api/timedtext?v=2gojNLDr6ds&kind=asr&lang=fr&fmt=json3" } ],
+    "fr": [ { "ext": "json3", "url": "https://www.youtube.com/api/timedtext?v=2gojNLDr6ds&kind=asr&lang=fr&fmt=json3" } ]
+  }
+}
