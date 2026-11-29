@@ -76,6 +76,11 @@ class TranscriptFetcherTest {
         // no cookies, no config files, no cache
         assertTrue(list.contains("--ignore-config"));
         assertTrue(list.contains("--no-cache-dir"));
+        // and no code from anywhere but the checked release, on both runs
+        for (List<String> command : ytDlp.commands) {
+            assertTrue(command.contains("--no-plugin-dirs"));
+            assertTrue(command.contains("--no-remote-components"));
+        }
         assertTrue(ytDlp.commands.stream().flatMap(List::stream).noneMatch(arg -> arg.contains("cookies")));
     }
 

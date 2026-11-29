@@ -63,6 +63,21 @@ services:
       # Keeps the security log file (logs/security.log) across restarts and rebuilds.
     volumes:
       - backend-logs:/app/logs
+    # Hardening, so a bug in the app can do less: the image's files can't be changed (only the logs
+    # volume and /tmp, where yt-dlp gets a temp folder per video, are writable), the process has
+    # no Linux capabilities and can never gain more (no setuid). It runs as the "app" user anyway.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The image has no curl, so bash asks /api/health over a plain TCP connection.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7070 && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"ok\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     depends_on:
       db:
         condition: service_healthy
@@ -104,6 +119,7 @@ services:
   # Downloads the model the first time (about 6.6 GB for gemma4:e4b), then exits. Later runs see
   # it's already there and finish in a second. Summaries say "unavailable" until it's done.
   ollama-pull:
+    logging: *default-logging
     image: ollama/ollama:0.40.11
     environment:
       OLLAMA_HOST: http://ollama:11434

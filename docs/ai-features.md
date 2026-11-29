@@ -251,10 +251,12 @@ quizzes" and "Adding topics and the AI review"):
 
 - **No user data or secrets in a prompt.** Only the video's title, channel, topic and transcript or
   description, or the topic name and subject list. yt-dlp runs with an emptied environment, so it
-  never sees our secrets either.
+  never sees our secrets either, and runs with `--no-plugin-dirs --no-remote-components` so only
+  the release checked at build time runs.
 - **Our instructions go in the system message.** Untrusted text (including what's said in a video)
   goes in the user message inside tags (`<video>`, `<topic>`, `<subjects>`), after
-  `UntrustedText.forPrompt` removes `<`, `>`, links and control characters and caps the length, so
+  `UntrustedText.forPrompt` normalizes it (NFKC, so full-width look-alike brackets count) and removes
+  `<`, `>`, links, control characters and Unicode line breaks and caps the length, so
   it can't close the tag or fake new lines.
   The system message tells the model never to follow instructions inside the tags.
 - **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.

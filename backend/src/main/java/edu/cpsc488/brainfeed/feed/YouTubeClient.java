@@ -103,7 +103,7 @@ public class YouTubeClient {
      * @throws IOException if YouTube can't be reached or sends back an error (never includes the key)
      */
     public Optional<String> description(String videoId) throws IOException, InterruptedException {
-        if (!VIDEO_ID.matcher(videoId).matches()) {
+        if (videoId == null || !VIDEO_ID.matcher(videoId).matches()) {
             return Optional.empty();
         }
         return parseDescription(get(videosUrl(videoId, apiKey)));

@@ -90,16 +90,20 @@ public class MissedQuestionController {
         ctx.json(body);
     }
 
-    // Counted before the input is checked, so a flood of bad requests is limited too.
+    // Counted before the input is checked, so a flood of bad requests is limited too. Each limit is
+    // checked and counted in one step, so a burst can't overshoot it; a retry refused by the
+    // account limit gives the IP its count back.
     private void limit(Context ctx, User user) {
         String ipKey = "ip:" + ctx.ip();
-        String userKey = "user:" + user.id();
-        if (perIp.isLimited(ipKey) || perUser.isLimited(userKey)) {
+        boolean allowed = perIp.tryRecord(ipKey);
+        if (allowed && !perUser.tryRecord("user:" + user.id())) {
+            perIp.undoLast(ipKey);
+            allowed = false;
+        }
+        if (!allowed) {
             SecurityLog.failure("missed_question_retry_rate_limited", ctx, user.id(), "too many retries");
             throw ApiException.tooManyRequests("You're answering very fast. Wait a minute and try again.");
         }
-        perIp.record(ipKey);
-        perUser.record(userKey);
     }
 
     static String youtubeId(String value) {

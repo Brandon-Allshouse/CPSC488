@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.text.Normalizer;
 import java.util.regex.Pattern;
 
 /**
@@ -12,7 +13,9 @@ import java.util.regex.Pattern;
 public final class UntrustedText {
 
     private static final Pattern URLS = Pattern.compile("https?://\\S+");
-    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+    // \p{Cntrl} alone is ASCII only. The Unicode line and paragraph separators (and NEL, a C1
+    // control) read as new lines to a model, so they'd let text fake a line of our prompt.
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
     private UntrustedText() {
@@ -27,7 +30,10 @@ public final class UntrustedText {
         if (text == null) {
             return "";
         }
-        String cleaned = URLS.matcher(text).replaceAll(" ").replace('<', ' ').replace('>', ' ');
+        // NFKC first, so full-width and small look-alikes (＜/video＞, ﹤) become < and > and are
+        // removed with them, and full-width "ｈｔｔｐｓ://" is caught as a link.
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        String cleaned = URLS.matcher(normalized).replaceAll(" ").replace('<', ' ').replace('>', ' ');
         return cap(oneLine(cleaned), maxLength);
     }
 

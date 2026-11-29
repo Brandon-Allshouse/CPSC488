@@ -138,6 +138,18 @@ describe('WatchHistoryPage', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Something went wrong on our end.');
   });
 
+  it("doesn't call a failed load an empty history, and can try again", async () => {
+    vi.mocked(fetchWatchHistory).mockRejectedValueOnce(new ApiError(500, 'Something went wrong on our end.'));
+    renderPage();
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Nothing here yet')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Test video 1')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetchWatchHistory).toHaveBeenCalledTimes(2);
+  });
+
   it('shows an error if removing fails, and keeps the video', async () => {
     vi.mocked(removeFromWatchHistory).mockRejectedValue(new ApiError(404, "That video isn't in your history."));
     renderPage();

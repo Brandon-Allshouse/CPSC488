@@ -74,6 +74,11 @@ class AdminControllerTest {
         assertBadRequest(() -> AdminController.checkReason("a".repeat(201)));
         // a newline could be used to fake extra lines in the logs
         assertBadRequest(() -> AdminController.checkReason("spam\nevent=login outcome=success"));
+        // these aren't ASCII control characters but still start a new line on the page and in the CSV
+        assertBadRequest(() -> AdminController.checkReason("spam second line"));
+        assertBadRequest(() -> AdminController.checkReason("spam second line"));
+        assertBadRequest(() -> AdminController.checkReason("spam\u0085second line"));
+        assertEquals("café spam, see video", AdminController.checkReason("café spam, see video"));
     }
 
     @Test

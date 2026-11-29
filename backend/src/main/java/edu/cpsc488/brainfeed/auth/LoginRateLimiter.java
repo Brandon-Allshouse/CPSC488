@@ -9,9 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Counts attempts per key (e.g. {@code "ip:1.2.3.4"} or {@code "email:a@b.co"}) over a sliding
- * time window, to slow down password guessing and sign-up spam. Usage: call {@link #isLimited}
- * before the action, then {@link #record} for each attempt that should count (for logins, only
- * failed ones).
+ * time window, to slow down password guessing and sign-up spam. Usage: {@link #tryRecord} when
+ * every attempt counts, or {@link #isLimited} before the action and {@link #record} afterwards
+ * when only some do (for logins, only failed ones).
  *
  * <p>Counts live in memory, so they reset when the backend restarts and aren't shared between
  * multiple backend instances. See "Known gaps" in SECURITY.md.
@@ -56,11 +56,7 @@ public class LoginRateLimiter {
     }
 
     public void record(String key) {
-        int size = attempts.size();
-        if (size > CLEANUP_THRESHOLD
-                && (size > sweepAtSize || lastSweep.isBefore(Instant.now().minus(window)))) {
-            cleanup();
-        }
+        sweepIfDue();
         // compute runs atomically with the sweep's removal of this key, so an attempt can't land
         // in a list the sweep has just thrown away.
         attempts.compute(key, (k, times) -> {
@@ -71,6 +67,30 @@ public class LoginRateLimiter {
             }
             return list;
         });
+    }
+
+    /**
+     * Checks and counts in one step: counts this attempt and returns true if {@code key} still had
+     * one left, otherwise counts nothing and returns false. Calling {@link #isLimited} and then
+     * {@link #record} leaves a gap where a burst of parallel requests can all pass the check
+     * before any of them is counted.
+     */
+    public boolean tryRecord(String key) {
+        sweepIfDue();
+        boolean[] allowed = new boolean[1];
+        // compute holds this key's lock, so two calls for one key can't both take the last attempt
+        attempts.compute(key, (k, times) -> {
+            Deque<Instant> list = times == null ? new ArrayDeque<>() : times;
+            synchronized (list) {
+                prune(list);
+                if (list.size() < maxAttempts) {
+                    list.addLast(Instant.now());
+                    allowed[0] = true;
+                }
+                return list.isEmpty() ? null : list;
+            }
+        });
+        return allowed[0];
     }
 
     /** Takes back the newest attempt for {@code key}, for one counted up front that turned out fine. */
@@ -91,6 +111,14 @@ public class LoginRateLimiter {
     /** How many keys are being tracked. For tests. */
     int trackedKeys() {
         return attempts.size();
+    }
+
+    private void sweepIfDue() {
+        int size = attempts.size();
+        if (size > CLEANUP_THRESHOLD
+                && (size > sweepAtSize || lastSweep.isBefore(Instant.now().minus(window)))) {
+            cleanup();
+        }
     }
 
     /** Drops timestamps older than the window. Callers must hold the deque's lock. */

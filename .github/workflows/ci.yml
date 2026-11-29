@@ -33,6 +33,9 @@ jobs:
       REQUIRE_DB_TESTS: "true"
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Nothing here pushes, so don't leave the GitHub token in .git/config for later steps.
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -46,6 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Build backend image
         run: docker build backend
       - name: Validate docker-compose.yml
@@ -60,6 +65,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -85,6 +92,8 @@ jobs:
         language: [java-kotlin, javascript-typescript]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         if: matrix.language == 'java-kotlin'
         with:

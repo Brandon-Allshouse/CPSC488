@@ -69,6 +69,18 @@ class SecurityLogTest {
     }
 
     @Test
+    void unicodeLineBreaksAreReplacedToo() {
+        // a header byte 0x85 arrives as U+0085 (NEL), which some log viewers start a new line on
+        assertEquals("a_b_c_d", SecurityLog.clean("a\u0085b c d"));
+    }
+
+    @Test
+    void cuttingALongValueNeverLeavesHalfAnEmoji() {
+        assertEquals("a".repeat(199), SecurityLog.clean("a".repeat(199) + "😀" + "b".repeat(10)));
+        assertEquals(200, SecurityLog.clean("a".repeat(198) + "😀" + "b").length());
+    }
+
+    @Test
     void normalTextIsLeftAlone() {
         assertEquals("Mozilla/5.0 (Windows NT 10.0) café", SecurityLog.clean("Mozilla/5.0 (Windows NT 10.0) café"));
         assertEquals(200, SecurityLog.clean("a".repeat(200)).length());

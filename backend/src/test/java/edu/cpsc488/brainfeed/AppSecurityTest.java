@@ -104,6 +104,16 @@ class AppSecurityTest {
     }
 
     @Test
+    void aFieldSentTwiceIsRefused() {
+        start(false);
+        // which copy wins would be up to the parser, so neither is trusted
+        HttpResponse<String> response = server.send("POST", "/api/echo", "{\"name\":\"testuser\",\"name\":\"admin\"}");
+        assertEquals(400, response.statusCode());
+        assertFalse(response.body().contains("admin"));
+        assertEquals(200, server.send("POST", "/api/echo", "{\"name\":\"testuser\"}").statusCode());
+    }
+
+    @Test
     void hugeBodiesAreRefused() {
         start(false);
         String big = "{\"name\":\"" + "a".repeat(20_000) + "\"}";

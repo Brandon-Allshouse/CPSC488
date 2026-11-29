@@ -59,6 +59,31 @@ class TopicParserTest {
         assertFalse(TopicParser.isNewSubjectName("a".repeat(31)));
     }
 
+    @Test
+    void aNewSubjectNeedsTheSameFormatAsATypedName() {
+        // these fit TopicParser.NAME (fine for matching existing names) but not a typed name
+        assertFalse(TopicParser.isNewSubjectName("http://evil.example"));
+        assertFalse(TopicParser.isNewSubjectName("Science/Tech"));
+        assertFalse(TopicParser.isNewSubjectName("Cooking (Basics)"));
+        assertFalse(TopicParser.isNewSubjectName("Art, Music"));
+        assertTrue(TopicParser.isNewSubjectName("Arts & Crafts"));
+    }
+
+    @Test
+    void aDenylistedSearchQueryIsDropped() {
+        assertNull(TopicParser.parse(review(false, "Biology", "sexy biology")).orElseThrow().searchQuery());
+        assertNull(TopicParser.parse(review(false, "Biology", "how to kill people")).orElseThrow().searchQuery());
+        assertEquals("cell biology explained",
+                TopicParser.parse(review(false, "Biology", "cell biology explained")).orElseThrow().searchQuery());
+    }
+
+    @Test
+    void aDenylistedQueryFallsBackToTheName() throws Exception {
+        com.fasterxml.jackson.databind.JsonNode bad = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree("\"porn explained\"");
+        assertEquals("Biology explained", TopicParser.query(bad, "Biology"));
+    }
+
     static String review(boolean harmful, String subject, String subSubject, String query) {
         return "{\"harmful\": " + harmful + ", \"subject\": \"" + subject + "\", \"subSubject\": \"" + subSubject
                 + "\", \"searchQuery\": \"" + query + "\"}";

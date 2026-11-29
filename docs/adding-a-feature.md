@@ -10,6 +10,8 @@ this order, since each layer builds on the one below.
       `backend/src/main/resources/db/migration/R__schema.sql`, the only schema file. Write it so it's
       safe to run twice, and never add a new migration file ([database.md](database.md#migrations)).
 - [ ] Reference `users (id)` with `ON DELETE CASCADE` so deleting an account removes the rows.
+- [ ] Index every foreign key column that isn't the first column of another index (`SchemaTest`
+      fails otherwise).
 - [ ] Add `CHECK` constraints that repeat the backend's rules (`rating BETWEEN 1 AND 5`), and a
       primary key or unique index for "one per user".
 - [ ] Rebuild (`docker compose up --build`) and look at the table in psql or pgAdmin.

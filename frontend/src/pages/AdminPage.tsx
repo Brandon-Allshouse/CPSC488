@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   CircleAlert,
@@ -213,6 +213,8 @@ export default function AdminPage(navigation: PageNavigation) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const userSearchRun = useRef(0);
+  const videoSearchRun = useRef(0);
 
   function handleError(err: unknown) {
     if (err instanceof ApiError && err.status === 401) {
@@ -253,7 +255,7 @@ export default function AdminPage(navigation: PageNavigation) {
 
   useEffect(() => {
     if (!user?.admin) return;
-    Promise.all([refreshSummary(), searchUsers('').then(setUsers), searchVideos('').then(setVideos)]).catch(
+    Promise.all([refreshSummary(), reloadUsers(), reloadVideos()]).catch(
       handleError,
     );
     // Runs once when the page opens; the user doesn't change while it's open.
@@ -287,8 +289,19 @@ export default function AdminPage(navigation: PageNavigation) {
     }
   }
 
-  const reloadUsers = () => searchUsers(userSearch).then(setUsers);
-  const reloadVideos = () => searchVideos(videoSearch).then(setVideos);
+  // Only the newest search may fill a table, so a slow earlier one can't replace newer results.
+  const reloadUsers = () => {
+    const run = ++userSearchRun.current;
+    return searchUsers(userSearch).then((found) => {
+      if (run === userSearchRun.current) setUsers(found);
+    });
+  };
+  const reloadVideos = () => {
+    const run = ++videoSearchRun.current;
+    return searchVideos(videoSearch).then((found) => {
+      if (run === videoSearchRun.current) setVideos(found);
+    });
+  };
 
   function submitUserSearch(e: FormEvent) {
     e.preventDefault();

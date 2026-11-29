@@ -192,6 +192,27 @@ describe('AdminPage', () => {
     await vi.waitFor(() => expect(searchUsers).toHaveBeenLastCalledWith('test'));
   });
 
+  it('keeps the newest user search when an older one answers last', async () => {
+    renderPage();
+    await screen.findByText('testuser');
+    let finishSlowSearch: (rows: AdminUser[]) => void = () => {};
+    vi.mocked(searchUsers)
+      .mockReturnValueOnce(new Promise((resolve) => { finishSlowSearch = resolve; }))
+      .mockResolvedValueOnce([userRow({ id: 3, username: 'newerresult' })]);
+    const search = screen.getByLabelText('Search users');
+
+    fireEvent.change(search, { target: { value: 'old' } });
+    fireEvent.submit(search.closest('form')!);
+    fireEvent.change(search, { target: { value: 'newer' } });
+    fireEvent.submit(search.closest('form')!);
+    expect(await within(usersTable()).findByText('newerresult')).toBeTruthy();
+
+    finishSlowSearch([userRow({ id: 4, username: 'oldresult' })]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(within(usersTable()).queryByText('oldresult')).toBeNull();
+    expect(within(usersTable()).getByText('newerresult')).toBeTruthy();
+  });
+
   it('bans a video from the search results', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Ban How Plants Grow' }));

@@ -196,6 +196,39 @@ class FeedRefresherTest {
     }
 
     @Test
+    void deletingSearchedTopicsDoesntGiveTheBudgetBack() {
+        // Topics the review removes drop out of the database count. Adding ones it will remove,
+        // over and over, used to get a fresh search every time.
+        topics.missing = new ArrayList<>(numberedTopics(FeedRefresher.DAILY_SEARCH_BUDGET + 5));
+        for (int round = 0; round < FeedRefresher.DAILY_SEARCH_BUDGET / FeedRefresher.MAX_FETCHES_PER_REQUEST + 1; round++) {
+            List<Integer> ids = topics.missing.stream().map(TopicRepository.SearchTopic::id).toList();
+            refresher.fetchMissing(ids);
+            runWaitingWork();
+            // the review removed every one of them
+            topics.searchesToday = 0;
+        }
+        assertEquals(FeedRefresher.DAILY_SEARCH_BUDGET, youtube.searchedFor.size());
+
+        // a day later the budget is back
+        clock.now = clock.now.plus(Duration.ofDays(1)).plusSeconds(1);
+        assertTrue(refresher.fetchMissing(List.of(FeedRefresher.DAILY_SEARCH_BUDGET + 1)));
+    }
+
+    @Test
+    void failedSearchesCountTowardTheBudgetToo() {
+        topics.due = List.of(topic(1, "math explained"));
+        youtube.failOnTopic = 1;
+        for (int i = 0; i < FeedRefresher.DAILY_SEARCH_BUDGET; i++) {
+            refresher.run();
+            clock.now = clock.now.plus(FeedRefresher.PAUSE_AFTER_ERROR).plusSeconds(1);
+        }
+        int tries = youtube.searchedFor.size();
+        refresher.run();
+        // a day hasn't passed yet (80 x 15 minutes is 20 hours), so the budget is spent
+        assertEquals(tries, youtube.searchedFor.size());
+    }
+
+    @Test
     void stopsWhenYouTubeFailsAndDoesntMarkThatTopic() {
         // e.g. out of quota: no point trying the rest, and topic 2 should be tried again next time
         topics.due = List.of(topic(1, "math explained"), topic(2, "history explained"), topic(3, "biology explained"));

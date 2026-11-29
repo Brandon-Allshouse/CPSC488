@@ -105,8 +105,8 @@ doesn't touch the videos themselves, and a video an admin bans disappears from e
 
 The Study notebook is a private list of saved videos with a personal note on each, separate from
 playlists (a video can be in both). All endpoints need a login (`401` otherwise) and the user
-always comes from the session cookie. Each user can keep up to 500 notebook videos. More detail
-and manual test steps are in [StudyNotebook.md](StudyNotebook.md).
+always comes from the session cookie. Each user can keep up to 500 notebook videos. How the
+notebook screen behaves is in [frontend.md](frontend.md).
 
 | Method | Path                                  | Body       | Success response                                                       |
 |--------|---------------------------------------|------------|------------------------------------------------------------------------|

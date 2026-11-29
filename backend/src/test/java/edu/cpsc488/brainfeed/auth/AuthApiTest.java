@@ -189,6 +189,40 @@ class AuthApiTest {
     }
 
     @Test
+    void tooManySignUpsFromOneIpAreThrottled() {
+        // bad sign-ups count too, since they still cost a breach check or a hash
+        for (int i = 0; i < 20; i++) {
+            assertEquals(400, server.send("POST", "/api/auth/register",
+                    "{\"email\":\"not an email\",\"username\":\"testuser\",\"password\":\"x\"}").statusCode());
+        }
+        assertEquals(429, server.send("POST", "/api/auth/register", REGISTER).statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void signUpsSentAllAtOnceStillStopAtTwenty() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(30);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                results.add(pool.submit(() -> server.send("POST", "/api/auth/register",
+                        "{\"email\":\"not an email\",\"username\":\"testuser\",\"password\":\"x\"}").statusCode()));
+            }
+            int checked = 0;
+            for (Future<Integer> result : results) {
+                int status = result.get();
+                assertTrue(status == 400 || status == 429, "status " + status);
+                if (status == 400) {
+                    checked++;
+                }
+            }
+            assertEquals(20, checked);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void rightPasswordsDontUseUpTheIpLimit() {
         server.send("POST", "/api/auth/register", REGISTER);
         // a class sharing one IP logs in a lot; only wrong passwords should count

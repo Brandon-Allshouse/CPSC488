@@ -38,7 +38,7 @@ Everything runs from `docker-compose.yml` (project name `brainfeed`, so volumes 
 | Service | Image | What it does | Networks |
 |---|---|---|---|
 | `db` | `postgres:18` | The database. Data in the `brainfeed-pgdata` volume | `data` |
-| `backend` | built from `backend/Dockerfile` | The Java API. Security log in the `backend-logs` volume | `data`, `web`, `llm` |
+| `backend` | built from `backend/Dockerfile` | The Java API, as the non-root `app` user with a read-only filesystem and no Linux capabilities. Security log in the `backend-logs` volume | `data`, `web`, `llm` |
 | `frontend` | `node:24-trixie-slim` | Runs `npm install` then the Vite dev server, with `./frontend` mounted live | `web` |
 | `ollama` | `ollama/ollama` (pinned tag) | Runs the model. Models in the `ollama-models` volume | `llm` |
 | `ollama-pull` | same as `ollama` | Downloads the model once, then exits | `llm` |
@@ -53,7 +53,9 @@ The three networks keep the layers apart:
 
 The backend is the only service on more than one network, so the frontend container has no route
 to Postgres or Ollama even if someone points code at them. Host ports are bound to `127.0.0.1`
-only, so nothing is reachable from the network.
+only, so nothing is reachable from the network. `db`, `backend` and `ollama` have healthchecks
+(`docker compose ps` shows them), and every long-running service's logs are capped at 3 files of
+10 MB (`x-logging`).
 
 ## Backend packages
 
@@ -115,8 +117,8 @@ Each job runs on its own single daemon thread, started in `App.main`.
 | Thread | Class | What it does |
 |---|---|---|
 | `feed-refresher` | `feed/FeedRefresher` | At startup and then every hour, re-searches up to 3 topics that haven't been refreshed in 7 days (picked topics first). The same thread also runs on-demand searches for topics that have never been searched, when someone opens the feed for them or adds a typed topic. Only runs when `YOUTUBE_API_KEY` is set |
-| `study-writer` | `study/StudyGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after |
-| `topic-reviewer` | `topics/TopicReviewer` | Reviews each typed topic once with the LLM: moves it, improves its YouTube search, or removes it. At startup it re-queues topics still waiting (`reviewed_at IS NULL`) |
+| `study-writer` | `study/StudyGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after. For each video it first tries the captions with yt-dlp (`study/TranscriptFetcher`) and falls back to the description |
+| `topic-reviewer` | `topics/TopicReviewer` | Reviews each typed topic with the LLM: moves it, improves its YouTube search, or removes it. At startup it re-queues topics still waiting (`reviewed_at IS NULL`) and re-reviews ones placed by an older review version (`review_version` below `TopicReviewer.REVIEW_VERSION`); a re-review never removes a topic (see [ai-features.md](ai-features.md#re-reviews)) |
 
 ### YouTube quota
 

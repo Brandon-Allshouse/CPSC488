@@ -42,6 +42,13 @@ public class TopicFinder {
     private final AiTopicRepository repository;
     private final LoginRateLimiter perUser = new LoginRateLimiter(REQUESTS_PER_HOUR, Duration.ofHours(1));
     private final LoginRateLimiter perIp = new LoginRateLimiter(REQUESTS_PER_HOUR_PER_IP, Duration.ofHours(1));
+    // The daily limits on new topics are counted from the topics table, so a topic the review
+    // (or an admin) removed stops counting. Without these, typing names the review will remove
+    // would never run out, and each one costs a model review and a YouTube search. They're in
+    // memory, so a restart forgets them; the database counts still apply then.
+    private final LoginRateLimiter newPerUser = new LoginRateLimiter(LIMITS.perUserPerDay(), Duration.ofDays(1));
+    private final LoginRateLimiter newOverall = new LoginRateLimiter(LIMITS.perDay(), Duration.ofDays(1));
+    private static final String OVERALL = "all";
 
     public TopicFinder(AiTopicRepository repository) {
         this.repository = repository;
@@ -85,20 +92,47 @@ public class TopicFinder {
     }
 
     private Found create(long userId, String name, boolean allowTypos) {
-        AiTopicRepository.Result result = repository.add(userId, name, TopicParser.query(null, name),
-                catalog -> TopicMatcher.find(name, catalog, allowTypos),
-                catalog -> SubjectGuesser.guess(name, catalog), LIMITS);
+        String userKey = "user:" + userId;
+        // Taken up front so parallel adds can't all pass, and given back below if nothing was added.
+        if (!newPerUser.tryRecord(userKey)) {
+            throw userLimit();
+        }
+        if (!newOverall.tryRecord(OVERALL)) {
+            newPerUser.undoLast(userKey);
+            throw dailyLimit();
+        }
+        AiTopicRepository.Result result;
+        try {
+            result = repository.add(userId, name, TopicParser.query(null, name),
+                    catalog -> TopicMatcher.find(name, catalog, allowTypos),
+                    catalog -> SubjectGuesser.guess(name, catalog), LIMITS);
+        } catch (RuntimeException e) {
+            newPerUser.undoLast(userKey);
+            newOverall.undoLast(OVERALL);
+            throw e;
+        }
+        if (result.outcome() != AiTopicRepository.Outcome.ADDED) {
+            newPerUser.undoLast(userKey);
+            newOverall.undoLast(OVERALL);
+        }
         return switch (result.outcome()) {
             case ADDED -> new Found(result.topic(), true, false);
             // someone added it (or something close) a moment ago
             case EXISTS -> new Found(result.topic(), false, result.kind() == TopicMatcher.Kind.SIMILAR);
             case BANNED -> throw blocked();
-            case USER_LIMIT -> throw ApiException.tooManyRequests(
-                    "You've added " + LIMITS.perUserPerDay() + " new topics today. Try again tomorrow.");
-            case DAILY_LIMIT -> throw ApiException.tooManyRequests(
-                    "We've hit today's limit for new topics. Try again tomorrow.");
+            case USER_LIMIT -> throw userLimit();
+            case DAILY_LIMIT -> throw dailyLimit();
             case CATALOG_FULL, NO_SUBJECT -> throw ApiException.conflict("We can't add more topics right now.");
         };
+    }
+
+    private static ApiException userLimit() {
+        return ApiException.tooManyRequests(
+                "You've added " + LIMITS.perUserPerDay() + " new topics today. Try again tomorrow.");
+    }
+
+    private static ApiException dailyLimit() {
+        return ApiException.tooManyRequests("We've hit today's limit for new topics. Try again tomorrow.");
     }
 
     // The same message for the denylist and banned names, so it doesn't tell anyone which list

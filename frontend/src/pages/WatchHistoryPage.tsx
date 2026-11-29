@@ -41,6 +41,9 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
   const [loading, setLoading] = useState(user !== null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  // False until the history arrives, so a failed load isn't mistaken for an empty history.
+  const [loaded, setLoaded] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   function handleError(err: unknown, fallback: string) {
     if (err instanceof ApiError && err.status === 401) {
@@ -56,11 +59,14 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
       return;
     }
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     fetchWatchHistory()
       .then((history) => {
         if (!cancelled) {
           setVideos(history.videos);
           setLimit(history.limit);
+          setLoaded(true);
         }
       })
       .catch((err: unknown) => {
@@ -72,7 +78,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, retry]);
 
   async function removeVideo(youtubeId: string) {
     setError(null);
@@ -125,6 +131,16 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
           <Loader2 aria-hidden="true" className="size-4 animate-spin" />
           Loading your watch history…
         </p>
+      );
+    }
+    if (!loaded) {
+      return (
+        <div className="flex flex-col items-center gap-2 py-10 text-center">
+          <p className="text-sm text-muted-foreground">Your watch history didn't load.</p>
+          <Button size="sm" variant="outline" onClick={() => setRetry((value) => value + 1)}>
+            Try again
+          </Button>
+        </div>
       );
     }
     if (videos.length === 0) {

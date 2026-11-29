@@ -277,6 +277,21 @@ class MissedQuestionApiTest {
     }
 
     @Test
+    void oneUsersRefusedRetriesDontUseUpTheSharedIpLimit() {
+        // a class shares one IP, so one student hammering the button mustn't lock out the rest
+        signUpAndMiss();
+        for (int i = 0; i < MissedQuestionController.RETRIES_PER_IP_PER_MINUTE; i++) {
+            retry("{}");
+        }
+        assertEquals(429, retry(RIGHT).statusCode());
+        server.clearCookies();
+        server.send("POST", "/api/auth/register", REGISTER_OTHER);
+        assertEquals(200, firstAnswer(WRONG).statusCode());
+        assertEquals(200, retry(RIGHT).statusCode());
+        assertEquals(1, MissedQuestionRepositoryTest.clears());
+    }
+
+    @Test
     void retriesNeedJsonFromOurSite() {
         signUpAndMiss();
         HttpResponse<String> form = server.send(server.builder(RETRY)

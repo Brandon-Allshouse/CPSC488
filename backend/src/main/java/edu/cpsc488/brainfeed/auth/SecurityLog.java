@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.regex.Pattern;
 
 /**
  * Security event log (OWASP Top 10 A09, OWASP Logging Cheat Sheet). Records who did what, from
@@ -24,6 +25,11 @@ public final class SecurityLog {
     // attack. Past this many of the same failure per IP a minute, the rest aren't written.
     static final int REPEATS_PER_MINUTE = 60;
     private static volatile LoginRateLimiter repeats = newRepeatLimiter();
+
+    // \p{Cc} is every control character, not only the ASCII ones \p{Cntrl} covers: a header can
+    // carry U+0085 (NEL), which some log viewers start a new line on, and so do U+2028 and U+2029.
+    private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\"]");
+    private static final int MAX_FIELD = 200;
 
     private SecurityLog() {
     }
@@ -81,7 +87,12 @@ public final class SecurityLog {
         if (value == null) {
             return "-";
         }
-        String cleaned = value.replaceAll("[\\p{Cntrl}\"]", "_");
-        return cleaned.length() > 200 ? cleaned.substring(0, 200) : cleaned;
+        String cleaned = UNSAFE.matcher(value).replaceAll("_");
+        if (cleaned.length() <= MAX_FIELD) {
+            return cleaned;
+        }
+        // don't leave half an emoji at the end
+        int end = Character.isHighSurrogate(cleaned.charAt(MAX_FIELD - 1)) ? MAX_FIELD - 1 : MAX_FIELD;
+        return cleaned.substring(0, end);
     }
 }
