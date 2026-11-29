@@ -46,7 +46,8 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   copies that link. Copying needs https or localhost; otherwise the button says "Couldn't copy".
 - **Summary tiles** at the top of Watch history (videos watched, today, channels, top channel) and
   Your videos (saved, study notebook, playlists, liked) use the `StatTile` component. Watch history
-  is also grouped into Today, Yesterday, This week and Older.
+  is also grouped into Today, Yesterday, This week and Older. If the history fails to load, the
+  page says so with a "Try again" button instead of showing the empty state.
 - **Login page:** on screens 1024px and wider, a panel next to the form says what BrainFeed does
   (`ProductPitch.tsx`). It lists only features that exist, and its subject counts come from
   `/api/topics`, so they're always real. Add features to it as they ship, not before.
@@ -66,8 +67,10 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   Topics users added have a small sparkle next to their name. Picks made while typing are kept.
 - **Your videos** (Profile menu): tabs for Saved (the Study notebook, then playlists), Learning
   progress (signed-in users), Liked and Disliked. "Study notebook" in the Profile menu or the
-  sidebar opens the same page scrolled to the notebook. See [StudyNotebook.md](StudyNotebook.md)
-  for the notebook and [api.md](api.md#learning-progress) for the progress rules.
+  sidebar opens the same page scrolled to the notebook. The notebook searches titles, creators and
+  note text, filters by videos with or without a note, and downloads all notes as a text file; the
+  pencil opens a note (up to 2,000 characters, Ctrl+Enter saves, an unsaved draft asks before
+  closing). The progress rules are in [api.md](api.md#learning-progress).
 - **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
   videos, AI-added topics, recent admin actions with a CSV download, and the security log.
 - **Leaderboard:** the top 20 by quiz points, with a "This week" / "All time" toggle, your own

@@ -22,9 +22,11 @@ way as below. The comments in that file explain each constraint; this is the ove
 | `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
 | `user_interests` | Which topics each user follows | Guests' picks aren't stored | `TopicRepository`, `AiTopicRepository` |
 
-The seeded catalog is 20 subjects, 100 sub-subjects and the **Explore** subject (id 121), where a
-typed topic goes when its subject can't be guessed. Ids are written out in the migration so every
-database gets the same ones.
+The seeded catalog is 23 subjects, 114 sub-subjects and the **Explore** subject (id 121), where a
+typed topic goes when its subject can't be guessed. The first list has ids 1-121; Information
+Technology, AI and Data Science and the new sub-subjects (added 2026-11-28) start at 1,000,001,
+and Cybersecurity (id 37) and Machine Learning (id 38) were moved, keeping their ids. Ids are
+written out in the schema file so every database gets the same ones.
 
 ### Videos and feedback
 
@@ -54,7 +56,7 @@ database gets the same ones.
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `model` says which model wrote it. Deleted with the video | `StudyRepository` |
+| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
 | `quiz_attempts` | Signed-in users' first answers | `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `quiz_streaks` | Current streak per user | A `last_day` before yesterday means the streak has ended | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
@@ -73,8 +75,12 @@ AI topics themselves live in `topics` (`source = 'ai'`).
 |---|---|---|---|
 | `learning_progress` | Planned / in progress / completed per notebook video | Foreign key to `saved_videos`, so it goes when the video leaves the notebook. `completed_at` is set exactly when completed, and a review can't come before completion | `LearningProgressRepository` |
 
-Almost everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so deleting an
-account removes its data.
+Everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so deleting an account
+removes its data. The four places that only record who did something (`topics.created_by`,
+`banned_videos.banned_by`, `banned_topic_names.banned_by`, `admin_actions.admin_id`) are set to
+null instead, so the bans and the audit log stay. `SchemaTest` fails if a new reference to `users`
+does neither. There's no delete-account endpoint yet; to delete one by hand, `DELETE FROM users
+WHERE id = ...` in psql does all of this.
 
 ## Migrations
 
@@ -111,7 +117,9 @@ Other rules:
   deleting the parent row (banning a video, removing a topic) scans the whole child table while
   holding locks. The `youtube_id` and `topic_id` indexes were added on 2026-11-28 after measuring a
   seeded database (2k users, 20k videos, ~100k quiz answers): banning a video went from 21 to 5 ms,
-  removing an AI topic from 180 to 12 ms, and the admin topic list from 121 to 2 ms.
+  removing an AI topic from 180 to 12 ms, and the admin topic list from 121 to 2 ms. The ones on
+  `created_by`, `banned_by` and `admin_id` followed on 2026-11-29. `SchemaTest` fails if a foreign
+  key has no index.
 - Test a change with `docker compose run --rm backend-tests`. `SchemaTest` runs the file a second
   time on a database with data and checks nothing changed, and `DatabaseMigrationTest` checks that
   an older database catches up and keeps its data.

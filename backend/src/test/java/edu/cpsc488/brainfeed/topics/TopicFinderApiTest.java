@@ -195,6 +195,33 @@ class TopicFinderApiTest {
     }
 
     @Test
+    void topicsTheReviewRemovedStillCountTowardTheDailyLimit() {
+        // The database count only sees topics that still exist, so before this, adding names the
+        // review removes got a fresh model review and YouTube search every time.
+        AiTopicRepository repository = new AiTopicRepository(TestDatabase.get());
+        List<String> names = List.of("Knitting", "Sourdough", "Beekeeping", "Juggling", "Woodworking",
+                "Birdwatching", "Calligraphy Pens", "Skateboarding", "Gardening", "Fishing Knots");
+        for (String name : names) {
+            HttpResponse<String> response = add(name);
+            assertEquals(201, response.statusCode(), name);
+            repository.removeFlagged(server.json(response).get("topic").get("id").asInt(), "test removal");
+        }
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'ai'"));
+        assertEquals(429, add("One More Topic").statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'ai'"));
+    }
+
+    @Test
+    void refusedAddsDontUseUpTheLimit() {
+        // a banned name gets as far as the locked insert and is refused there
+        TestDatabase.exec("INSERT INTO banned_topic_names (name_lower, reason) VALUES ('black holes', 'test')");
+        for (int i = 0; i < TopicFinder.LIMITS.perUserPerDay() + 2; i++) {
+            assertEquals(409, add("Black Holes").statusCode());
+        }
+        assertEquals(201, add("Knitting").statusCode());
+    }
+
+    @Test
     void tooManyRequestsInAnHourAre429() {
         for (int i = 0; i < TopicFinder.REQUESTS_PER_HOUR; i++) {
             assertEquals(200, add("Math").statusCode());

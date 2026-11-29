@@ -179,6 +179,37 @@ class QuizApiTest {
     }
 
     @Test
+    void theLeaderboardIsRateLimitedPerIp() {
+        for (int i = 0; i < LeaderboardController.PER_IP_PER_MINUTE; i++) {
+            assertEquals(200, server.get("/api/leaderboard").statusCode());
+        }
+        HttpResponse<String> limited = server.get("/api/leaderboard");
+        assertEquals(429, limited.statusCode());
+        assertFalse(limited.body().contains("testuser"));
+    }
+
+    @Test
+    void lotsOfLeaderboardLoadsAtOnceCantGetPastTheLimit() throws Exception {
+        // before tryRecord a burst could all pass the check before any of them was counted
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                results.add(pool.submit(() -> server.get("/api/leaderboard").statusCode()));
+            }
+            int served = 0;
+            for (Future<Integer> result : results) {
+                if (result.get() == 200) {
+                    served++;
+                }
+            }
+            assertEquals(LeaderboardController.PER_IP_PER_MINUTE, served);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void theLeaderboardShowsPointsAndYourRank() {
         server.send("POST", "/api/auth/register", REGISTER);
         answer(RIGHT);

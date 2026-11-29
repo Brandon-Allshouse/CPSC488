@@ -29,6 +29,8 @@ final class TranscriptCleaner {
     // start, middle and end of a lesson instead of only its introduction.
     static final int PIECES = 6;
     static final String GAP = " ... ";
+    // Rolling captions repeat at most one caption line (about 15 words), so this is plenty.
+    static final int MAX_OVERLAP_WORDS = 50;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // [Music], [Applause], [Laughter], [ __ ] (YouTube's bleep)
@@ -116,11 +118,13 @@ final class TranscriptCleaner {
     }
 
     // "the cell makes energy" then "makes energy from glucose" becomes "from glucose". At least 2
-    // words, so a line that happens to start with the same word ("the") is kept whole.
+    // words, so a line that happens to start with the same word ("the") is kept whole. At most
+    // MAX_OVERLAP_WORDS: the check is quadratic, and an uploader's own caption file can put
+    // thousands of words in one line, which would hold the study worker for hours.
     private static String withoutOverlap(String previous, String line) {
         String[] before = previous.split(" ");
         String[] after = line.split(" ");
-        for (int words = Math.min(before.length, after.length); words >= 2; words--) {
+        for (int words = Math.min(MAX_OVERLAP_WORDS, Math.min(before.length, after.length)); words >= 2; words--) {
             boolean same = true;
             for (int i = 0; i < words && same; i++) {
                 same = before[before.length - words + i].equalsIgnoreCase(after[i]);

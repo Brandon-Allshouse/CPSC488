@@ -218,6 +218,35 @@ class YouTubeClientTest {
     }
 
     @Test
+    void badIdsNeverReachYouTube() throws Exception {
+        // checked before any request is built, so this runs without a network or a real key
+        YouTubeClient client = new YouTubeClient("test-key");
+        for (String bad : new String[] {null, "", "short", "dQw4w9WgXcQ&key=x", "../../videos", "dQw4w9WgXc "}) {
+            assertTrue(client.description(bad).isEmpty(), String.valueOf(bad));
+        }
+    }
+
+    @Test
+    void theKeyIsOnlyEverAQueryParameterOfGoogleApis() {
+        // a key with URL characters in it can't add parameters or change the host
+        String key = "k&q=x#/@evil.example";
+        for (String url : List.of(YouTubeClient.searchUrl("black holes", key),
+                YouTubeClient.videosUrl("dQw4w9WgXcQ", key),
+                YouTubeClient.durationsUrl(List.of("dQw4w9WgXcQ"), key))) {
+            assertTrue(url.startsWith("https://www.googleapis.com/youtube/v3/"), url);
+            assertTrue(url.endsWith("&key=k%26q%3Dx%23%2F%40evil.example"), url);
+            assertEquals("www.googleapis.com", java.net.URI.create(url).getHost());
+        }
+    }
+
+    @Test
+    void aTopicNameCantChangeTheSearchHostOrParameters() {
+        String url = YouTubeClient.searchUrl("x&key=stolen#@evil.example/", "test-key");
+        assertEquals("www.googleapis.com", java.net.URI.create(url).getHost());
+        assertTrue(url.contains("&q=x%26key%3Dstolen%23%40evil.example%2F&key=test-key"), url);
+    }
+
+    @Test
     void videosUrlOnlyAsksForTheDescription() {
         String url = YouTubeClient.videosUrl("dQw4w9WgXcQ", "test-key");
         assertTrue(url.startsWith("https://www.googleapis.com/youtube/v3/videos?part=snippet&id=dQw4w9WgXcQ"), url);

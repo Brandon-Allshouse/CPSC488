@@ -49,6 +49,15 @@ class CsvFileTest {
     }
 
     @Test
+    void formulasHiddenBehindSpacesOrALineBreakGetAnApostropheToo() {
+        // spreadsheets trim the spaces and then run what's left
+        assertEquals("\"'  =1+1\"", CsvFile.cell("  =1+1"));
+        assertEquals("\"' @SUM(A1)\"", CsvFile.cell(" @SUM(A1)"));
+        assertEquals("\"'\n=1+1\"", CsvFile.cell("\n=1+1"));
+        assertEquals("\"  plain\"", CsvFile.cell("  plain"));
+    }
+
+    @Test
     void formulaCharactersInTheMiddleAreLeftAlone() {
         assertEquals("\"a=b\"", CsvFile.cell("a=b"));
     }

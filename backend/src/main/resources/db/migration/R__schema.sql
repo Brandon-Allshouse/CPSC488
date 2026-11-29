@@ -414,6 +414,10 @@ CREATE TABLE IF NOT EXISTS banned_videos (
     banned_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Deleting an admin's account sets these to NULL (see user_video_feedback_youtube_id_idx for why
+-- every foreign key gets an index). Most rows have one, but the partial index skips the rest.
+CREATE INDEX IF NOT EXISTS banned_videos_banned_by_idx ON banned_videos (banned_by) WHERE banned_by IS NOT NULL;
+
 -- Every ban, unban and topic removal, so admins are accountable for what they do (OWASP Logging
 -- Cheat Sheet). Kept if the admin's account is deleted, with admin_id set to NULL.
 CREATE TABLE IF NOT EXISTS admin_actions (
@@ -428,6 +432,8 @@ CREATE TABLE IF NOT EXISTS admin_actions (
 );
 
 CREATE INDEX IF NOT EXISTS admin_actions_created_at_idx ON admin_actions (created_at DESC);
+-- for deleting an admin's account; removals by the AI review have no admin, so they're left out
+CREATE INDEX IF NOT EXISTS admin_actions_admin_id_idx ON admin_actions (admin_id) WHERE admin_id IS NOT NULL;
 
 
 -- =================================================================================================
@@ -575,6 +581,9 @@ CREATE TABLE IF NOT EXISTS quiz_streaks (
 CREATE INDEX IF NOT EXISTS topics_ai_created_idx ON topics (created_at) WHERE source = 'ai';
 -- the review queue, reloaded at startup
 CREATE INDEX IF NOT EXISTS topics_unreviewed_idx ON topics (id) WHERE source = 'ai' AND reviewed_at IS NULL;
+-- The 10-a-day limit counts one user's recent topics, and deleting a user sets created_by to NULL;
+-- both would read the whole table without this. Only typed topics have a creator, so it stays small.
+CREATE INDEX IF NOT EXISTS topics_created_by_idx ON topics (created_by, created_at) WHERE created_by IS NOT NULL;
 
 -- Names an admin removed, so the next person can't just ask the AI to add them again.
 CREATE TABLE IF NOT EXISTS banned_topic_names (
@@ -583,6 +592,9 @@ CREATE TABLE IF NOT EXISTS banned_topic_names (
     banned_by  BIGINT      REFERENCES users (id) ON DELETE SET NULL,
     banned_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- for deleting an admin's account (names the AI review blocked have no admin)
+CREATE INDEX IF NOT EXISTS banned_topic_names_banned_by_idx ON banned_topic_names (banned_by) WHERE banned_by IS NOT NULL;
 
 
 -- =================================================================================================

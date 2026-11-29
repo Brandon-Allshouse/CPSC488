@@ -33,8 +33,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   you pressed play on
 - A new shuffle of your feed every visit, plus "Explore more subjects" suggestions you can add in
   one click
-- A short summary and a 2-question quiz under every video, written by a free AI model that runs on
-  your own laptop (no API key, no cost)
+- A short summary and a 2-question quiz under every video, written from the video's captions (or its
+  description when there are none) by a free AI model that runs on your own laptop (no API key, no cost)
 - Quiz scoring and a leaderboard: 10 points for each question you get right the first time, a daily
   streak, and a weekly and all-time top 20 with your own rank (signed-in users; guests can still
   check their answers)
@@ -54,7 +54,7 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 
 - **Backend:** Java 25, using Javalin 7, built with Maven, tested with JUnit
 - **Frontend:** React 19 + TypeScript, built with Vite (Node 24), styled with Tailwind CSS 4 and shadcn/ui components, tested with Vitest
-- **Database:** PostgreSQL 18. The schema is managed by Flyway migrations in `backend/src/main/resources/db/migration`
+- **Database:** PostgreSQL 18. The schema is one Flyway file, `backend/src/main/resources/db/migration/R__schema.sql`
 - **Local development:** Docker Compose runs all of the above, so the only tools you need are Docker Desktop and Git
 - **External services:** YouTube Data API
 - **LLM:** [Ollama](https://ollama.com) running the free, open `gemma4:e4b` model (Apache 2.0) in its
@@ -76,7 +76,7 @@ frontend code going through `/api`.
 ```
 backend/                      Java backend (Maven project; Dockerfile builds and runs it)
   src/main/java/edu/cpsc488/brainfeed/   App.java plus one package per area (auth, feed, study, topics, ...)
-  src/main/resources/db/migration/       database schema (Flyway SQL files)
+  src/main/resources/db/migration/       database schema (R__schema.sql, the only schema file)
   src/test/java/                         JUnit tests, in the same package as the class they test
 frontend/                     React app (Vite project)
   src/pages/                    one component per screen (LoginPage, FeedPage, YourVideosPage, ...)
@@ -107,7 +107,6 @@ What each backend package owns, and how a request moves through them, is in
 | [docs/frontend.md](docs/frontend.md) | How each screen behaves, adding a page or component |
 | [docs/ai-features.md](docs/ai-features.md) | The local LLM: summaries, quizzes, topic review, prompt safety |
 | [docs/adding-a-feature.md](docs/adding-a-feature.md) | A checklist for building a feature end to end |
-| [docs/StudyNotebook.md](docs/StudyNotebook.md) | The Study notebook feature and its manual test steps |
 | [SECURITY.md](SECURITY.md) | Security requirements, how each is met, known gaps |
 
 ## Running locally
@@ -193,7 +192,7 @@ To stop, press `Ctrl+C` in that window. Your database is kept for next time.
 |---|---|
 | Frontend code (`frontend/src`) | Nothing. Save the file and the browser updates. |
 | Backend code (`backend/src`) | `Ctrl+C`, then `docker compose up --build` again. Only the backend rebuilds, usually in under a minute. |
-| Database schema | Add a new `V<n>__description.sql` file in `backend/src/main/resources/db/migration`, then restart as for backend code. Never edit an existing one (see "Database migrations" below). |
+| Database schema | Edit `backend/src/main/resources/db/migration/R__schema.sql` (never add a new file), then restart as for backend code. Every statement must be safe to run twice (see "Database migrations" below). |
 | Java library needed | Add it to `backend/pom.xml`, then restart as for backend code. |
 | npm package needed | With the app running: `docker compose exec frontend npm install <package>`. This updates `package.json` and `package-lock.json`; commit both. Don't run `npm install` directly on Windows while using Docker. |
 | `.env` values | `Ctrl+C`, then `docker compose up` again. |
@@ -365,7 +364,7 @@ git pull
 docker compose up --build
 ```
 
-Rebuilding after a pull picks up any new database migrations and dependency changes.
+Rebuilding after a pull picks up schema and dependency changes.
 
 ### 2. Make a branch for your change
 
@@ -578,13 +577,14 @@ Nothing above is locked in. It's just where things stand right now.
 
 Accounts are in place: sign up, log in, log out, and guest mode, with the backend, database and
 security baseline set up. Users (and guests) pick interests and get a scrolling feed of short
-educational YouTube videos for those topics. The seeded catalog has 20 subjects and 100
+educational YouTube videos for those topics. The seeded catalog has 23 subjects and 114
 sub-subjects (plus an Explore subject for typed topics), so users can pick all of Math or just
 Algebra 2. Up/down buttons on the feed page scroll one video at a time.
 
 Signed-in users can like and dislike videos, save them to playlists and a study notebook, track
 their learning progress on notebook videos, and see their watch history. Each video's "Video Summary" box has a short summary and a 2-question quiz,
-written by a free model running in Ollama the first time someone asks for it. Answers are checked
+written from the video's captions or description by a free model running in Ollama the first time
+someone asks for it. Answers are checked
 on the server; signed-in users earn points and a daily streak and show up on the leaderboard. Signed-in users can also type any
 topic on the interests page and get it in about a second, new ones included; an AI reviews new
 topics afterwards and admins can remove them.

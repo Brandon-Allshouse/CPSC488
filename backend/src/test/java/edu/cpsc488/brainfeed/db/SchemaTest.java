@@ -109,6 +109,49 @@ class SchemaTest {
         assertTrue(TestDatabase.number("SELECT last_value FROM topics_id_seq") < 1000000);
     }
 
+    @Test
+    void everyForeignKeyHasAnIndex() {
+        // Without one, deleting the parent row (a user, a video, a topic) scans the whole child table
+        // while holding locks. An index counts if its first columns are the foreign key's columns.
+        assertEquals("", TestDatabase.text("""
+                SELECT coalesce(string_agg(c.conname, ', ' ORDER BY c.conname), '') FROM pg_constraint c
+                WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace
+                  AND NOT EXISTS (
+                      SELECT 1 FROM pg_index i, LATERAL (SELECT (string_to_array(i.indkey::text, ' ')::smallint[])
+                                                               [1:cardinality(c.conkey)] AS lead) k
+                      WHERE i.indrelid = c.conrelid AND k.lead @> c.conkey AND k.lead <@ c.conkey)
+                """), "foreign keys with no index");
+    }
+
+    @Test
+    void everyReferenceToAUserGoesAwayWithTheAccount() {
+        // Deleting a user must delete their rows (CASCADE) or forget who did it (SET NULL), never
+        // fail because something still points at them. 'c' is CASCADE and 'n' is SET NULL.
+        assertEquals("", TestDatabase.text("""
+                SELECT coalesce(string_agg(conname, ', ' ORDER BY conname), '') FROM pg_constraint
+                WHERE contype = 'f' AND confrelid = 'users'::regclass AND confdeltype NOT IN ('c', 'n')
+                """), "foreign keys to users that would block deleting an account");
+    }
+
+    @Test
+    void deletingAnAdminKeepsTheirActionsButNotTheirName() {
+        TestDatabase.reset();
+        long admin = TestDatabase.addUser("testadmin");
+        TestDatabase.makeAdmin(admin);
+        TestDatabase.exec("INSERT INTO banned_videos (youtube_id, reason, banned_by) VALUES ('video000001', 'spam', ?)", admin);
+        TestDatabase.exec("INSERT INTO banned_topic_names (name_lower, reason, banned_by) VALUES ('fake topic', 'spam', ?)", admin);
+        TestDatabase.exec("INSERT INTO admin_actions (admin_id, action, target, reason) VALUES (?, 'ban_video', 'video000001', 'spam')", admin);
+        TestDatabase.exec("INSERT INTO topics (name, search_query, source, created_by) VALUES ('Black Holes', 'black holes explained', 'ai', ?)", admin);
+
+        TestDatabase.exec("DELETE FROM users WHERE id = ?", admin);
+
+        // the bans and the audit log stay, so an account deletion can't undo or hide them
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM banned_videos WHERE banned_by IS NULL"));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM banned_topic_names WHERE banned_by IS NULL"));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM admin_actions WHERE admin_id IS NULL"));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topics WHERE name = 'Black Holes' AND created_by IS NULL"));
+    }
+
     private static String children(String subject) {
         return TestDatabase.text("SELECT string_agg(t.name, ',' ORDER BY t.id) FROM topics t JOIN topics s ON s.id = t.parent_id "
                 + "WHERE s.name = ? AND t.source = 'seeded'", subject);

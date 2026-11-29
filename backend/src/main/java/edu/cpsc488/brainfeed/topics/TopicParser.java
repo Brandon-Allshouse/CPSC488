@@ -65,13 +65,24 @@ final class TopicParser {
         // Optional: an empty string (or leaving it out) means "straight under the subject".
         String subSubject = name(root.get("subSubject"), MAX_NAME);
         String text = UntrustedText.field(root.get("searchQuery"), MAX_QUERY);
-        String query = text != null && QUERY.matcher(text).matches() ? text : null;
+        String query = isQuery(text) ? text : null;
         return Optional.of(new Review(root.get("harmful").booleanValue(), subject, subSubject, query));
     }
 
-    /** True if the model may make a new subject with this name: a broad field, not a sentence. */
+    /**
+     * True if the model may make a new subject with this name: a broad field, not a sentence.
+     * Everyone sees it, so it has to pass the same rules as a name a person types (no / : ( ) ,),
+     * or a prompt injection could make a subject called "http://evil.example".
+     */
     static boolean isNewSubjectName(String name) {
-        return name.length() <= MAX_SUBJECT && name.split(" ").length <= MAX_SUBJECT_WORDS;
+        return name.length() <= MAX_SUBJECT && name.split(" ").length <= MAX_SUBJECT_WORDS
+                && TopicNames.check(name).ok();
+    }
+
+    // The query fills the feed with YouTube results for everyone following the topic, so a
+    // model talked into "sexy biology" is refused like a typed name would be.
+    private static boolean isQuery(String text) {
+        return text != null && QUERY.matcher(text).matches() && !TopicDenylist.blocks(text);
     }
 
     /** A cleaned topic or subject name, or null if it doesn't fit the format. */
@@ -83,7 +94,7 @@ final class TopicParser {
     /** The given search, or "<name> explained" if it's unusable (null included). */
     static String query(JsonNode node, String name) {
         String text = UntrustedText.field(node, MAX_QUERY);
-        if (text != null && QUERY.matcher(text).matches()) {
+        if (isQuery(text)) {
             return text;
         }
         String fallback = name + " explained";

@@ -10,9 +10,9 @@ import java.util.List;
 /**
  * Writes rows of text to a CSV file that Excel and Google Sheets open safely.
  *
- * <p>Cells are quoted per RFC 4180. A cell starting with = + - @ or a tab/carriage return gets a
- * leading apostrophe, because spreadsheet apps would otherwise run it as a formula. That is the
- * "CSV injection" attack in OWASP's cheat sheet: a reason like {@code =HYPERLINK(...)} typed into
+ * <p>Cells are quoted per RFC 4180. A cell starting with = + - @ (also after spaces) or a tab or
+ * line break gets a leading apostrophe, because spreadsheet apps would otherwise run it as a
+ * formula. That is the "CSV injection" attack in OWASP's cheat sheet: a reason like {@code =HYPERLINK(...)} typed into
  * the admin page could run on whoever opens the export.
  */
 public final class CsvFile {
@@ -27,7 +27,11 @@ public final class CsvFile {
         }
         String safe = value;
         char first = safe.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+        // Spreadsheets also run " =1+1" as a formula once they trim the spaces, so look past them
+        // (same rule as LearningProgressCsv).
+        String leading = safe.stripLeading();
+        boolean formula = !leading.isEmpty() && "=+-@".indexOf(leading.charAt(0)) >= 0;
+        if (formula || first == '\t' || first == '\r' || first == '\n') {
             safe = "'" + safe;
         }
         return '"' + safe.replace("\"", "\"\"") + '"';

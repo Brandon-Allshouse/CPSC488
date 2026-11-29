@@ -52,12 +52,10 @@ public class LeaderboardController {
     }
 
     private void handleGet(Context ctx) {
-        String ipKey = "ip:" + ctx.ip();
-        if (perIp.isLimited(ipKey)) {
+        if (!perIp.tryRecord("ip:" + ctx.ip())) {
             SecurityLog.failure("leaderboard_rate_limited", ctx, null, "too many leaderboard requests");
             throw ApiException.tooManyRequests("Too many requests. Wait a minute and try again.");
         }
-        perIp.record(ipKey);
 
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);

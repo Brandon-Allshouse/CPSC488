@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -284,12 +285,17 @@ public class App {
         return generator;
     }
 
-    /** Strict JSON: bodies with fields we don't expect are rejected instead of silently ignored. */
+    /**
+     * Strict JSON: bodies with fields we don't expect are rejected instead of silently ignored, and
+     * so are bodies naming a field twice, like {"choice":0,"choice":3}, where which one counts
+     * would depend on the parser (OWASP ASVS 5.1.1, parameter pollution).
+     */
     static ObjectMapper jsonMapper() {
         return new ObjectMapper()
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     }
 
     /**

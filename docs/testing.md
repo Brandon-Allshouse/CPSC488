@@ -22,6 +22,14 @@ docker compose run --rm backend-tests mvn -B clean test -Dtest=FeedControllerTes
 docker compose run --rm backend-tests mvn -B clean test "-Dtest=*RepositoryTest"
 ```
 
+After editing `R__schema.sql`, the quick check is the three schema tests (safe to run twice, an old
+database catching up, seeds moving in place; also every foreign key has an index and nothing blocks
+deleting a user):
+
+```powershell
+docker compose run --rm backend-tests mvn -B clean test "-Dtest=SchemaTest,DatabaseMigrationTest,SeedUpgradeTest"
+```
+
 ### One frontend test
 
 ```powershell

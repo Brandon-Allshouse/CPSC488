@@ -134,9 +134,10 @@ describe('LoginPage', () => {
   it('SHOW button reveals the password', () => {
     const password = screen.getByLabelText('Password') as HTMLInputElement;
     expect(password.type).toBe('password');
-    fireEvent.click(screen.getByRole('button', { name: 'SHOW' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
     expect(password.type).toBe('text');
-    expect(screen.getByRole('button', { name: 'HIDE' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(password.type).toBe('password');
   });
 
   it('continue as guest calls onGuest', () => {

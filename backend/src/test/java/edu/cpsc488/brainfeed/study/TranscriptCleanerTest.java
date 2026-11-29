@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // The fixtures in src/test/resources/transcripts are shaped like real yt-dlp json3 files.
@@ -96,6 +98,16 @@ class TranscriptCleanerTest {
         }
         String text = TranscriptCleaner.fromJson3(json.append("]}").toString()).orElseThrow();
         assertTrue(text.length() <= TranscriptCleaner.MAX_RAW_CHARS + 100);
+    }
+
+    @Test
+    void twoHugeLinesThatNearlyMatchDontHangTheWorker() {
+        // Before the overlap cap this took hours: every overlap length was compared word by word.
+        String first = "a ".repeat(200_000) + "b";
+        String second = "a ".repeat(200_000) + "c";
+        List<String> lines = new ArrayList<>(List.of(first));
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> TranscriptCleaner.addWithoutRepeats(lines, second));
+        assertEquals(2, lines.size());
     }
 
     @Test

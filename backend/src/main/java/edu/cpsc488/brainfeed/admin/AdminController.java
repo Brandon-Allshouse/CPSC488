@@ -232,10 +232,16 @@ public class AdminController {
         if (trimmed.isEmpty()) {
             throw ApiException.badRequest("Please give a reason.");
         }
-        if (trimmed.length() > MAX_REASON || trimmed.chars().anyMatch(Character::isISOControl)) {
+        if (trimmed.length() > MAX_REASON || trimmed.chars().anyMatch(AdminController::breaksTheLine)) {
             throw ApiException.badRequest("Reason must be at most " + MAX_REASON + " characters on one line.");
         }
         return trimmed;
+    }
+
+    // Control characters, plus U+2028 and U+2029, which aren't control characters but still start
+    // a new line on the admin page and in the CSV export.
+    private static boolean breaksTheLine(int c) {
+        return Character.isISOControl(c) || c == ' ' || c == ' ';
     }
 
     static int parseTopicId(String id) {

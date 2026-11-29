@@ -238,6 +238,18 @@ describe('VideoCard', () => {
     expect(videoCardId('a"b c')).toBe('video-a%22b%20c');
   });
 
+  it('keeps every YouTube URL on YouTube even if a bad id gets through', () => {
+    // can't happen with the backend's id check, but a weird id must not change the path or host
+    const { container } = renderVideoCard({ ...video, youtubeId: '../x?y=1#' });
+    const encoded = '..%2Fx%3Fy%3D1%23';
+    expect(container.querySelector('img')!.getAttribute('src')).toBe(`https://i.ytimg.com/vi/${encoded}/hqdefault.jpg`);
+    expect(screen.getByRole('link', { name: 'Watch on YouTube (opens in a new tab)' }).getAttribute('href'))
+      .toBe(`https://www.youtube.com/watch?v=${encoded}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Play: How Plants Grow' }));
+    expect(container.querySelector('iframe')!.getAttribute('src'))
+      .toBe(`https://www.youtube-nocookie.com/embed/${encoded}?autoplay=1&rel=0`);
+  });
+
   it('outlines the card only while highlighted', () => {
     const { container, rerender } = renderVideoCard();
     const article = container.querySelector('article')!;

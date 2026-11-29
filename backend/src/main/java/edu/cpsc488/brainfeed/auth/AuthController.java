@@ -79,14 +79,13 @@ public class AuthController {
     }
 
     private void handleRegister(Context ctx) {
-        String ipKey = "ip:" + ctx.ip();
-        if (registrations.isLimited(ipKey)) {
+        // Counted before validation on purpose: invalid attempts still cost us work (breach check,
+        // hashing) and can still be used to probe which emails are taken. Checked and counted in
+        // one step, so a burst of parallel sign-ups can't all get in before the first is counted.
+        if (!registrations.tryRecord("ip:" + ctx.ip())) {
             SecurityLog.failure("register", ctx, null, "rate limited");
             throw ApiException.tooManyRequests("Too many sign-up attempts. Please try again later.");
         }
-        // Counted before validation on purpose: invalid attempts still cost us work (breach check,
-        // hashing) and can still be used to probe which emails are taken.
-        registrations.record(ipKey);
 
         RegisterRequest req = RequestBodies.parse(ctx, RegisterRequest.class);
         String email = normalizeEmail(req.email());

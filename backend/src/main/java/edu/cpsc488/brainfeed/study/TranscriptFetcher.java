@@ -165,10 +165,13 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         return command;
     }
 
-    // No config files, cache, cookies or account: every run starts the same. --no-warnings keeps
-    // the output small; failures are told apart by exit code and a few known phrases.
+    // No config files, cache, cookies or account: every run starts the same. No plugins and no
+    // remote components, so the only code yt-dlp runs is the release we checked at build time.
+    // --no-warnings keeps the output small; failures are told apart by exit code and a few known
+    // phrases.
     private List<String> baseCommand() {
-        return new ArrayList<>(List.of(binary.toString(), "--ignore-config", "--no-cache-dir", "--no-warnings",
+        return new ArrayList<>(List.of(binary.toString(), "--ignore-config", "--no-cache-dir",
+                "--no-plugin-dirs", "--no-remote-components", "--no-warnings",
                 "--no-progress", "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1"));
     }
 

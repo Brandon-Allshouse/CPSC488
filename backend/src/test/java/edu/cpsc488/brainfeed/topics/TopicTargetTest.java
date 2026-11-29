@@ -69,5 +69,7 @@ class TopicTargetTest {
     void aNewSubjectOnlyIfItsABroadFieldName() {
         assertEquals(new AiTopicRepository.Target.NewSubject("Gardening"), target("Gardening", null));
         assertEquals(new AiTopicRepository.Target.Stay(), target("The Study Of Many Things", null));
+        // a model talked into making a link-looking subject leaves the topic where it is
+        assertEquals(new AiTopicRepository.Target.Stay(), target("http://evil.example", null));
     }
 }

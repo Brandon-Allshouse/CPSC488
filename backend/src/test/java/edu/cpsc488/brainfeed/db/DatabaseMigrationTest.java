@@ -29,10 +29,13 @@ class DatabaseMigrationTest {
         Database.migrate(oldDatabase);
 
         // Turn it into what a database from the old V1__schema.sql looked like: no missed-questions
-        // table, the old leaderboard index, and a history of versioned files we no longer have.
+        // table, the old leaderboard index, none of the later foreign key indexes, and a history of
+        // versioned files we no longer have.
         TestDatabase.exec("DROP TABLE " + SCHEMA + ".missed_question_clears");
         TestDatabase.exec("DROP INDEX " + SCHEMA + ".quiz_attempts_scores_idx");
         TestDatabase.exec("CREATE INDEX quiz_attempts_answered_at_idx ON " + SCHEMA + ".quiz_attempts (answered_at)");
+        TestDatabase.exec("DROP INDEX " + SCHEMA + ".topics_created_by_idx, " + SCHEMA + ".admin_actions_admin_id_idx, "
+                + SCHEMA + ".banned_videos_banned_by_idx, " + SCHEMA + ".banned_topic_names_banned_by_idx");
         TestDatabase.exec("DELETE FROM " + SCHEMA + ".flyway_schema_history");
         TestDatabase.exec("INSERT INTO " + SCHEMA + ".flyway_schema_history"
                 + " (installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)"
@@ -62,6 +65,9 @@ class DatabaseMigrationTest {
         assertEquals(1, count("SELECT count(*) FROM pg_tables WHERE schemaname = '{s}' AND tablename = 'missed_question_clears'"));
         assertEquals(1, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_scores_idx'"));
         assertEquals(0, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_answered_at_idx'"));
+        // the foreign key indexes added 2026-11-29 reach databases that already have the tables
+        assertEquals(4, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname IN "
+                + "('topics_created_by_idx', 'admin_actions_admin_id_idx', 'banned_videos_banned_by_idx', 'banned_topic_names_banned_by_idx')"));
         assertEquals(1, count("SELECT count(*) FROM {s}.flyway_schema_history WHERE script = 'R__schema.sql' AND success"));
     }
 

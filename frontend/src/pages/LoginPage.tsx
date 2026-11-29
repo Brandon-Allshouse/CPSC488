@@ -138,7 +138,8 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
               type="button"
               className="password-toggle absolute inset-y-1 right-1 cursor-pointer rounded px-2.5 text-xs font-semibold tracking-wider text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground"
               onClick={() => setShowPassword((s) => !s)}
-              aria-pressed={showPassword}
+              // A name that says what it does, not just "SHOW". The name changes, so no aria-pressed too.
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
               aria-controls="password"
             >
               {showPassword ? 'HIDE' : 'SHOW'}

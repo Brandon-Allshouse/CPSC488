@@ -3,6 +3,12 @@ package edu.cpsc488.brainfeed.auth;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,6 +29,68 @@ class LoginRateLimiterTest {
 
         // someone else shouldn't get locked out because of this one
         assertFalse(limiter.isLimited("email:other@sru.edu"));
+    }
+
+    @Test
+    void tryRecordCountsUntilTheLimitThenRefusesWithoutCounting() {
+        LoginRateLimiter limiter = new LoginRateLimiter(2, Duration.ofMinutes(1));
+        assertTrue(limiter.tryRecord("ip:203.0.113.7"));
+        assertTrue(limiter.tryRecord("ip:203.0.113.7"));
+        assertFalse(limiter.tryRecord("ip:203.0.113.7"));
+        assertTrue(limiter.isLimited("ip:203.0.113.7"));
+        // the refused one wasn't counted, so giving one back frees exactly one attempt
+        limiter.undoLast("ip:203.0.113.7");
+        assertTrue(limiter.tryRecord("ip:203.0.113.7"));
+        assertFalse(limiter.tryRecord("ip:203.0.113.7"));
+        assertTrue(limiter.tryRecord("ip:203.0.113.8"));
+    }
+
+    @Test
+    void tryRecordWithNoAttemptsAllowedLeavesNothingBehind() {
+        LoginRateLimiter limiter = new LoginRateLimiter(0, Duration.ofMinutes(1));
+        assertFalse(limiter.tryRecord("testuser"));
+        assertEquals(0, limiter.trackedKeys());
+    }
+
+    @Test
+    void manyTryRecordsAtOnceNeverGoOverTheLimit() throws Exception {
+        LoginRateLimiter limiter = new LoginRateLimiter(20, Duration.ofMinutes(1));
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return limiter.tryRecord("ip:203.0.113.7");
+                }));
+            }
+            start.countDown();
+            int allowed = 0;
+            for (Future<Boolean> result : results) {
+                if (result.get()) {
+                    allowed++;
+                }
+            }
+            assertEquals(20, allowed);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void undoLastTakesBackOneAttemptAndForgetsAnEmptyKey() {
+        LoginRateLimiter limiter = new LoginRateLimiter(2, Duration.ofMinutes(1));
+        limiter.record("testuser");
+        limiter.record("testuser");
+        assertTrue(limiter.isLimited("testuser"));
+        limiter.undoLast("testuser");
+        assertFalse(limiter.isLimited("testuser"));
+        limiter.undoLast("testuser");
+        assertEquals(0, limiter.trackedKeys());
+        // a key that was never seen is fine too
+        limiter.undoLast("nobody");
+        assertEquals(0, limiter.trackedKeys());
     }
 
     @Test
