@@ -167,7 +167,7 @@ request. The model reviews each new topic afterwards on its own thread (`TopicRe
 | Prompt injection in the review (LLM01) | The topic name (already validated as above) and the subject list are cleaned with `UntrustedText.forPrompt` and kept inside `<topic>` and `<subjects>` tags in the user message; our rules are in the system message, which says never to follow instructions inside the topic. The model has no tools, secrets or user data. The worst a successful injection can do is choose a subject or search query, which are checked next |
 | Review output is untrusted (LLM05) | Schema-constrained JSON, then `TopicParser`: `harmful` must be a real boolean (anything else and the reply is discarded, then retried once); a subject must be 1-3 words and 1-30 characters of the allowed characters, pass the denylist and not be banned; a search query must match the query format and be at most 80 characters. Anything unusable leaves the topic where it is. The review can only move a topic to a subject (existing, new within the 40-subject cap, or the topic itself when it's a broad field); it can never touch seeded topics |
 | Harmful topics are removed automatically | When the review flags a topic, `AiTopicRepository.removeFlagged` deletes it (and its videos and interests), adds the name to `banned_topic_names`, and logs `remove_topic` in `admin_actions` with no admin, all in one transaction, the same way an admin removal works. A `topic_flagged` line goes to the `security` log with the account that added it. Admins can still remove anything the review missed |
-| Reviews survive restarts | Topics waiting for review have `reviewed_at IS NULL` (`V1__schema.sql`), and the backend queues them again at startup, so a restart or an Ollama outage delays moderation instead of skipping it |
+| Reviews survive restarts | Topics waiting for review have `reviewed_at IS NULL` (`R__schema.sql`), and the backend queues them again at startup, so a restart or an Ollama outage delays moderation instead of skipping it |
 | Who added what stays private | `created_by` is only shown to admins (`/api/admin/topics`). `/api/topics` only says `ai: true` |
 
 ### Admin access and bans (OWASP Top 10 A01, ASVS V4)
@@ -236,7 +236,8 @@ to you (the full walkthrough is [docs/adding-a-feature.md](docs/adding-a-feature
   also check that it belongs to *that* user, not just that someone is logged in. Add every new
   `/api/me` or `/api/admin` route to `AccessControlTest`.
 - **New tables:** use `?` placeholders for every value, validate input in the backend, and add
-  `CHECK` constraints in the migration as a backstop.
+  `CHECK` constraints in `R__schema.sql` as a backstop (written to be safe to run twice, see
+  docs/database.md).
 - **LLM prompts:** never put user data or secrets in a prompt, keep untrusted text out of the
   system message, and run anything the model writes through checks like `StudyParser` before
   saving or showing it.

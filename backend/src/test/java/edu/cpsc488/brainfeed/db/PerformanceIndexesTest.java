@@ -5,7 +5,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-// V3__performance_indexes.sql: the indexes are there, and deletes still cascade the same way.
+// The performance indexes in R__schema.sql exist, the ones it replaced are gone, and deletes still
+// cascade the same way.
 class PerformanceIndexesTest {
 
     @BeforeEach

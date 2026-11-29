@@ -209,24 +209,17 @@ docker compose down -v               # ERASES the local database and cached pack
 
 ### Database migrations
 
-The schema and the seeded topics start from `backend/src/main/resources/db/migration/V1__schema.sql`,
-and Flyway applies it (and any newer files) when the backend starts. New changes go in a new file
-(`V2__description.sql`, `V3__...`); never edit a migration after it's merged. The details, and
-what every table is for, are in [docs/database.md](docs/database.md#migrations).
+The whole schema and the seeded topics are in one file,
+`backend/src/main/resources/db/migration/R__schema.sql`, and it stays the only one. To change the
+schema, edit that file. Flyway runs it again on backend startup whenever it changes, on new and
+existing databases, so nobody has to reset anything and data is kept. Because it re-runs, every
+statement has to be safe to run twice (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`,
+seeds with `ON CONFLICT DO NOTHING`); the file's header and
+[docs/database.md](docs/database.md#migrations) show how, and `SchemaTest` checks it.
 
-**If the backend says your database was made with the old migration files** (the 16 files that
-were merged into `V1__schema.sql` on 2026-11-28), reset it once. This deletes your local
-accounts, saved videos and so on:
-
-```powershell
-docker compose down
-docker volume rm brainfeed_brainfeed-pgdata
-docker compose up --build
-```
-
-`docker compose down -v` works too, but it also deletes the downloaded LLM model and other caches.
-If you run the backend from an IDE, also delete `backend/target` once (or run `mvn clean`), or
-Flyway finds an old copy of a deleted file there.
+Databases made with the old versioned files (`V1__...` and so on, before 2026-11-28) catch up on
+their own the next time the backend starts. If you run the backend from an IDE, delete
+`backend/target` once (or run `mvn clean`), so an old copy of a deleted file isn't picked up.
 
 ### Tests and checks
 
@@ -296,8 +289,7 @@ and even-numbered Node versions. The versions in between only get about six mont
 | Backend: `DB_PASSWORD is not set` or `PASSWORD_PEPPER ...` | That value in `.env` is blank or invalid. Generate one as in step 1. |
 | Backend: `password authentication failed for user "..."` | `DB_PASSWORD` changed after the database was created. Reset the local database: `docker compose down -v`, then `docker compose up --build`. This erases local data. |
 | Database starts empty after pulling the PostgreSQL 18 upgrade | Expected: Postgres can't read data files from an older major version, so the database moved to a new volume and starts fresh. Sign up again. To free the old volume's disk space: `docker volume rm brainfeed_brainfeed-data`. |
-| Backend: `Your database was made with the old migration files` | Your database is from before the migrations were merged on 2026-11-28. Reset it once, as in "Database migrations". |
-| Backend: Flyway `Validate failed: Migration checksum mismatch` | A migration file changed after it ran on your database. Reset with `docker compose down -v`. Never edit a migration others have run; add a new one. |
+| Backend: Flyway error while running `R__schema.sql` (e.g. `relation ... already exists`) | A statement in the schema file isn't safe to run twice. Fix it as in [docs/database.md](docs/database.md#migrations) (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`); `docker compose run --rm backend-tests` catches this before you push. |
 | `port is already allocated` (5432, 7070 or 5173) | Something else is using that port. For 5432 it's usually a separately installed PostgreSQL: stop it in the Services app (`postgresql-x64-…`). For 7070/5173, close any backend or `npm run dev` you started outside Docker. |
 | Login page shows `Request failed (500)`, and frontend logs show `ECONNREFUSED` | The backend isn't running or crashed. Look for the error in the `backend-1` lines, or run `docker compose logs backend`. |
 | The page says `Couldn't reach BrainFeed. Check your connection and try again.` | The browser got no answer at all, so the frontend container itself is down (or you're offline). Run `docker compose up` and refresh. |
@@ -576,7 +568,7 @@ This is a class project, so scope is going to move around as we go. Rough direct
 5. **Later:** web scraping for learning material beyond YouTube (sources to be decided)
 6. **Done:** add any topic. Users type a topic and get it in about a second; the LLM then
    reviews it in the background (better subject and search, harmful ones removed), so any subject
-   can be covered. The list seeded in `V1__schema.sql` is now the starting catalog. **Maybe
+   can be covered. The list seeded in `R__schema.sql` is now the starting catalog. **Maybe
    next:** deeper levels (Math → Algebra 2 → Quadratics), which would need a recursive feed query
 7. **Maybe:** TikTok/Instagram as additional content sources, if time allows
 

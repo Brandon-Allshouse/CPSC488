@@ -17,7 +17,7 @@ import java.util.function.Function;
  * from the session cookie. App.java's CSRF, JSON and size checks apply as usual.
  */
 public class StudyNoteController {
-    // Same limit as study_notes_length in V1__schema.sql and lib/studyNotebook.ts. Even with every
+    // Same limit as study_notes_length in R__schema.sql and lib/studyNotebook.ts. Even with every
     // character JSON-escaped, a full note fits App.java's 16 KB request limit.
     static final int MAX_NOTE_LENGTH = 2000;
     private final StudyNoteRepository notes;

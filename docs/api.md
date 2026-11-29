@@ -48,8 +48,8 @@ Topics come in two levels. A subject (Math) has `parentId: null`; a sub-subject 
 subject's id. Asking for a subject's id in `/api/feed` or saving it as an interest includes all
 of its sub-subjects. The list comes back with subjects first (A to Z), then sub-subjects in the
 order they're usually learned. `ai` is true for topics a user added by typing them (see
-"Topic finder API"). To add a seeded topic, insert a row in a new migration (the starting list is
-in `V1__schema.sql`).
+"Topic finder API"). To add a seeded topic, add a row to the seed list in `R__schema.sql` (see
+[database.md](database.md#migrations)).
 
 The topic list and feed are public, so guests can use them; guests' interests stay in the browser.
 `nextPage` is null at the end. `fetching` is true when some of the topics have never been searched
@@ -164,7 +164,7 @@ All of it was written by the LLM, so the frontend shows it as plain text only.
 - Only your **first** answer to each question counts. A right first answer is worth 10 points
   (`QuizAttemptRepository.POINTS_PER_CORRECT_ANSWER`); a wrong one is worth 0 and can't be fixed by
   retaking. Retakes still say whether you were right. A unique constraint in `quiz_attempts`
-  (`V1__schema.sql`) enforces this, even for answers sent at the same moment.
+  (`R__schema.sql`) enforces this, even for answers sent at the same moment.
 - Guests can check answers but earn nothing and nothing is saved.
 - **Streak:** days in a row (UTC) with at least one right first answer. Answering again the same
   day keeps it, the next day adds one, and missing a day starts it over. The board shows 0 once a
@@ -210,7 +210,7 @@ ignoring case, spacing and punctuation ("Pre Algebra" is Pre-Algebra), then sing
 4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A typo
 match comes back with `similar: true`; send the same name with `asTyped: true` to skip typo
 matching and add it as typed. A new topic goes under a quick guess at its subject
-(`SubjectGuesser`), or under **Explore** (seeded in `V1__schema.sql`). Its videos are fetched right
+(`SubjectGuesser`), or under **Explore** (seeded in `R__schema.sql`). Its videos are fetched right
 away (see [architecture.md](architecture.md#youtube-quota)), and it's queued for the AI review,
 which may move it, give it a better YouTube search, or remove it and block its name (see
 [ai-features.md](ai-features.md#typed-topics-and-the-ai-review)).

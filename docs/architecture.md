@@ -63,7 +63,7 @@ All code is under `backend/src/main/java/edu/cpsc488/brainfeed/`.
 |---|---|
 | (top level) | `App` (reads settings, wires every controller, starts Javalin, and `App.configure`: JSON, body size cap, security headers, CSRF check, error responses), `ApiException`, `ClientIp` (real client IP from `X-Forwarded-For`), `DotEnv`, `RequestBodies` (strict JSON parsing) |
 | `auth/` | Sign-up, login, sessions, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
-| `db/` | `Database`: the connection pool, Flyway migrations on startup, and `inTransaction` |
+| `db/` | `Database`: the connection pool, running the schema file (`R__schema.sql`) through Flyway on startup, and `inTransaction` |
 | `feed/` | Topics, interests, the video feed, thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
 | `saved/` | The Study notebook: saved videos and notes |
 | `learning/` | Learning progress on notebook videos: statuses, review dates, CSV export |

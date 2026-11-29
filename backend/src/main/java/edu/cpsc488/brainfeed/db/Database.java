@@ -3,7 +3,6 @@ package edu.cpsc488.brainfeed.db;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationInfo;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -27,43 +26,24 @@ public final class Database {
     }
 
     /**
-     * Runs any SQL files in src/main/resources/db/migration that haven't been applied to this
-     * database yet, in version order. Called on every startup.
+     * Brings the database up to date with {@code db/migration/R__schema.sql}, the one schema file.
+     * Called on every startup.
      *
-     * <p>To change the schema, add a new file named {@code V<next number>__description.sql}.
-     * Never edit a migration that has already been run on anyone's database: Flyway stores a
-     * checksum of each applied file and will refuse to start if it changes.
+     * <p>It's a Flyway "repeatable" migration: Flyway runs it again whenever its checksum changes,
+     * on new and existing databases alike, so the file is written to be safe to run twice (see its
+     * header). To change the schema, edit that file; never add another one (SchemaTest checks).
      */
     public static void migrate(DataSource dataSource) {
-        Flyway flyway = Flyway.configure()
+        Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
-                .load();
-        refuseOldMigrationHistory(flyway);
-        flyway.migrate();
-    }
-
-    // The first of the 16 original migrations, which were merged into V1__schema.sql on 2026-11-28.
-    static final String OLD_FIRST_MIGRATION = "V1__users_and_sessions.sql";
-
-    static final String OLD_DATABASE_MESSAGE = """
-            Your database was made with the old migration files (V1__users_and_sessions.sql to \
-            V16__learning_progress.sql), which were merged into V1__schema.sql on 2026-11-28. \
-            Reset your local database once (this deletes its data): docker compose down, then \
-            docker volume rm brainfeed_brainfeed-pgdata, then docker compose up --build. \
-            See "Database migrations" in the README.""";
-
-    /**
-     * Stops startup on a database made before the migrations were merged. Flyway would fail there
-     * anyway, but with a checksum error that doesn't say what to do. Nothing is dropped or repaired
-     * here: deleting someone's data is their call.
-     */
-    private static void refuseOldMigrationHistory(Flyway flyway) {
-        for (MigrationInfo applied : flyway.info().applied()) {
-            if (OLD_FIRST_MIGRATION.equals(applied.getScript())) {
-                throw new IllegalStateException(OLD_DATABASE_MESSAGE);
-            }
-        }
+                // Databases made before 2026-11-28 list the old versioned files (V1__... to V16__...,
+                // then V1__schema.sql to V3__...) in their history. Those files are gone, and
+                // R__schema.sql brings those databases up to date by itself, so the old rows are
+                // only history. Without this Flyway would refuse to start on them.
+                .ignoreMigrationPatterns("*:missing", "*:future")
+                .load()
+                .migrate();
     }
 
     /** Work done inside {@link #inTransaction}. Like a lambda, but allowed to throw SQLException. */

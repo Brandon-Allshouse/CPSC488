@@ -15,7 +15,7 @@ import java.util.Optional;
 
 /**
  * Records quiz answers and daily streaks in the {@code quiz_attempts} and {@code quiz_streaks}
- * tables (V1__schema.sql). Only a user's first answer to each question is stored and scored.
+ * tables (R__schema.sql). Only a user's first answer to each question is stored and scored.
  */
 public class QuizAttemptRepository {
 

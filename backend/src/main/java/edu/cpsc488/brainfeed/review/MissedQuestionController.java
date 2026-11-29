@@ -34,7 +34,7 @@ public class MissedQuestionController {
     // eat into answering new quizzes.
     static final int RETRIES_PER_USER_PER_MINUTE = 30;
     static final int RETRIES_PER_IP_PER_MINUTE = 120;
-    // Matches the CHECKs on question_index and choice in V1__schema.sql.
+    // Matches the CHECKs on question_index and choice in R__schema.sql.
     private static final int MAX_QUESTIONS = 3;
     private static final int OPTIONS = 4;
     // One message for every reason, so nobody can tell someone else's miss from a missing one.

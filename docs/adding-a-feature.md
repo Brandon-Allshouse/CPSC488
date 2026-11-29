@@ -6,8 +6,9 @@ this order, since each layer builds on the one below.
 
 ## 1. Database
 
-- [ ] Add `backend/src/main/resources/db/migration/V<next>__video_ratings.sql`. Never edit an
-      existing migration ([database.md](database.md#migrations)).
+- [ ] Add a `CREATE TABLE IF NOT EXISTS video_ratings` section to
+      `backend/src/main/resources/db/migration/R__schema.sql`, the only schema file. Write it so it's
+      safe to run twice, and never add a new migration file ([database.md](database.md#migrations)).
 - [ ] Reference `users (id)` with `ON DELETE CASCADE` so deleting an account removes the rows.
 - [ ] Add `CHECK` constraints that repeat the backend's rules (`rating BETWEEN 1 AND 5`), and a
       primary key or unique index for "one per user".

@@ -23,7 +23,7 @@ import java.util.Set;
  */
 final class SubjectGuesser {
 
-    /** The catch-all subject seeded in V1__schema.sql. */
+    /** The catch-all subject seeded in R__schema.sql. */
     static final String FALLBACK = "Explore";
 
     // Words that say which seeded subject a topic belongs to, compared in singular form. Not

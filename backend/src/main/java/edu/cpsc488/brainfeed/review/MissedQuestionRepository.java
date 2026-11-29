@@ -21,7 +21,7 @@ import java.util.Optional;
 /**
  * "Review what you missed": the quiz questions a user got wrong on their first answer, and
  * retrying them. The misses come from {@code quiz_attempts}; a correct retry only adds a row to
- * {@code missed_question_clears} (V2__missed_questions.sql), so retries never earn points or
+ * {@code missed_question_clears} (R__schema.sql), so retries never earn points or
  * change the leaderboard.
  */
 public class MissedQuestionRepository {
