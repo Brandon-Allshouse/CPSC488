@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,5 +101,52 @@ class FeedApiTest {
         HttpResponse<String> unknown = server.send("PUT", "/api/me/video-feedback/video000009", "{\"feedback\":\"liked\"}");
         assertEquals(400, unknown.statusCode());
         assertFalse(unknown.body().contains("SQL"));
+    }
+
+    private List<String> feedIds() {
+        List<String> ids = new ArrayList<>();
+        server.json(server.get("/api/feed?topics=" + math + "&seed=7&page=0")).get("videos")
+                .forEach(v -> ids.add(v.get("youtubeId").asText()));
+        return ids;
+    }
+
+    @Test
+    void aDislikedVideoLeavesTheFeedAndComesBackWhenCleared() {
+        TestDatabase.addVideo("video000002", math);
+        assertEquals(204, server.send("PUT", "/api/me/video-feedback/video000001", "{\"feedback\":\"disliked\"}").statusCode());
+        assertEquals(List.of("video000002"), feedIds());
+        server.send("DELETE", "/api/me/video-feedback/video000001", null);
+        assertEquals(2, feedIds().size());
+    }
+
+    @Test
+    void aGuestsDislikesComeFromTheQueryString() {
+        TestDatabase.addVideo("video000002", math);
+        server.clearCookies();
+        HttpResponse<String> page = server.get("/api/feed?topics=" + math + "&seed=7&page=0&disliked=video000001&liked=video000002");
+        assertEquals(200, page.statusCode());
+        assertEquals(1, server.json(page).get("videos").size());
+        assertEquals("video000002", server.json(page).get("videos").get(0).get("youtubeId").asText());
+    }
+
+    @Test
+    void aSignedInUserCantUseGuestVotes() {
+        // the session decides whose votes count, so the query string is ignored
+        HttpResponse<String> page = server.get("/api/feed?topics=" + math + "&seed=7&page=0&disliked=video000001");
+        assertEquals(200, page.statusCode());
+        assertEquals(1, server.json(page).get("videos").size());
+    }
+
+    @Test
+    void badGuestVotesAre400() {
+        server.clearCookies();
+        String feed = "/api/feed?topics=" + math + "&seed=7&page=0";
+        assertEquals(400, server.get(feed + "&disliked=not-an-id").statusCode());
+        assertEquals(400, server.get(feed + "&liked=video000001,%27%3B--").statusCode());
+        String tooMany = String.join(",", Collections.nCopies(FeedController.MAX_GUEST_VOTES + 1, "video000001"));
+        HttpResponse<String> refused = server.get(feed + "&disliked=" + tooMany);
+        assertEquals(400, refused.statusCode());
+        assertFalse(refused.body().contains("SQL"));
+        assertEquals(400, server.get(feed + "&liked=" + tooMany).statusCode());
     }
 }

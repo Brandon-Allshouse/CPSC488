@@ -23,7 +23,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   or every subject at once with "Select all subjects"
 - Scrollable feed of educational videos, short clips and full-length lessons mixed, each showing its length
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
-  title takes you back to that video in your feed (using them to tune the feed is next on the roadmap)
+  title takes you back to that video in your feed. The feed stops showing videos you disliked and
+  shows less from their channels. Guests can vote too; their votes stay in the browser
 - Save videos with the bookmark button: every account has a "Watch later" playlist, and you can make
   your own playlists. They're all on the "Your videos" page in the Profile menu
 - A Study notebook: save videos to it from the same bookmark button, write a private note on each,
@@ -559,7 +560,7 @@ This is a class project, so scope is going to move around as we go. Rough direct
 
 1. **Done:** accounts/guest mode, interest selection, YouTube feed
 2. **Done:** subjects and sub-subjects (Math → Algebra 2) covering the major areas of learning
-3. **Done:** saved thumbs up/down. **Next:** use them in the feed (hide disliked videos, show less from disliked channels)
+3. **Done:** saved thumbs up/down, used in the feed (disliked videos are hidden, disliked channels come up less; guests' votes stay in the browser)
 4. **Done:** the first Duolingo piece: an LLM summary and quiz questions for each video, from a free
    model running locally in Ollama. **Done:** scoring (first answers saved and checked on the
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions

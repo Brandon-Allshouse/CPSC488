@@ -23,6 +23,7 @@ import { fetchWatchHistory, recordWatch } from '../api/history';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import { useStableCallback } from '@/lib/useStableCallback';
+import { clearGuestVotes, guestVotesById, loadGuestVotes, saveGuestVote } from '@/lib/guestVotes';
 import PageLoading from '../components/PageLoading';
 
 // Pages opened from the Profile menu are loaded the first time they're opened, so the feed shows
@@ -153,6 +154,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   // The observer can fire once more with an old page number before React replaces it, so check
   // against this to never load the same page twice (which would show duplicate videos).
   const nextPageRef = useRef<number | null>(0);
+  // Goes up with every thumbs vote. A vote reorders the feed (disliked videos leave, their channel
+  // moves down), so the pages after it start again from page 0 with the same seed. Videos already
+  // shown are skipped, and nothing that moved up past the loaded pages is missed.
+  const votesVersion = useRef(0);
   // True while the backend is still finding videos for topics nobody has picked before.
   const [finding, setFinding] = useState(false);
   const findingChecks = useRef(0);
@@ -163,10 +168,14 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   useEffect(() => {
     if (!user) {
-      setFeedbackByVideo({});
+      // A guest's thumbs live in this browser (lib/guestVotes.ts).
+      setFeedbackByVideo(guestVotesById(loadGuestVotes()));
       feedbackChanges.current = {};
       return;
     }
+    // Signing in drops the browser's guest votes. They aren't copied to the account: on a shared
+    // computer they may be someone else's, and they'd otherwise carry over to the next guest.
+    clearGuestVotes();
 
     let cancelled = false;
     fetchMyVideoFeedback()
@@ -261,13 +270,17 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     }));
 
   // Throws on failure (except an expired session) so the video's own card can show the message.
+  // The next feed page leaves a disliked video out and shows less from its channel; the card that
+  // was disliked stays where it is, so the choice can be undone.
   const changeVideoFeedback = useStableCallback(async (youtubeId: string, feedback: VideoFeedback | null) => {
     if (!user) {
-      onLogout();
+      setFeedbackByVideo(guestVotesById(saveGuestVote(youtubeId, feedback)));
+      restartPaging();
       return;
     }
     try {
       await saveMyVideoFeedback(youtubeId, feedback);
+      restartPaging();
       feedbackChanges.current[youtubeId] = feedback;
       setFeedbackByVideo((current) => {
         const next = { ...current };
@@ -287,6 +300,15 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     }
   });
 
+  // See votesVersion. If a page is loading right now, it restarts the order itself when it's done.
+  function restartPaging() {
+    votesVersion.current++;
+    if (!loadingRef.current) {
+      nextPageRef.current = 0;
+      setNextPage(0);
+    }
+  }
+
   async function loadPage(page: number) {
     if (loadingRef.current || page !== nextPageRef.current) return;
     // The scroll marker can ask for page 0 while a "still finding" re-check is waiting. Cancel that
@@ -295,8 +317,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     loadingRef.current = true;
     setLoading(true);
     setError(null);
+    const version = votesVersion.current;
     try {
-      const result = await fetchFeed(topicIds, seed, page);
+      // Read fresh each time, so a vote made a moment ago already counts for the next page.
+      const result = await (user ? fetchFeed(topicIds, seed, page) : fetchFeed(topicIds, seed, page, loadGuestVotes()));
       if (page === 0 && result.videos.length === 0 && result.fetching && findingChecks.current < MAX_FINDING_CHECKS) {
         // Nothing yet, but YouTube is being searched right now. Ask again in a few seconds.
         findingChecks.current++;
@@ -305,13 +329,15 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         return;
       }
       setFinding(false);
-      nextPageRef.current = result.nextPage;
+      // A vote while this page was loading: keep its videos, but start the order again after it.
+      const next = version === votesVersion.current ? result.nextPage : 0;
+      nextPageRef.current = next;
       // New videos can be added while someone scrolls, which shifts the order, so skip repeats.
       setVideos((current) => {
         const shown = new Set(current.map((video) => video.youtubeId));
         return [...current, ...result.videos.filter((video) => !shown.has(video.youtubeId))];
       });
-      setNextPage(result.nextPage);
+      setNextPage(next);
     } catch (err) {
       setFinding(false);
       setError(err instanceof Error ? err.message : 'Could not load videos.');
@@ -453,7 +479,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-    // loadPage isn't listed here because the only thing it uses that changes is nextPage. view is,
+    // loadPage isn't listed here: what it uses either lives in refs or (user) remounts the page
+    // when it changes, except nextPage, which is listed. view is,
     // because leaving the feed removes the marker and coming back draws a new one to watch.
   }, [nextPage, error, view]);
 

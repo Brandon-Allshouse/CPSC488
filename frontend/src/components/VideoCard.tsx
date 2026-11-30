@@ -254,6 +254,12 @@ function VideoCard({
             {feedbackError}
           </p>
         )}
+        {/* The feed reads dislikes for the next pages (VideoRepository.page), so say what it does. */}
+        {onFeedbackChange && feedback === 'disliked' && !feedbackError && (
+          <p className="video-feedback-note text-sm text-muted-foreground" role="status">
+            Got it. This video won't come back in your feed, and you'll see less from {video.channelTitle}.
+          </p>
+        )}
         <div className="video-meta flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
           <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
             <span

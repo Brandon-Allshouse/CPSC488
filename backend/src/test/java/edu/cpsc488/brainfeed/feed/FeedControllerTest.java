@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -151,5 +152,35 @@ class FeedControllerTest {
         FeedController.FeedPage page = FeedController.toPage(fakeVideos(0), 0, true);
         assertTrue(page.videos().isEmpty());
         assertTrue(page.fetching());
+    }
+
+    @Test
+    void aSignedInUsersVoteParametersAreIgnored() {
+        assertEquals(FeedVotes.ofUser(5L), FeedController.feedVotes(5L, "video000001", "not an id at all"));
+    }
+
+    @Test
+    void aGuestsVotesAreRead() {
+        FeedVotes votes = FeedController.feedVotes(null, "video000001,video000002,video000001", "video000003");
+        assertNull(votes.userId());
+        assertEquals(Set.of("video000001", "video000002"), votes.guestDisliked());
+        assertEquals(Set.of("video000003"), votes.guestLiked());
+        assertEquals(FeedVotes.NONE, FeedController.feedVotes(null, null, ""));
+    }
+
+    @Test
+    void badGuestVotesAreRejected() {
+        assertBadRequest(() -> FeedController.parseVideoIds("video000001,"));
+        assertBadRequest(() -> FeedController.parseVideoIds("video000001, video000002"));
+        assertBadRequest(() -> FeedController.parseVideoIds("'; DROP TABLE"));
+        assertBadRequest(() -> FeedController.parseVideoIds("video0000012"));
+    }
+
+    @Test
+    void guestVotesAreCapped() {
+        String fifty = String.join(",", Collections.nCopies(FeedController.MAX_GUEST_VOTES, "video000001"));
+        assertEquals(Set.of("video000001"), FeedController.parseVideoIds(fifty));
+        assertBadRequest(() -> FeedController.parseVideoIds(fifty + ",video000002"));
+        assertBadRequest(() -> FeedController.parseVideoIds("video000001,".repeat(10_000)));
     }
 }

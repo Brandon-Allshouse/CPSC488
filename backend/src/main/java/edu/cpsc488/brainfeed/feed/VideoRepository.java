@@ -52,9 +52,9 @@ public class VideoRepository {
     }
 
     /**
-     * One page of the feed for the given topics, in a shuffled order. The same {@code seed} always
-     * gives the same order, so the frontend keeps its seed while scrolling and pages never repeat
-     * or skip videos. A new seed (e.g. on page reload) gives a new order.
+     * One page of the feed for the given topics, in a shuffled order, with no thumbs applied. The
+     * same {@code seed} always gives the same order, so the frontend keeps its seed while scrolling
+     * and pages never repeat or skip videos. A new seed (e.g. on page reload) gives a new order.
      *
      * <p>A topic's id also brings in everything under it, two levels down: picking Math includes
      * Algebra 2, and picking Cybersecurity includes a typed CISSP under Security Certifications.
@@ -69,10 +69,9 @@ public class VideoRepository {
                 SELECT youtube_id, title, channel_title, topic_id, published_at, duration_seconds FROM videos
                 WHERE topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
                                    WHERE t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
-                ORDER BY hashtextextended(youtube_id, ?), youtube_id
+                ORDER BY hashtextextended(youtube_id, ?) DESC, youtube_id
                 LIMIT ? OFFSET ?
                 """;
-        List<Video> videos = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             Array ids = conn.createArrayOf("integer", topicIds.toArray());
@@ -82,19 +81,111 @@ public class VideoRepository {
             ps.setLong(4, seed);
             ps.setInt(5, limit);
             ps.setInt(6, offset);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    videos.add(new Video(
-                            rs.getString("youtube_id"),
-                            rs.getString("title"),
-                            rs.getString("channel_title"),
-                            rs.getInt("topic_id"),
-                            rs.getObject("published_at", OffsetDateTime.class),
-                            rs.getObject("duration_seconds", Integer.class)));
-                }
-            }
+            return readVideos(ps);
         } catch (SQLException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * How hard a disliked channel is pushed down. Its videos get weight 1 / (1 + 3 x net dislikes).
+     * Against a normal video (weight 1) a video of weight w comes first w / (1 + w) of the time, so
+     * after one dislike that's 1 time in 5 instead of 1 in 2 (in a feed that was half that channel,
+     * it gets about 2 of the first 10 instead of 5), and after two dislikes 1 in 8.
+     */
+    static final int CHANNEL_PENALTY = 3;
+    /** Past this many net dislikes a channel is already near the bottom, so stop counting. */
+    static final int MAX_CHANNEL_DISLIKES = 10;
+
+    /**
+     * Like {@link #page(Collection, long, int, int)}, shaped by thumbs: videos the viewer disliked
+     * are left out, and other videos from a channel they disliked come up less often. A liked video
+     * from that channel cancels one dislike, so someone who disliked one video from a channel they
+     * otherwise like isn't punished for it.
+     *
+     * <p>"Less often" is a weighted shuffle (Efraimidis and Spirakis): each video's random number u
+     * comes from the same seeded hash as the plain feed, and the sort key is ln(u) / weight,
+     * highest first. A weight of 1 gives the plain feed's order. The key only depends on the seed
+     * and the votes, so paging is stable until the viewer votes again; a vote reorders everything,
+     * so the frontend then starts again from page 0 and skips videos it already showed.
+     *
+     * <p>A guest with no votes gets the plain query, which skips the vote lookups.
+     *
+     * <p>Channels are matched by name, since that's what we store. Two channels with the same name
+     * would share a penalty; that only affects the voter's own feed.
+     */
+    public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, long seed, int offset, int limit) {
+        if (votes.userId() == null && votes.guestDisliked().isEmpty() && votes.guestLiked().isEmpty()) {
+            return page(topicIds, seed, offset, limit);
+        }
+        // u = hash / 2^64 + 0.5 lands in [0, 1] (float rounding can reach both ends). GREATEST keeps
+        // ln() away from 0, which would throw, and ln(u) only goes up with the hash, so weight 1
+        // sorts like the plain query's "hash DESC". Each vote's channel is looked up in a subquery,
+        // so it's one primary-key lookup per vote instead of a scan of every video (a vote for a
+        // video we don't have gets a NULL channel, which matches nothing). The disliked videos are
+        // left out with NOT IN, which Postgres checks with one hash table; NOT EXISTS against the
+        // votes CTE became a loop over every vote for every video (180 ms instead of 5 for 20,000
+        // videos and 200 votes). Video ids are never NULL, so NOT IN means what it says.
+        String sql = """
+                WITH votes AS (
+                    SELECT youtube_id, feedback FROM user_video_feedback WHERE user_id = ?
+                    UNION ALL
+                    SELECT id, 'disliked' FROM unnest(?::text[]) AS id
+                    UNION ALL
+                    SELECT id, 'liked' FROM unnest(?::text[]) AS id
+                ),
+                channel_dislikes AS (
+                    SELECT channel_title,
+                           LEAST(GREATEST(count(*) FILTER (WHERE feedback = 'disliked')
+                                          - count(*) FILTER (WHERE feedback = 'liked'), 0), ?) AS net
+                    FROM (SELECT f.feedback,
+                                 (SELECT v.channel_title FROM videos v WHERE v.youtube_id = f.youtube_id) AS channel_title
+                          FROM votes f) AS voted
+                    GROUP BY channel_title
+                )
+                SELECT v.youtube_id, v.title, v.channel_title, v.topic_id, v.published_at, v.duration_seconds
+                FROM videos v
+                LEFT JOIN channel_dislikes c ON c.channel_title = v.channel_title
+                WHERE v.topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
+                                     WHERE t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                  AND v.youtube_id NOT IN (SELECT youtube_id FROM votes WHERE feedback = 'disliked')
+                ORDER BY ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
+                         * (1 + ? * COALESCE(c.net, 0)) DESC,
+                         v.youtube_id
+                LIMIT ? OFFSET ?
+                """;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            Array ids = conn.createArrayOf("integer", topicIds.toArray());
+            ps.setObject(1, votes.userId(), java.sql.Types.BIGINT);
+            ps.setArray(2, conn.createArrayOf("text", votes.guestDisliked().toArray()));
+            ps.setArray(3, conn.createArrayOf("text", votes.guestLiked().toArray()));
+            ps.setInt(4, MAX_CHANNEL_DISLIKES);
+            ps.setArray(5, ids);
+            ps.setArray(6, ids);
+            ps.setArray(7, ids);
+            ps.setLong(8, seed);
+            ps.setInt(9, CHANNEL_PENALTY);
+            ps.setInt(10, limit);
+            ps.setInt(11, offset);
+            return readVideos(ps);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static List<Video> readVideos(PreparedStatement ps) throws SQLException {
+        List<Video> videos = new ArrayList<>();
+        try (ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                videos.add(new Video(
+                        rs.getString("youtube_id"),
+                        rs.getString("title"),
+                        rs.getString("channel_title"),
+                        rs.getInt("topic_id"),
+                        rs.getObject("published_at", OffsetDateTime.class),
+                        rs.getObject("duration_seconds", Integer.class)));
+            }
         }
         return videos;
     }

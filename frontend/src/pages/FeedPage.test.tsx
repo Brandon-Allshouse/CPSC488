@@ -15,6 +15,7 @@ import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import FeedPage, { suggestSubjects } from './FeedPage';
 import { timeAgo } from '@/lib/format';
+import { resetGuestVotesForTests } from '@/lib/guestVotes';
 
 // The real timeAgo, but counted: every VideoCard render calls it once.
 vi.mock('@/lib/format', async (importOriginal) => {
@@ -127,6 +128,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  // guests' thumbs are kept in localStorage (or in memory when storage is blocked)
+  localStorage.clear();
+  resetGuestVotesForTests();
 });
 
 // lets the mocked fetchFeed promise finish and React update, without waiting for real time
@@ -374,15 +378,90 @@ describe('FeedPage', () => {
     expect(await screen.findByText('Test video 1')).toBeTruthy();
   });
 
-  it('takes a guest to login instead of saving video feedback', async () => {
+  it("keeps a guest's thumbs in the browser and starts the order again with them", async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false })
+      .mockResolvedValueOnce({ videos: [makeVideo(2)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed(null);
+    scrollToBottom();
+
+    const dislike = await screen.findByRole('button', { name: "I didn't really like this video" });
+    fireEvent.click(dislike);
+    await waitFor(() => expect(dislike.getAttribute('aria-pressed')).toBe('true'));
+    expect(onLogout).not.toHaveBeenCalled();
+    expect(saveMyVideoFeedback).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem('brainfeed-guest-votes')!)).toEqual({ disliked: ['video000001'], liked: [] });
+
+    // the vote reorders the feed, so the next request is page 0 again, with the same seed
+    scrollToBottom();
+    await screen.findByText('Test video 2');
+    const seed = vi.mocked(fetchFeed).mock.calls[0][1];
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], seed, 0, { disliked: ['video000001'], liked: [] });
+    // the disliked card stays, so the choice can be undone
+    expect(screen.getByText('Test video 1')).toBeTruthy();
+  });
+
+  it("drops a guest's cleared vote from the next request", async () => {
+    localStorage.setItem('brainfeed-guest-votes', JSON.stringify({ disliked: ['video000001'], liked: [] }));
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false })
+      .mockResolvedValueOnce({ videos: [makeVideo(2)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed(null);
+    scrollToBottom();
+
+    const dislike = await screen.findByRole('button', { name: "I didn't really like this video" });
+    await waitFor(() => expect(dislike.getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(dislike);
+    await waitFor(() => expect(dislike.getAttribute('aria-pressed')).toBe('false'));
+    scrollToBottom();
+    await screen.findByText('Test video 2');
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: [] });
+  });
+
+  it('starts the order again after a signed-in vote, without sending browser votes', async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false })
+      .mockResolvedValueOnce({ videos: [makeVideo(1), makeVideo(2)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed();
+    scrollToBottom();
+
+    fireEvent.click(await screen.findByRole('button', { name: "I didn't really like this video" }));
+    await vi.waitFor(() => expect(saveMyVideoFeedback).toHaveBeenCalledWith('video000001', 'disliked'));
+    // let the save finish so the feed has moved back to page 0 (a real observer fires again then)
+    await settle();
+    scrollToBottom();
+    await screen.findByText('Test video 2');
+    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], vi.mocked(fetchFeed).mock.calls[0][1], 0]);
+    // page 0 came back with video 1 again, and it's only shown once
+    expect(screen.getAllByText('Test video 1')).toHaveLength(1);
+  });
+
+  it('deletes guest votes from the browser when someone signs in', async () => {
+    localStorage.setItem('brainfeed-guest-votes', JSON.stringify({ disliked: ['video000009'], liked: [] }));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
+    renderFeed();
+    await waitFor(() => expect(localStorage.getItem('brainfeed-guest-votes')).toBeNull());
+  });
+
+  it("shows a guest's earlier thumbs when the feed opens", async () => {
+    localStorage.setItem('brainfeed-guest-votes', JSON.stringify({ disliked: [], liked: ['video000001'] }));
     vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
     const { scrollToBottom } = renderFeed(null);
     scrollToBottom();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'I liked this video' }));
+    const like = await screen.findByRole('button', { name: 'I liked this video' });
+    await waitFor(() => expect(like.getAttribute('aria-pressed')).toBe('true'));
+    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: ['video000001'] });
+  });
 
-    expect(onLogout).toHaveBeenCalled();
-    expect(saveMyVideoFeedback).not.toHaveBeenCalled();
+  it("never sends browser votes for a signed-in user, whose votes are on the server", async () => {
+    localStorage.setItem('brainfeed-guest-votes', JSON.stringify({ disliked: ['video000009'], liked: [] }));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed();
+    scrollToBottom();
+
+    await screen.findByText('Test video 1');
+    expect(vi.mocked(fetchFeed).mock.calls[0]).toEqual([[1, 2], expect.any(Number), 0]);
   });
 
     it('loads the next page when scrolling to the bottom, with the same seed', async () => {

@@ -33,7 +33,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. `duration_seconds` (0 to a day, null until looked up) was added later, so it's an `ALTER` under "Changes to existing tables". The feed is served from here | `VideoRepository` |
-| `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked` | `VideoRepository` |
+| `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked`. The feed leaves disliked videos out and shows less from their channels (`VideoRepository.page`) | `VideoRepository` |
 
 ### Admin
 
