@@ -39,7 +39,8 @@ Everything runs from `docker-compose.yml` (project name `brainfeed`, so volumes 
 |---|---|---|---|
 | `db` | `postgres:18` | The database. Data in the `brainfeed-pgdata` volume | `data` |
 | `backend` | built from `backend/Dockerfile` | The Java API, as the non-root `app` user with a read-only filesystem and no Linux capabilities. Security log in the `backend-logs` volume | `data`, `web`, `llm` |
-| `frontend` | `node:24-trixie-slim` | Runs `npm install` then the Vite dev server, with `./frontend` mounted live | `web` |
+| `frontend-init` | `node:24-trixie-slim` | One-shot, before `frontend`: hands the `node_modules` volume (and any root-owned files in `./frontend`) to the `node` user, with only the `CHOWN` capability | none |
+| `frontend` | `node:24-trixie-slim` | Runs `npm install` then the Vite dev server as the non-root `node` user, with `./frontend` mounted live | `web` |
 | `ollama` | `ollama/ollama` (pinned tag) | Runs the model. Models in the `ollama-models` volume | `llm` |
 | `ollama-pull` | same as `ollama` | Downloads the model once, then exits | `llm` |
 | `pgadmin` | `dpage/pgadmin4:9` | Optional DB browser, only with `--profile tools` | `data` |
@@ -64,9 +65,10 @@ All code is under `backend/src/main/java/edu/cpsc488/brainfeed/`.
 | Package | What it owns |
 |---|---|
 | (top level) | `App` (reads settings, wires every controller, starts Javalin, and `App.configure`: JSON, body size cap, security headers, CSRF check, error responses), `ApiException`, `ClientIp` (real client IP from `X-Forwarded-For`), `DotEnv`, `RequestBodies` (strict JSON parsing) |
-| `auth/` | Sign-up, login, sessions, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
+| `auth/` | Sign-up, login, sessions, deleting your own account, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
 | `db/` | `Database`: the connection pool, running the schema file (`R__schema.sql`) through Flyway on startup, and `inTransaction` |
 | `feed/` | Topics, interests, the video feed, thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
+| `reading/` | Quick reads: `WikipediaClient` (Wikipedia's API), `ReadingText` (cleaning its text), `ReadingRefresher` (the background lookups) and `/api/readings` |
 | `saved/` | The Study notebook: saved videos and notes |
 | `learning/` | Learning progress on notebook videos: statuses, review dates, CSV export |
 | `history/` | Watch history (newest 25 plays per user) |
@@ -118,6 +120,7 @@ Each job runs on its own single daemon thread, started in `App.main`.
 |---|---|---|
 | `feed-refresher` | `feed/FeedRefresher` | At startup and then every hour, re-searches up to 3 topics that haven't been refreshed in 7 days (picked topics first). The same thread also runs on-demand searches for topics that have never been searched, when someone opens the feed for them or adds a typed topic. Only runs when `YOUTUBE_API_KEY` is set |
 | `study-writer` | `study/StudyGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after. For each video it first tries the captions with yt-dlp (`study/TranscriptFetcher`) and falls back to the description |
+| `reading-refresher` | `reading/ReadingRefresher` | At startup and then every 10 minutes, looks up the Wikipedia article for up to 20 topics: never looked up first (picked ones before the rest), then found articles and misses older than 30 days. Off when `WIKIPEDIA_READINGS=false` |
 | `topic-reviewer` | `topics/TopicReviewer` | Reviews each typed topic with the LLM: moves it, improves its YouTube search, or removes it. At startup it re-queues topics still waiting (`reviewed_at IS NULL`) and re-reviews ones placed by an older review version (`review_version` below `TopicReviewer.REVIEW_VERSION`); a re-review never removes a topic (see [ai-features.md](ai-features.md#re-reviews)) |
 
 ### YouTube quota
@@ -130,8 +133,9 @@ for why the old short-only, Education-category filters were dropped).
   them are searched right away. The feed says "Finding videos for these topics..." and polls
   every 3 seconds for up to a minute.
 - **Refresh:** every hour, up to 3 topics not refreshed in a week.
-- **Budget:** both share 80 searches (8,000 units) per 24 hours, counted from the database, so a
-  restart doesn't reset it. After a YouTube error (usually quota or a bad key), new-topic
+- **Budget:** both share 80 searches (8,000 units) per 24 hours. Every search, failed ones too,
+  is logged in the `youtube_searches` table before it's sent and the budget is counted from
+  there, so a restart doesn't reset it and deleting a searched topic doesn't give it back. After a YouTube error (usually quota or a bad key), new-topic
   searches pause for 15 minutes.
 - Typed topics nobody follows aren't refreshed.
 - Each search is followed by one length lookup for its videos (1 unit for all 50), and each new AI
@@ -139,18 +143,48 @@ for why the old short-only, Education-category filters were dropped).
 
 The feed itself is served from the `videos` table, so scrolling never spends quota.
 
+### Wikipedia Quick reads
+
+Each topic can have a Quick read: the opening of its Wikipedia article, shown in the feed after
+every 5 videos. `WikipediaClient` uses Wikipedia's official API (`api.php`, `prop=extracts` as
+plain text), which is how Wikimedia wants programs to read the site; nothing is scraped from
+HTML pages. The text is CC BY-SA 4.0, so every card credits Wikipedia, links the article and the
+license, and says it was shortened.
+
+- **Finding the article.** A subject (Math) is looked up by its exact title, also in sentence case
+  ("First Aid" -> "First aid"), following Wikipedia's redirects ("Oceans" -> "Ocean"). A sub-topic
+  is searched with its subject ("Python Programming"), so it finds the language, not the snake.
+  Either way the other method is the fallback. A search result is only used if its title *is*
+  the topic (ignoring case, plurals and a "(qualifier)"): "Weather and Climate" found "Extreme
+  weather", and no card beats a wrong card. Disambiguation pages and stubs under 80 characters
+  are skipped. When a seeded topic's name finds the wrong article or none ("Space" finds the
+  physics idea of space), set `topics.wikipedia_title` in the `wanted` list in `R__schema.sql`
+  ("Outer space"); that title is then looked up exactly, with no search. Adding, changing or
+  removing one deletes the stored reading, so the next run fetches the right one.
+- **Pace.** Wikimedia allows 10 requests a minute from clients it can't identify and 200 with a
+  proper User-Agent (mediawiki.org, "Wikimedia APIs/Rate limits"). Requests go one at a time, 7
+  seconds apart, so we stay under even the strict limit; a 429, a `ratelimited` error or
+  `maxlag` pauses lookups for as long as Wikipedia asks (1 minute to 1 hour), other errors for 15
+  minutes. With 20 topics a run every 10 minutes, the first fill of the ~150 seeded topics takes
+  about an hour and a half. Set `WIKIPEDIA_CONTACT` so Wikimedia can reach whoever runs the server.
+  A lookup that fails with a bug is logged and stored as a miss, so it can't block the topics
+  after it.
+- **Storage.** `topic_readings` keeps one row per looked-up topic, including misses, so a topic
+  with no fitting article isn't asked about again for 30 days. Found ones are also refreshed
+  every 30, so a vandalized opening doesn't stay long (see SECURITY.md gap 22).
+
 The LLM jobs and their limits are covered in [ai-features.md](ai-features.md).
 
 ## Frontend
 
 A single-page React app with no router. `App.tsx` decides between the login page, the interests
 picker and the feed based on the session (loading, anonymous, guest or user). `FeedPage.tsx` holds
-a `view` state (`feed`, `liked` for Your videos, `history`, `leaderboard`, `admin`) and renders the
+a `view` state (`feed`, `liked` for Your videos, `history`, `leaderboard`, `admin`, `account`) and renders the
 matching page, passing each one the same `navigation` callbacks.
 
 | Folder | What's in it |
 |---|---|
-| `src/pages/` | One component per screen: `LoginPage`, `InterestsPage`, `FeedPage`, `YourVideosPage`, `WatchHistoryPage`, `LeaderboardPage`, `AdminPage` |
+| `src/pages/` | One component per screen: `LoginPage`, `InterestsPage`, `FeedPage`, `YourVideosPage`, `WatchHistoryPage`, `LeaderboardPage`, `AdminPage`, `AccountPage` |
 | `src/components/` | Pieces used by the pages (`VideoCard`, `StudyBox`, `SaveMenu`, `TopicFinder`, `StudyNotebook`, `LearningProgressPanel`, ...) |
 | `src/components/layout/` | `PageLayout` (every signed-in page) and `AuthLayout` (login and interests) |
 | `src/components/ui/` | shadcn/ui building blocks, copied in as source |

@@ -171,6 +171,48 @@ class QuizApiTest {
     }
 
     @Test
+    void lotsOfAnswersAtOnceCantGetPastTheAccountLimit() throws Exception {
+        // the limit used to be checked first and counted after, so a burst all got past the check
+        server.send("POST", "/api/auth/register", REGISTER);
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                results.add(pool.submit(() -> answer(WRONG).statusCode()));
+            }
+            int served = 0;
+            for (Future<Integer> result : results) {
+                int status = result.get();
+                assertTrue(status == 200 || status == 429, "status " + status);
+                served += status == 200 ? 1 : 0;
+            }
+            // StudyController: 30 a minute per account
+            assertEquals(30, served);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void guestAnswersAtOnceCantGetPastTheIpLimit() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                results.add(pool.submit(() -> answer(WRONG).statusCode()));
+            }
+            int served = 0;
+            for (Future<Integer> result : results) {
+                served += result.get() == 200 ? 1 : 0;
+            }
+            // StudyController: 120 a minute per IP
+            assertEquals(120, served);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void answersNeedJsonFromOurSite() {
         HttpResponse<String> form = server.send(server.builder("/api/videos/" + VIDEO + "/study/answers")
                 .header("Content-Type", "application/x-www-form-urlencoded")

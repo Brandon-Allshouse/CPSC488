@@ -33,6 +33,16 @@ describe('FeedSidebar', () => {
     expect(handlers.onShowLeaderboard).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the Account link to signed-in users only', () => {
+    const onShowAccount = vi.fn();
+    const { rerender } = render(<FeedSidebar user={null} topicNames={[]} {...handlers} onShowAccount={onShowAccount} />);
+    expect(screen.queryByRole('button', { name: 'Account' })).toBeNull();
+
+    rerender(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowAccount={onShowAccount} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+    expect(onShowAccount).toHaveBeenCalledTimes(1);
+  });
+
   it('lists the picked topics and lets the user edit them', () => {
     render(<FeedSidebar user={testUser} topicNames={['Math', 'Algebra 2']} {...handlers} />);
 

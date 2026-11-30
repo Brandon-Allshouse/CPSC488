@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { BookOpen, ChevronDown, Heart, History, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy } from 'lucide-react';
+import { BookOpen, ChevronDown, Heart, History, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,8 @@ interface Props {
   onShowHistory?: () => void;
   // Only admins see this menu item. The backend still checks on every admin request.
   onShowAdmin?: () => void;
+  // Account details and deleting the account; signed-in users only.
+  onShowAccount?: () => void;
   onLogout: () => void;
 }
 
@@ -52,6 +54,7 @@ export default function FeedHeader({
   onShowLeaderboard,
   onShowHistory,
   onShowAdmin,
+  onShowAccount,
   onLogout,
 }: Props) {
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -152,6 +155,11 @@ export default function FeedHeader({
               </MenuItem>
             )}
             <div className="my-1 h-px bg-border" />
+            {user && onShowAccount && (
+              <MenuItem icon={<UserRound />} onSelect={select(onShowAccount)}>
+                Account
+              </MenuItem>
+            )}
             <MenuItem
               icon={user ? <LogOut /> : <LogIn />}
               onSelect={select(onLogout)}

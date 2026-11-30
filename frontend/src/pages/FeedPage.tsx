@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, CircleAlert, Inbox, Loader2 } from 'lucide-react';
 import type { User } from '../api/auth';
 import { ApiError } from '../api/client';
@@ -12,11 +12,13 @@ import {
   type Topic,
   type VideoFeedback,
 } from '../api/feed';
+import { fetchReadings, type Reading } from '../api/readings';
 import { addToPlaylist, createPlaylist, deletePlaylist, fetchMyPlaylists, removeFromPlaylist, type Playlist } from '../api/playlists';
 import FeedHeader from '../components/FeedHeader';
 import FeedSidebar from '../components/FeedSidebar';
 import UpNext from '../components/UpNext';
 import VideoCard, { videoCardId } from '../components/VideoCard';
+import ReadingCard from '../components/ReadingCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { fetchWatchHistory, recordWatch } from '../api/history';
@@ -25,6 +27,7 @@ import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideo
 import { useStableCallback } from '@/lib/useStableCallback';
 import { clearGuestVotes, guestVotesById, loadGuestVotes, saveGuestVote } from '@/lib/guestVotes';
 import PageLoading from '../components/PageLoading';
+import { interleaveReadings, itemIndexOfVideo, sameItem, videoIndexAt } from '@/lib/feedItems';
 
 // Pages opened from the Profile menu are loaded the first time they're opened, so the feed shows
 // up without first downloading the admin tools, leaderboard and so on.
@@ -32,6 +35,7 @@ const AdminPage = lazy(() => import('./AdminPage'));
 const LeaderboardPage = lazy(() => import('./LeaderboardPage'));
 const YourVideosPage = lazy(() => import('./YourVideosPage'));
 const WatchHistoryPage = lazy(() => import('./WatchHistoryPage'));
+const AccountPage = lazy(() => import('./AccountPage'));
 
 // How long to keep checking for videos for brand-new topics: every 3 seconds, for up to a minute.
 const FINDING_CHECK_MS = 3000;
@@ -46,6 +50,8 @@ interface Props {
   /** Adds one topic to the user's interests, from "Explore more subjects". Throws on failure. */
   onAddTopic?: (topicId: number) => Promise<void>;
   onLogout: () => void;
+  /** The account was just deleted: back to the login page, without calling logout. */
+  onAccountDeleted?: () => void;
 }
 
 // How many subjects "Explore more subjects" suggests.
@@ -65,7 +71,7 @@ export function suggestSubjects(topics: Topic[], topicIds: number[], seed: numbe
 
 // The scrolling video feed. Loads 10 videos at a time as the user nears the bottom.
 // App.tsx remounts this page when the interests change, which starts a fresh feed.
-export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, onLogout }: Props) {
+export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, onLogout, onAccountDeleted }: Props) {
   // A random seed per visit gives a new shuffle each time, but stays fixed while scrolling so
   // pages don't repeat videos.
   const [seed] = useState(() => Math.floor(Math.random() * 1_000_000_000));
@@ -143,7 +149,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   // Which screen is showing. FeedPage stays mounted, so the loaded videos are still there on the way back.
-  const [view, setView] = useState<'feed' | 'liked' | 'history' | 'leaderboard' | 'admin'>('feed');
+  const [view, setView] = useState<'feed' | 'liked' | 'history' | 'leaderboard' | 'admin' | 'account'>('feed');
   // Set when Your videos was opened from a "Study notebook" link, so it scrolls to the notebook.
   const [focusNotebook, setFocusNotebook] = useState(false);
 
@@ -165,6 +171,41 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   // Don't keep checking after the user leaves the feed.
   useEffect(() => () => clearTimeout(findingTimer.current), []);
+
+  // Quick reads (Wikipedia openings) for the picked topics, slipped in between videos. They're
+  // extra: if they can't be loaded the feed is just videos, with no error shown.
+  const [readings, setReadings] = useState<Reading[]>([]);
+  const topicKey = topicIds.join(',');
+  useEffect(() => {
+    if (topicIds.length === 0) return;
+    let cancelled = false;
+    fetchReadings(topicIds, seed)
+      .then((loaded) => {
+        if (!cancelled) setReadings(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // topicKey stands in for topicIds, which can be a new array with the same ids
+  }, [topicKey, seed]);
+  const items = useMemo(() => interleaveReadings(videos, readings), [videos, readings]);
+  // Readings load on their own, so they can arrive after someone has scrolled past video 5, and a
+  // video saved from "Your videos" can be added at the top. Either moves the cards below it down
+  // one; keep the card that was on screen in view instead of letting the feed jump.
+  const shownItems = useRef(items);
+  useLayoutEffect(() => {
+    const before = shownItems.current;
+    shownItems.current = items;
+    const list = listRef.current;
+    const onScreen = before[currentIndex];
+    if (before === items || !list || list.clientHeight === 0 || !onScreen) return;
+    const now = items.findIndex((item) => sameItem(item, onScreen));
+    if (now >= 0 && now !== currentIndex) {
+      list.scrollTop = now * list.clientHeight;
+      setCurrentIndex(now);
+    }
+  }, [items]);
 
   useEffect(() => {
     if (!user) {
@@ -382,17 +423,31 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     if (list && list.clientHeight > 0) setCurrentIndex(Math.round(list.scrollTop / list.clientHeight));
   }
 
+  // index counts videos only (it comes from Up next), but Quick reads take up cards too.
   function scrollToVideo(index: number) {
     const list = listRef.current;
-    if (list) list.scrollTo({ top: index * list.clientHeight, behavior: 'smooth' });
+    const card = itemIndexOfVideo(items, index);
+    if (list && card >= 0) list.scrollTo({ top: card * list.clientHeight, behavior: 'smooth' });
   }
 
-  // Each video is as tall as the list, so scrolling by the list's height moves exactly one video.
+  // Each card is as tall as the list, so scrolling by the list's height moves exactly one card.
+  // A Quick read whose text doesn't fit on a short screen is scrolled through first, or keyboard
+  // users could never read the end of it.
   function scrollFeed(direction: -1 | 1) {
     const list = listRef.current;
-    if (list) {
-      list.scrollBy({ top: direction * list.clientHeight, behavior: 'smooth' });
+    if (!list) return;
+    const card = list.clientHeight > 0
+      ? list.querySelectorAll(':scope > .video-card')[Math.round(list.scrollTop / list.clientHeight)]
+      : undefined;
+    const text = card?.querySelector<HTMLElement>('.reading-scroll');
+    if (text) {
+      const room = direction > 0 ? text.scrollHeight - text.clientHeight - text.scrollTop : text.scrollTop;
+      if (room > 1) {
+        text.scrollBy({ top: direction * Math.min(room, text.clientHeight * 0.8), behavior: 'smooth' });
+        return;
+      }
     }
+    list.scrollBy({ top: direction * list.clientHeight, behavior: 'smooth' });
   }
 
   // Keyboard shortcuts while the feed is showing: ↓ or J for the next video, ↑ or K for the
@@ -514,6 +569,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     onShowLeaderboard: showLeaderboard,
     onShowHistory: () => setView('history'),
     onShowAdmin: () => setView('admin'),
+    onShowAccount: () => setView('account'),
     onLogout,
   };
 
@@ -537,6 +593,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   if (view === 'history') return <Suspense fallback={<PageLoading />}><WatchHistoryPage {...navigation} onOpenVideo={openSavedVideo} /></Suspense>;
   if (view === 'leaderboard') return <Suspense fallback={<PageLoading />}><LeaderboardPage {...navigation} /></Suspense>;
   if (view === 'admin') return <Suspense fallback={<PageLoading />}><AdminPage {...navigation} /></Suspense>;
+  if (view === 'account') {
+    return <Suspense fallback={<PageLoading />}><AccountPage {...navigation} onAccountDeleted={onAccountDeleted ?? onLogout} /></Suspense>;
+  }
 
   return (
     <div id="feed-page" className="feed-page flex h-dvh flex-col">
@@ -549,6 +608,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         onShowLeaderboard={navigation.onShowLeaderboard}
         onShowHistory={navigation.onShowHistory}
         onShowAdmin={navigation.onShowAdmin}
+        onShowAccount={navigation.onShowAccount}
         onLogout={onLogout}
       />
 
@@ -563,6 +623,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onShowHistory={navigation.onShowHistory}
           onShowLeaderboard={navigation.onShowLeaderboard}
           onShowAdmin={navigation.onShowAdmin}
+          onShowAccount={navigation.onShowAccount}
           onLogin={onLogout}
           activity={activity}
         />
@@ -590,24 +651,30 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
                 </Alert>
               </div>
             )}
-            {videos.map((video) => (
-              <VideoCard
-                key={video.youtubeId}
-                video={video}
-                topicName={video.topicId !== undefined ? topicName.get(video.topicId) : undefined}
-                canSave={user !== null}
-                saved={savedIds.has(video.youtubeId)}
-                onToggleSaved={toggleSaved}
-                feedback={feedbackByVideo[video.youtubeId] ?? null}
-                onFeedbackChange={changeVideoFeedback}
-                highlighted={video.youtubeId === openedVideoId}
-                onPlay={recordPlay}
-                playlists={playlists ?? undefined}
-                onTogglePlaylist={togglePlaylistSaved}
-                onCreatePlaylist={createPlaylistAndSave}
-                onShowLeaderboard={navigation.onShowLeaderboard}
-              />
-            ))}
+            {items.map((item) => {
+              if (item.kind === 'reading') {
+                return <ReadingCard key={`reading-${item.reading.topicId}`} reading={item.reading} />;
+              }
+              const video = item.video;
+              return (
+                <VideoCard
+                  key={video.youtubeId}
+                  video={video}
+                  topicName={video.topicId !== undefined ? topicName.get(video.topicId) : undefined}
+                  canSave={user !== null}
+                  saved={savedIds.has(video.youtubeId)}
+                  onToggleSaved={toggleSaved}
+                  feedback={feedbackByVideo[video.youtubeId] ?? null}
+                  onFeedbackChange={changeVideoFeedback}
+                  highlighted={video.youtubeId === openedVideoId}
+                  onPlay={recordPlay}
+                  playlists={playlists ?? undefined}
+                  onTogglePlaylist={togglePlaylistSaved}
+                  onCreatePlaylist={createPlaylistAndSave}
+                  onShowLeaderboard={navigation.onShowLeaderboard}
+                />
+              );
+            })}
 
             {isEmpty && (
               <FeedMessage icon={<Inbox />}>
@@ -644,7 +711,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
         <UpNext
           videos={videos}
-          currentIndex={currentIndex}
+          currentIndex={videoIndexAt(items, currentIndex)}
           loading={loading || finding}
           onSelect={scrollToVideo}
           suggestions={suggestions}

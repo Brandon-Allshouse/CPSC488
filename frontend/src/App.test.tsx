@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchCurrentUser, logout } from './api/auth';
+import { deleteAccount, fetchCurrentUser, logout } from './api/auth';
 import {
   fetchFeed,
   fetchMyInterests,
@@ -19,6 +19,7 @@ vi.mock('./api/auth', () => ({
   logout: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
+  deleteAccount: vi.fn(),
 }));
 vi.mock('./api/feed', () => ({
   fetchTopics: vi.fn(),
@@ -124,6 +125,24 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByText('Welcome back')).toBeTruthy();
     expect(logout).toHaveBeenCalled();
+  });
+
+  it('deleting the account goes back to the login page', async () => {
+    vi.mocked(fetchCurrentUser).mockResolvedValue(testUser);
+    vi.mocked(fetchMyInterests).mockResolvedValue([1]);
+    vi.mocked(deleteAccount).mockResolvedValue(undefined);
+    render(<App />);
+
+    fireEvent.click(await screen.findByText('Profile'));
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Account' }));
+    fireEvent.change(await screen.findByLabelText('Your password'), { target: { value: 'quiet lemon river walk' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+
+    expect(await screen.findByText('Welcome back')).toBeTruthy();
+    expect(deleteAccount).toHaveBeenCalledWith('quiet lemon river walk');
+    // the backend already ended the session, so there's no logout call
+    expect(logout).not.toHaveBeenCalled();
   });
 
   it('adds a suggested subject from the feed and starts the feed over with it', async () => {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bookmark, Eye, Heart, History, Home, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy } from 'lucide-react';
+import { Bookmark, Eye, Heart, History, Home, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,8 @@ interface Props {
   onShowHistory: () => void;
   onShowLeaderboard: () => void;
   onShowAdmin: () => void;
+  /** The Account page. Left out, or for guests, the link isn't shown. */
+  onShowAccount?: () => void;
   /** For guests this goes to the login page. */
   onLogin: () => void;
   /** Signed-in users' numbers for the "Your progress" box. Left out, the box isn't shown. */
@@ -63,6 +65,7 @@ export default function FeedSidebar({
   onShowHistory,
   onShowLeaderboard,
   onShowAdmin,
+  onShowAccount,
   onLogin,
   activity,
 }: Props) {
@@ -89,6 +92,11 @@ export default function FeedSidebar({
         {user?.admin && (
           <NavItem icon={<ShieldCheck />} onClick={onShowAdmin}>
             Admin
+          </NavItem>
+        )}
+        {user && onShowAccount && (
+          <NavItem icon={<UserRound />} onClick={onShowAccount}>
+            Account
           </NavItem>
         )}
       </nav>

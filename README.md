@@ -25,6 +25,9 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
   title takes you back to that video in your feed. The feed stops showing videos you disliked and
   shows less from their channels. Guests can vote too; their votes stay in the browser
+- Quick reads: every few videos, a card with the opening of a picked topic's Wikipedia article and
+  a link to read the rest, credited to Wikipedia (looked up slowly in the background through
+  Wikipedia's official API)
 - Save videos with the bookmark button: every account has a "Watch later" playlist, and you can make
   your own playlists. They're all on the "Your videos" page in the Profile menu
 - A Study notebook: save videos to it from the same bookmark button, write a private note on each,
@@ -50,6 +53,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   (Your videos → Learning progress)
 - Admin page: ban users, blacklist videos, remove topics users added, see a log of every admin
   action, and read the security log (logins, failed logins, blocked requests)
+- Account page (Profile menu → Account): see your sign-in details, and delete your account and
+  everything in it for good (asks for your password again)
 
 ## Stack (subject to change)
 
@@ -294,6 +299,7 @@ and even-numbered Node versions. The versions in between only get about six mont
 | Login page shows `Request failed (500)`, and frontend logs show `ECONNREFUSED` | The backend isn't running or crashed. Look for the error in the `backend-1` lines, or run `docker compose logs backend`. |
 | The page says `Couldn't reach BrainFeed. Check your connection and try again.` | The browser got no answer at all, so the frontend container itself is down (or you're offline). Run `docker compose up` and refresh. |
 | Frontend edits don't show up | Wait a second (changes are detected by polling), then refresh. If still stuck, `Ctrl+C` and `docker compose up`. |
+| Frontend: `EACCES: permission denied` (in `node_modules` or `dist`) | The frontend runs as the unprivileged `node` user, and those files were written by an older container running as root. `docker compose up` fixes it on its own (the `frontend-init` step hands them over); for a `docker compose run --no-deps frontend ...`, run `docker compose run --rm frontend-init` once first. |
 | `Too many failed login attempts` while testing | 10 wrong passwords in 15 minutes blocks your IP (see `LoginThrottle`). The limits are kept in memory, so run `docker compose restart backend`. |
 | Video Summary says "The summary writer isn't running right now" | Right after the first `docker compose up`, the model is still downloading: wait for `ollama-pull-1` to print `success`. Otherwise run `docker compose logs ollama ollama-pull` and `docker compose logs backend` (look for `Study material paused`). If the model is missing, `docker compose up -d ollama-pull` downloads it again. |
 | New topics stay under "Explore" | The AI review moves them to a better subject, so Ollama is down or the model is still downloading (same fix as the row above). Waiting topics are reviewed the next time the backend starts. Adding topics still works without it. |
@@ -427,7 +433,7 @@ Then start your next change from step 1.
 Settings are read from `.env` in the repo root, and real environment variables override it.
 Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`,
 `PASSWORD_PEPPER`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`,
-`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
+`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 Inside Docker, `docker-compose.yml` overrides `DB_URL`, `TRUSTED_PROXIES` and `OLLAMA_URL` for you.
 The test runner also reads an optional `TEST_DB_NAME` (see [docs/testing.md](docs/testing.md)).
 
@@ -494,7 +500,7 @@ Sign up, log in, log out and the current user, under `/api/auth`. See
 ### Feed API
 
 Topics, interests, thumbs up/down and the feed: `/api/topics`, `/api/me/interests`,
-`/api/me/video-feedback`, `/api/feed`. See [docs/api.md](docs/api.md#feed-api).
+`/api/me/video-feedback`, `/api/feed`, and Quick reads at `/api/readings`. See [docs/api.md](docs/api.md#feed-api).
 
 ### Watch history API
 
@@ -545,7 +551,9 @@ UPDATE users SET is_admin = true WHERE username = 'testuser';
 
 The change takes effect on that user's next request; reload the page and **Admin** appears in the
 Profile menu. Set it back to `false` the same way to remove access. An admin can't be banned, so
-remove admin access first if you ever need to.
+remove admin access first if you ever need to. Admins can delete their own account like anyone
+else, except the last one: make someone else an admin first, so there's always someone who can
+moderate.
 
 ## Security
 
@@ -565,7 +573,8 @@ This is a class project, so scope is going to move around as we go. Rough direct
    model running locally in Ollama. **Done:** scoring (first answers saved and checked on the
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions
    (Your videos → Review)
-5. **Later:** web scraping for learning material beyond YouTube (sources to be decided)
+5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, through its official API.
+   **Maybe next:** more sources with open licenses (OpenStax, MIT OpenCourseWare)
 6. **Done:** add any topic. Users type a topic and get it in about a second; the LLM then
    reviews it in the background (better subject and search, harmful ones removed), so any subject
    can be covered. The list seeded in `R__schema.sql` is now the starting catalog. **Maybe

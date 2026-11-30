@@ -131,9 +131,35 @@ services:
     networks:
       - llm
 
+  # One-shot step before the frontend starts. A new named volume belongs to root, and older ones were
+  # filled by npm running as root, so it hands node_modules to the image's unprivileged "node" user
+  # (uid 1000); that's skipped once the folder is already theirs. Files an older root container
+  # wrote into ./frontend (dist/, say) are only writable by root, so those are handed over too.
+  # It only has the CHOWN capability and no network.
+  frontend-init:
+    image: node:24-trixie-slim
+    user: root
+    command:
+      - sh
+      - -c
+      - >-
+        [ "$$(stat -c %u /app/node_modules)" = 1000 ] || chown -R node:node /app/node_modules;
+        find /app -path /app/node_modules -prune -o -user root ! -perm -o+w -exec chown node:node {} +
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   frontend:
     logging: *default-logging
     image: node:24-trixie-slim
+    # Not root, so a malicious npm package or a Vite bug can't take over the container as root.
+    # "node" comes with the image; frontend-init above gives it node_modules.
+    user: node
     working_dir: /app
     # Installs packages (a quick no-op when nothing changed) and starts the Vite dev server.
     # --host makes it reachable from outside the container.
@@ -152,7 +178,10 @@ services:
     ports:
       - "127.0.0.1:5173:5173"
     depends_on:
-      - backend
+      backend:
+        condition: service_started
+      frontend-init:
+        condition: service_completed_successfully
     # Not on the data network, so the frontend container can't reach the database at all.
     networks:
       - web

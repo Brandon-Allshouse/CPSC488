@@ -113,10 +113,64 @@ class TopicRepositoryTest {
     void recentlyFetchedTopicsAreNotDue() {
         topics.markFetched(math);
         assertFalse(topics.dueForRefresh(Duration.ofDays(7)).stream().anyMatch(t -> t.id() == math));
-        assertEquals(1, topics.searchesInLastDay());
         TestDatabase.exec("UPDATE topics SET videos_fetched_at = now() - interval '8 days' WHERE id = ?", math);
         assertTrue(topics.dueForRefresh(Duration.ofDays(7)).stream().anyMatch(t -> t.id() == math));
+    }
+
+    @Test
+    void theSearchBudgetIsCountedFromTheSearchLog() {
         assertEquals(0, topics.searchesInLastDay());
+        topics.recordSearch();
+        topics.recordSearch();
+        assertEquals(2, topics.searchesInLastDay());
+        // marking topics fetched no longer counts on its own; only logged searches do
+        topics.markFetched(math);
+        assertEquals(2, topics.searchesInLastDay());
+    }
+
+    @Test
+    void searchesOlderThanADayStopCountingAndOldRowsArePruned() {
+        topics.recordSearch();
+        TestDatabase.exec("UPDATE youtube_searches SET searched_at = now() - interval '25 hours'");
+        assertEquals(0, topics.searchesInLastDay());
+        // kept until two days old, then deleted the next time a search is logged
+        topics.recordSearch();
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM youtube_searches"));
+        TestDatabase.exec("UPDATE youtube_searches SET searched_at = now() - interval '3 days' WHERE searched_at < now() - interval '1 day'");
+        topics.recordSearch();
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM youtube_searches"));
+        assertEquals(2, topics.searchesInLastDay());
+    }
+
+    @Test
+    void deletingASearchedTopicDoesntGiveItsSearchBack() {
+        // counting from topics.videos_fetched_at lost a search whenever its topic was removed
+        long comets = TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, created_by) "
+                + "VALUES (?, 'Comets', 'comets', 'ai', ?) RETURNING id", space, user);
+        topics.recordSearch();
+        topics.markFetched((int) comets);
+        TestDatabase.exec("DELETE FROM topics WHERE id = ?", comets);
+        assertEquals(1, topics.searchesInLastDay());
+    }
+
+    @Test
+    void theSearchBudgetSurvivesARestart() {
+        for (int i = 0; i < FeedRefresher.DAILY_SEARCH_BUDGET; i++) {
+            topics.recordSearch();
+        }
+        // a freshly started backend: new objects, nothing in memory
+        FeedRefresherTest.FakeYouTube youtube = new FeedRefresherTest.FakeYouTube();
+        FeedRefresher restarted = new FeedRefresher(new TopicRepository(TestDatabase.get()),
+                new VideoRepository(TestDatabase.get()), youtube, Runnable::run);
+        assertFalse(restarted.fetchMissing(List.of(math)));
+        restarted.run();
+        assertTrue(youtube.searchedFor.isEmpty());
+
+        // a day later it's back
+        TestDatabase.exec("UPDATE youtube_searches SET searched_at = now() - interval '25 hours'");
+        assertTrue(restarted.fetchMissing(List.of(math)));
+        assertEquals(1, youtube.searchedFor.size());
+        assertEquals(1, topics.searchesInLastDay());
     }
 
     @Test

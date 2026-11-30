@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.auth;
 
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.ClientIp;
+import edu.cpsc488.brainfeed.db.Database;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -97,6 +98,76 @@ public class UserRepository {
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /** What {@link #delete} did. */
+    enum Deleted { DELETED, LAST_ADMIN, NOT_FOUND }
+
+    // Two admins deleting themselves at once could each see the other and both go, leaving none.
+    // Taking this lock first makes the second one wait and then count again. Any fixed number
+    // works as long as no other advisory lock uses it (AiTopicRepository uses its own).
+    private static final long LAST_ADMIN_LOCK = 488_002;
+
+    /**
+     * Deletes an account for good (SECURITY.md gap 21). Every table that points at users cascades
+     * or sets NULL (SchemaTest checks that), so sessions, interests, votes, playlists, notes,
+     * history and scores go with it. The admin log keeps its entries for accountability, but
+     * without the personal data: a ban or unban of this user no longer names them, and this
+     * user's own admin actions lose their IP (admin_id is set to NULL by the foreign key). The
+     * last admin can't be deleted, so there's always someone who can moderate.
+     */
+    Deleted delete(long userId) {
+        return Database.inTransaction(dataSource, conn -> {
+            Boolean admin = null;
+            try (PreparedStatement ps = conn.prepareStatement("SELECT is_admin FROM users WHERE id = ?")) {
+                ps.setLong(1, userId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        admin = rs.getBoolean(1);
+                    }
+                }
+            }
+            if (admin == null) {
+                return Deleted.NOT_FOUND;
+            }
+            if (admin) {
+                try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
+                    lock.setLong(1, LAST_ADMIN_LOCK);
+                    lock.execute();
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT count(*) FROM users WHERE is_admin AND id <> ?")) {
+                    ps.setLong(1, userId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        rs.next();
+                        if (rs.getLong(1) == 0) {
+                            return Deleted.LAST_ADMIN;
+                        }
+                    }
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE admin_actions SET ip = NULL WHERE admin_id = ?")) {
+                    ps.setLong(1, userId);
+                    ps.executeUpdate();
+                }
+            }
+            // AdminRepository.logUserAction writes the target as "username (#id)". right() rather
+            // than LIKE, since "_" in a username would be a wildcard.
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    UPDATE admin_actions SET target = 'deleted account'
+                    WHERE action IN ('ban_user', 'unban_user') AND right(target, length(?)) = ?
+                    """)) {
+                String suffix = " (#" + userId + ")";
+                ps.setString(1, suffix);
+                ps.setString(2, suffix);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM users WHERE id = ?")) {
+                ps.setLong(1, userId);
+                ps.executeUpdate();
+            }
+            return Deleted.DELETED;
+        });
     }
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */

@@ -25,6 +25,10 @@ import edu.cpsc488.brainfeed.feed.PlaylistRepository;
 import edu.cpsc488.brainfeed.feed.TopicRepository;
 import edu.cpsc488.brainfeed.feed.VideoRepository;
 import edu.cpsc488.brainfeed.feed.YouTubeClient;
+import edu.cpsc488.brainfeed.reading.ReadingController;
+import edu.cpsc488.brainfeed.reading.ReadingRefresher;
+import edu.cpsc488.brainfeed.reading.ReadingRepository;
+import edu.cpsc488.brainfeed.reading.WikipediaClient;
 import edu.cpsc488.brainfeed.saved.SavedVideoController;
 import edu.cpsc488.brainfeed.saved.SavedVideoRepository;
 import edu.cpsc488.brainfeed.saved.StudyNoteController;
@@ -190,6 +194,22 @@ public class App {
         WatchHistoryController history = new WatchHistoryController(
                 new WatchHistoryRepository(dataSource, WatchHistoryController.LIMIT), auth);
         PlaylistController playlists = new PlaylistController(new PlaylistRepository(dataSource), auth);
+        // Quick reads: Wikipedia openings for each topic, looked up slowly in the background on a
+        // thread of their own (each request waits 7 seconds after the last, which mustn't hold up
+        // YouTube fetches). WIKIPEDIA_READINGS=false turns the lookups off, e.g. to work offline;
+        // already stored readings are still shown.
+        ReadingRepository readingRepository = new ReadingRepository(dataSource);
+        ReadingController readings = new ReadingController(readingRepository);
+        ScheduledExecutorService readingWorker = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "reading-refresher");
+            thread.setDaemon(true);
+            return thread;
+        });
+        if (Boolean.parseBoolean(settings.get("WIKIPEDIA_READINGS", "true"))) {
+            ReadingRefresher readingRefresher = new ReadingRefresher(readingRepository,
+                    new WikipediaClient(settings.get("WIKIPEDIA_CONTACT", null)));
+            readingWorker.scheduleWithFixedDelay(readingRefresher, 0, 10, TimeUnit.MINUTES);
+        }
 
         Javalin app = Javalin.create(config -> {
             configure(config, secureCookies, allowedOrigins);
@@ -210,11 +230,13 @@ public class App {
             leaderboard.register(config.routes);
             missedQuestions.register(config.routes);
             topicFinder.register(config.routes);
+            readings.register(config.routes);
         });
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             scheduler.shutdownNow();
             reviewWorker.shutdownNow();
+            readingWorker.shutdownNow();
             app.stop();
             dataSource.close();
         }));

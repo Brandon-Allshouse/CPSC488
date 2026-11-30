@@ -381,6 +381,20 @@ class StudyGeneratorTest {
     }
 
     @Test
+    void aFullQueueDoesNotUseUpTheIpLimit() {
+        // the IP is counted up front now, so a request the queue turns away must give it back
+        StudyGenerator generator = generator();
+        for (String id : moreVideos(StudyGenerator.MAX_QUEUE)) {
+            generator.request(id, "198.51.100.20");
+        }
+        for (int i = 0; i < StudyGenerator.NEW_PER_IP_PER_HOUR; i++) {
+            assertEquals(StudyGenerator.Status.BUSY, generator.request(VIDEO, "203.0.113.7").status());
+        }
+        runJobs();
+        assertEquals(StudyGenerator.Status.PENDING, generator.request(VIDEO, "203.0.113.7").status());
+    }
+
+    @Test
     void askingAgainForOneInTheQueueDoesNotCountAgainstTheIp() {
         // the page polls while it waits, and that shouldn't use up the limit
         StudyGenerator generator = generator();

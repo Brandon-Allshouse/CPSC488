@@ -26,11 +26,19 @@ When you add a route, add it here and, for `/api/me` and `/api/admin`, to `Acces
 | POST   | `/api/auth/login`    | `{ email, password }`           | `200 { user }`, and sets session cookie            |
 | POST   | `/api/auth/logout`   | none                            | `204`, and ends the session                        |
 | GET    | `/api/auth/me`       | none                            | `200 { user }`, or `401` if not logged in          |
+| DELETE | `/api/me/account`    | `{ password }` (login required) | `204`; deletes the account for good, ends all its sessions and clears the cookie |
 
 `user` is `{ id, email, username, createdAt, admin }`. Other error codes: `400` invalid input, `403`
 account banned (login only, and only after the right password), `409` email or username taken, `429`
 too many attempts. The session cookie is `brainfeed_session` locally and `__Host-brainfeed_session`
 with `COOKIE_SECURE=true`.
+
+Deleting an account needs the current password even with a valid session: `400` if it's missing,
+`403` if it's wrong (not `401`, since the session is fine), `429` after too many wrong ones (they
+count against the same 10-per-15-minutes limits as failed logins for that account and IP), and
+`409` for the last admin, who has to make someone else an admin first. Everything the user owns is
+deleted with the account (see [database.md](database.md#learning-progress), the note under the last table), and the admin log
+keeps its entries without their name or IP.
 
 ## Feed API
 
@@ -43,6 +51,7 @@ with `COOKIE_SECURE=true`.
 | PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
 | GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below |
+| GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ topicId, topicName, title, extract, url }] }`; see "Quick reads" |
 
 Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
 has its subject's id; a topic a user typed can also sit under a seeded sub-subject (Cybersecurity ›
@@ -89,6 +98,22 @@ comma-separated YouTube ids, at most 50 each, or a `400`. A signed-in user's `di
 parameters are ignored, since the session decides whose votes count. Signing in deletes the
 browser's guest votes rather than copying them to the account, since on a shared computer they
 may be someone else's.
+
+### Quick reads
+
+`/api/readings` returns up to 30 Quick reads for the topics and everything under them (the same
+topics the feed covers). A Quick read is the opening of the topic's Wikipedia article: `title`
+is the article's title, `extract` is a few whole sentences (at most 700 characters, paragraphs
+separated by a blank line) and `url` is always `https://en.wikipedia.org/?curid=<page id>`. The
+order is shuffled by `seed`, so pass the feed's seed. Two topics that found the same article show
+it once, and typed topics only get one after their AI review. The frontend shows one after every
+5 videos, each once.
+
+It's public like the feed, and it only reads the `topic_readings` table: no request ever makes
+the backend contact Wikipedia. `ReadingRefresher` fills that table in the background (see
+[architecture.md](architecture.md#wikipedia-quick-reads)). Topic ids follow the feed's rules (1 to
+200 numbers, otherwise a `400`); ids that aren't topics just match nothing. A topic without a
+reading yet (or with no article that clearly fits) simply has none.
 
 ## Watch history API
 

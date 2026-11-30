@@ -34,13 +34,14 @@ written out in the schema file so every database gets the same ones.
 |---|---|---|---|
 | `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. `duration_seconds` (0 to a day, null until looked up) was added later, so it's an `ALTER` under "Changes to existing tables". The feed is served from here | `VideoRepository` |
 | `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked`. The feed leaves disliked videos out and shows less from their channels (`VideoRepository.page`) | `VideoRepository` |
+| `youtube_searches` | One row per YouTube search `FeedRefresher` started, failed ones too | The 80-a-day search budget is counted from here, so restarts don't reset it. Not linked to `topics`, so deleting a searched topic doesn't give its search back. Rows older than two days are deleted as new ones are added | `TopicRepository` |
 
 ### Admin
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null). AI review removals have no admin and no IP | `AdminRepository`, `AiTopicRepository` |
+| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null, and the IP blanked when they delete it themselves). AI review removals have no admin and no IP | `AdminRepository`, `AiTopicRepository`, `UserRepository` |
 
 ### Watch history, playlists and the Study notebook
 
@@ -69,6 +70,15 @@ written out in the schema file so every database gets the same ones.
 
 AI topics themselves live in `topics` (`source = 'ai'`).
 
+### Quick reads
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `topic_readings` | The opening of each topic's Wikipedia article | One row per looked-up topic. `page_id`, `title` and `extract` are all set (found) or all null (no article fits, retried after 30 days). No URL is stored: the link is built from `page_id`. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. Deleted with the topic | `ReadingRepository` |
+
+`topics.wikipedia_title` sets the article by hand for seeded topics whose name finds the wrong
+one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
+
 ### Learning progress
 
 | Table | What it holds | Notes | Used by |
@@ -79,8 +89,11 @@ Everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so delet
 removes its data. The four places that only record who did something (`topics.created_by`,
 `banned_videos.banned_by`, `banned_topic_names.banned_by`, `admin_actions.admin_id`) are set to
 null instead, so the bans and the audit log stay. `SchemaTest` fails if a new reference to `users`
-does neither. There's no delete-account endpoint yet; to delete one by hand, `DELETE FROM users
-WHERE id = ...` in psql does all of this.
+does neither. Users delete their own account with `DELETE /api/me/account` (`UserRepository.delete`),
+which also blanks what the audit log kept about them: a ban or unban of that user gets the target
+`deleted account` instead of `username (#id)`, and a deleted admin's actions lose their IP. The
+last admin can't be deleted. Deleting by hand (`DELETE FROM users WHERE id = ...` in psql) does the
+cascades but not that cleanup.
 
 ## Migrations
 

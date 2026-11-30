@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -25,8 +24,8 @@ import java.util.concurrent.RejectedExecutionException;
  *       searched, those get searched right away, so a new pick doesn't sit empty for hours.</li>
  * </ul>
  * Each search costs 100 of our 10,000 free daily quota units, and anyone (even a guest) can open
- * the feed, so both paths share a daily budget. The budget is counted from the database, so
- * restarting the backend doesn't reset it.
+ * the feed, so both paths share a daily budget. Every search is logged in the youtube_searches
+ * table and the budget is counted from there, so restarting the backend doesn't reset it.
  */
 public class FeedRefresher implements Runnable, FeedController.MissingVideoFetcher {
 
@@ -50,11 +49,6 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
     // topics already waiting to be fetched, so polling the feed doesn't queue them again
     private final Set<Integer> queued = ConcurrentHashMap.newKeySet();
     private volatile Instant pausedUntil = Instant.MIN;
-    // When each search in the last day started, guarded by itself. The database count drops a
-    // search when its topic is deleted (the AI review or an admin removing it), so adding topics
-    // the review then removes would free up budget again and again. This one can't be undone;
-    // the larger of the two counts is used, and the database still covers restarts.
-    private final ArrayDeque<Instant> recentSearches = new ArrayDeque<>();
 
     public FeedRefresher(TopicRepository topics, VideoRepository videos, YouTubeClient youtube, Executor executor) {
         this(topics, videos, youtube, executor, Clock.systemUTC());
@@ -136,10 +130,8 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
     private void search(List<TopicRepository.SearchTopic> toSearch) {
         try {
             for (TopicRepository.SearchTopic topic : toSearch) {
-                // counted before the call: YouTube charges for it even if saving fails afterwards
-                synchronized (recentSearches) {
-                    recentSearches.addLast(clock.instant());
-                }
+                // logged before the call: YouTube charges for it even if it or saving fails
+                topics.recordSearch();
                 List<Video> found = youtube.search(topic.id(), topic.searchQuery());
                 videos.saveAll(found);
                 topics.markFetched(topic.id());
@@ -154,19 +146,9 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
         }
     }
 
-    // Every successful search marks its topic, so topics marked in the last day = searches used,
-    // unless some of those topics were deleted since; see recentSearches.
+    // Counted from the youtube_searches log, which has every search tried (failed ones too) and
+    // isn't tied to topics, so neither a restart nor deleting a searched topic gives budget back.
     private int remainingBudget() {
-        return DAILY_SEARCH_BUDGET - Math.max(topics.searchesInLastDay(), searchesInLastDayHere());
-    }
-
-    private int searchesInLastDayHere() {
-        Instant cutoff = clock.instant().minus(Duration.ofDays(1));
-        synchronized (recentSearches) {
-            while (!recentSearches.isEmpty() && recentSearches.peekFirst().isBefore(cutoff)) {
-                recentSearches.removeFirst();
-            }
-            return recentSearches.size();
-        }
+        return DAILY_SEARCH_BUDGET - topics.searchesInLastDay();
     }
 }

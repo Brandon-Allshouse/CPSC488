@@ -50,6 +50,17 @@ describe('FeedHeader', () => {
     expect(handlers.onLogout).not.toHaveBeenCalled();
   });
 
+  it('shows the Account item to signed-in users only', () => {
+    const onShowAccount = vi.fn();
+    const { rerender } = render(<FeedHeader user={null} {...handlers} onShowAccount={onShowAccount} />);
+    fireEvent.click(screen.getByText('Profile'));
+    expect(screen.queryByRole('button', { name: 'Account' })).toBeNull();
+
+    rerender(<FeedHeader user={testUser} {...handlers} onShowAccount={onShowAccount} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+    expect(onShowAccount).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the Admin item only to admins', () => {
     const onShowAdmin = vi.fn();
     const { rerender } = render(<FeedHeader user={testUser} {...handlers} onShowAdmin={onShowAdmin} />);

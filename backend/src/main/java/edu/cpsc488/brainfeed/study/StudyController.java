@@ -136,18 +136,20 @@ public class StudyController {
         ctx.json(body);
     }
 
-    // Counted before the input is checked, so a flood of bad requests is limited too.
+    // Counted before the input is checked, so a flood of bad requests is limited too. Each limit is
+    // checked and counted in one step (checking first and counting after let a burst all get past
+    // the check); an answer refused by the account limit gives the IP its count back.
     private void limit(Context ctx, Optional<User> user) {
         String ipKey = "ip:" + ctx.ip();
-        String userKey = user.map(u -> "user:" + u.id()).orElse(null);
-        if (perIp.isLimited(ipKey) || (userKey != null && perUser.isLimited(userKey))) {
+        boolean allowed = perIp.tryRecord(ipKey);
+        if (allowed && user.isPresent() && !perUser.tryRecord("user:" + user.get().id())) {
+            perIp.undoLast(ipKey);
+            allowed = false;
+        }
+        if (!allowed) {
             SecurityLog.failure("quiz_answer_rate_limited", ctx, user.map(User::id).orElse(null),
                     "too many quiz answers");
             throw ApiException.tooManyRequests("You're answering very fast. Wait a minute and try again.");
-        }
-        perIp.record(ipKey);
-        if (userKey != null) {
-            perUser.record(userKey);
         }
     }
 

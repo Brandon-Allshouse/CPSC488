@@ -233,6 +233,27 @@ class TopicFinderApiTest {
     }
 
     @Test
+    void requestsSentAllAtOnceStillStopAtTheHourlyLimit() throws Exception {
+        // the limit used to be checked first and counted after, so a burst all got past the check
+        ExecutorService pool = Executors.newFixedThreadPool(20);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < TopicFinder.REQUESTS_PER_HOUR + 30; i++) {
+                results.add(pool.submit(() -> add("Math").statusCode()));
+            }
+            int served = 0;
+            for (Future<Integer> result : results) {
+                int status = result.get();
+                assertTrue(status == 200 || status == 429, "status " + status);
+                served += status == 200 ? 1 : 0;
+            }
+            assertEquals(TopicFinder.REQUESTS_PER_HOUR, served);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void writesNeedTheCsrfHeaders() {
         // another site's page posting with the user's cookie: App.configure refuses it first
         HttpResponse<String> crossSite = server.send(server.builder("/api/me/topics")

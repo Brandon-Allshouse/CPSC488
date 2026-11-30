@@ -72,6 +72,7 @@ class AccessControlTest {
             new String[]{"POST", "/api/me/learning-progress/video000001/review", null},
             new String[]{"GET", "/api/me/missed-questions", null},
             new String[]{"POST", "/api/me/missed-questions/video000001/answers", "{\"question\":0,\"choice\":1}"},
+            new String[]{"DELETE", "/api/me/account", "{\"password\":\"quiet lemon river walk\"}"},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(

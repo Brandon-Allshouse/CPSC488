@@ -282,6 +282,126 @@ class AuthApiTest {
         assertTrue(cookie.contains("Secure"), cookie);
     }
 
+    static final String DELETE_BODY = "{\"password\":\"" + PASSWORD + "\"}";
+    static final String DELETE_WRONG = "{\"password\":\"not the right password\"}";
+
+    @Test
+    void deletingYourAccountNeedsYourPasswordAndEndsEverySession() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        // a second browser signed in to the same account
+        server.send("POST", "/api/auth/logout", null);
+        HttpResponse<String> other = server.send("POST", "/api/auth/login", LOGIN);
+        String otherCookie = sessionCookie(other).split(";")[0];
+        server.clearCookies();
+        server.send("POST", "/api/auth/login", LOGIN);
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM sessions"));
+
+        HttpResponse<String> deleted = server.send("DELETE", "/api/me/account", DELETE_BODY);
+
+        assertEquals(204, deleted.statusCode(), deleted.body());
+        assertTrue(sessionCookie(deleted).contains("Max-Age=0"), sessionCookie(deleted));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM users"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM sessions"));
+        assertEquals(401, server.get("/api/auth/me").statusCode());
+        assertEquals(401, server.send(server.builder("/api/auth/me").header("Cookie", otherCookie).GET()).statusCode());
+        // the account is really gone: logging in fails and the email can sign up again
+        assertEquals(401, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+        assertEquals(201, server.send("POST", "/api/auth/register", REGISTER).statusCode());
+    }
+
+    @Test
+    void aWrongOrMissingPasswordDeletesNothing() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        HttpResponse<String> wrong = server.send("DELETE", "/api/me/account", DELETE_WRONG);
+        // 403, not 401, so the page doesn't think the session ended
+        assertEquals(403, wrong.statusCode());
+        assertEquals(400, server.send("DELETE", "/api/me/account", "{}").statusCode());
+        assertEquals(400, server.send("DELETE", "/api/me/account", null).statusCode());
+        assertEquals(403, server.send("DELETE", "/api/me/account",
+                "{\"password\":\"" + "x".repeat(PasswordPolicy.MAX_LENGTH + 1) + "\"}").statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM users"));
+        assertEquals(200, server.get("/api/auth/me").statusCode());
+    }
+
+    @Test
+    void deletingNeedsASessionAndOnlyEverDeletesYourOwnAccount() {
+        assertEquals(401, server.send("DELETE", "/api/me/account", DELETE_BODY).statusCode());
+        server.send("POST", "/api/auth/register", REGISTER);
+        server.clearCookies();
+        server.send("POST", "/api/auth/register",
+                "{\"email\":\"other@sru.edu\",\"username\":\"otheruser\",\"password\":\"" + PASSWORD + "\"}");
+        // there's no user id to send; a made-up field is refused rather than ignored
+        assertEquals(400, server.send("DELETE", "/api/me/account",
+                "{\"password\":\"" + PASSWORD + "\",\"userId\":1}").statusCode());
+        assertEquals(204, server.send("DELETE", "/api/me/account", DELETE_BODY).statusCode());
+        assertEquals("testuser", TestDatabase.text("SELECT string_agg(username, ',') FROM users"));
+    }
+
+    @Test
+    void deletingFollowsTheCsrfRules() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        HttpResponse<String> crossSite = server.send(server.builder("/api/me/account")
+                .header("Content-Type", "application/json")
+                .header("Origin", "https://evil.example")
+                .method("DELETE", java.net.http.HttpRequest.BodyPublishers.ofString(DELETE_BODY)));
+        assertEquals(403, crossSite.statusCode());
+        HttpResponse<String> form = server.send(server.builder("/api/me/account")
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Origin", ApiServer.ORIGIN)
+                .method("DELETE", java.net.http.HttpRequest.BodyPublishers.ofString("password=" + PASSWORD)));
+        assertEquals(415, form.statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void wrongDeletePasswordsShareTheLoginLimit() {
+        // a stolen session mustn't give extra password guesses on top of the login form's 10
+        server.send("POST", "/api/auth/register", REGISTER);
+        for (int i = 0; i < 10; i++) {
+            assertEquals(403, server.send("DELETE", "/api/me/account", DELETE_WRONG).statusCode());
+        }
+        assertEquals(429, server.send("DELETE", "/api/me/account", DELETE_WRONG).statusCode());
+        assertEquals(429, server.send("DELETE", "/api/me/account", DELETE_BODY).statusCode());
+        assertEquals(429, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void wrongDeletePasswordsSentAllAtOnceStillOnlyGetTenGuesses() throws Exception {
+        server.send("POST", "/api/auth/register", REGISTER);
+        ExecutorService pool = Executors.newFixedThreadPool(30);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < 30; i++) {
+                results.add(pool.submit(() -> server.send("DELETE", "/api/me/account", DELETE_WRONG).statusCode()));
+            }
+            int checked = 0;
+            for (Future<Integer> result : results) {
+                int status = result.get();
+                assertTrue(status == 403 || status == 429, "status " + status);
+                checked += status == 403 ? 1 : 0;
+            }
+            assertEquals(10, checked);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void theOnlyAdminCantDeleteTheirAccount() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        TestDatabase.exec("UPDATE users SET is_admin = true");
+        HttpResponse<String> refused = server.send("DELETE", "/api/me/account", DELETE_BODY);
+        assertEquals(409, refused.statusCode());
+        assertTrue(server.json(refused).get("error").asText().contains("only admin"));
+        assertEquals(200, server.get("/api/auth/me").statusCode());
+
+        // with a second admin it works
+        TestDatabase.addUser("otheradmin");
+        TestDatabase.exec("UPDATE users SET is_admin = true");
+        assertEquals(204, server.send("DELETE", "/api/me/account", DELETE_BODY).statusCode());
+    }
+
     @Test
     void aMadeUpCookieIsJustNotLoggedIn() {
         HttpResponse<String> response = server.send(server.builder("/api/auth/me")

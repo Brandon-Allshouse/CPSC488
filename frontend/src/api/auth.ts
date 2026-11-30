@@ -36,6 +36,17 @@ export async function logout(): Promise<void> {
   await request<void>('/api/auth/logout', { method: 'POST' });
 }
 
+/**
+ * Deletes the signed-in account and everything in it, for good. The backend asks for the password
+ * again even though there's a session, and ends every session of the account.
+ */
+export async function deleteAccount(password: string): Promise<void> {
+  await request<void>('/api/me/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ password }),
+  });
+}
+
 /** Returns the logged-in user, or null if there's no valid session. */
 export async function fetchCurrentUser(): Promise<User | null> {
   try {

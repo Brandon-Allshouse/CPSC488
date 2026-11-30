@@ -10,10 +10,12 @@ import {
   type Video,
 } from '../api/feed';
 import { fetchWatchHistory, recordWatch } from '../api/history';
+import { fetchReadings, type Reading } from '../api/readings';
 import { scrollInto, useFakeIntersectionObserver } from '../test/fakeIntersectionObserver';
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import FeedPage, { suggestSubjects } from './FeedPage';
+import UpNext from '../components/UpNext';
 import { timeAgo } from '@/lib/format';
 import { resetGuestVotesForTests } from '@/lib/guestVotes';
 
@@ -66,8 +68,11 @@ vi.mock('../api/feed', () => ({
   saveMyVideoFeedback: vi.fn(),
 }));
 
-// The Up next column repeats the feed's titles; it has its own tests in UpNext.test.tsx.
-vi.mock('../components/UpNext', () => ({ default: () => null }));
+vi.mock('../api/readings', () => ({ fetchReadings: vi.fn() }));
+
+// The Up next column repeats the feed's titles; it has its own tests in UpNext.test.tsx. The
+// props it gets are checked here, for the video positions with Quick reads in between.
+vi.mock('../components/UpNext', () => ({ default: vi.fn(() => null) }));
 vi.mock('../api/leaderboard', () => ({
   fetchLeaderboard: vi.fn().mockResolvedValue({
     weekStart: '2026-11-09T00:00:00Z',
@@ -123,6 +128,7 @@ beforeEach(() => {
   vi.mocked(fetchMyPlaylists).mockReset().mockResolvedValue([]);
   vi.mocked(addToPlaylist).mockReset().mockResolvedValue(undefined);
   vi.mocked(createPlaylist).mockReset();
+  vi.mocked(fetchReadings).mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -672,6 +678,19 @@ describe('FeedPage', () => {
     expect(menuItem('Interests')).toBeTruthy();
   });
 
+  it('opens the Account page from the Profile menu and comes back', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    renderFeed();
+
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(menuItem('Account'));
+
+    expect(await screen.findByRole('heading', { name: 'Account' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
+    expect(screen.queryByRole('heading', { name: 'Account' })).toBeNull();
+  });
+
   it('lets an admin open the admin page and come back', async () => {
     vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
     renderFeed({ ...testUser, admin: true });
@@ -1021,5 +1040,119 @@ describe('suggestSubjects', () => {
     expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     expect(await within(screen.getByRole('region', { name: 'Study notebook' })).findByRole('button', { name: 'Notebook lesson' })).toBeTruthy();
     await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
+  });
+});
+
+describe('FeedPage Quick reads', () => {
+  const reading: Reading = {
+    topicId: 28,
+    topicName: 'Calculus',
+    title: 'Calculus',
+    extract: 'Calculus is the study of continuous change.',
+    url: 'https://en.wikipedia.org/?curid=5176',
+  };
+
+  it('asks for readings for the picked topics with the feed seed', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
+    renderFeed();
+    await settle();
+    expect(fetchReadings).toHaveBeenCalledTimes(1);
+    const [topicIds, seed] = vi.mocked(fetchReadings).mock.calls[0];
+    expect(topicIds).toEqual([1, 2]);
+    expect(Number.isInteger(seed)).toBe(true);
+  });
+
+  it('puts a Quick read after the fifth video', async () => {
+    vi.mocked(fetchReadings).mockResolvedValue([reading]);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5, 6].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed(null);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 6');
+    const cards = [...container.querySelectorAll('.feed-list > .video-card')];
+    expect(cards).toHaveLength(7);
+    expect(cards[5].classList.contains('reading-card')).toBe(true);
+    expect(within(cards[5] as HTMLElement).getByText('Calculus is the study of continuous change.')).toBeTruthy();
+  });
+
+  // jsdom does no layout, so the list's height and the scroll calls are set up by hand
+  function sizedList(container: HTMLElement) {
+    const list = container.querySelector<HTMLElement>('#feed-list')!;
+    Object.defineProperty(list, 'clientHeight', { value: 500, configurable: true });
+    list.scrollTo = vi.fn() as unknown as typeof list.scrollTo;
+    list.scrollBy = vi.fn() as unknown as typeof list.scrollBy;
+    return list;
+  }
+
+  function lastUpNextProps() {
+    return vi.mocked(UpNext).mock.lastCall![0];
+  }
+
+  it('keeps Up next counting videos while a Quick read is on screen', async () => {
+    vi.mocked(fetchReadings).mockResolvedValue([reading]);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5, 6].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 6');
+    const list = sizedList(container);
+
+    // the reading is card 5, after the fifth video (index 4)
+    list.scrollTop = 2500;
+    fireEvent.scroll(list);
+    expect(lastUpNextProps().currentIndex).toBe(4);
+
+    // picking the sixth video in Up next scrolls past the reading, to card 6
+    act(() => lastUpNextProps().onSelect(5));
+    expect(list.scrollTo).toHaveBeenCalledWith({ top: 3000, behavior: 'smooth' });
+  });
+
+  it('scrolls through a long Quick read with the keyboard before moving on', async () => {
+    vi.mocked(fetchReadings).mockResolvedValue([reading]);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5, 6].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 6');
+    const list = sizedList(container);
+    list.scrollTop = 2500;
+    const text = container.querySelector<HTMLElement>('.reading-scroll')!;
+    Object.defineProperty(text, 'clientHeight', { value: 300, configurable: true });
+    Object.defineProperty(text, 'scrollHeight', { value: 700, configurable: true });
+    text.scrollBy = vi.fn() as unknown as typeof text.scrollBy;
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(text.scrollBy).toHaveBeenCalledWith({ top: 240, behavior: 'smooth' });
+    expect(list.scrollBy).not.toHaveBeenCalled();
+
+    // at the end of the text, the next press moves to the next card
+    text.scrollTop = 400;
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(list.scrollBy).toHaveBeenCalledWith({ top: 500, behavior: 'smooth' });
+  });
+
+  it("keeps the video on screen in place when readings arrive late", async () => {
+    let finishReadings: (readings: Reading[]) => void = () => undefined;
+    vi.mocked(fetchReadings).mockReturnValue(new Promise((resolve) => { finishReadings = resolve; }));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5, 6].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 6');
+    const list = sizedList(container);
+    // watching the sixth video, before the reading has loaded
+    list.scrollTop = 2500;
+    fireEvent.scroll(list);
+
+    await act(async () => { finishReadings([reading]); });
+    // the reading went in before it, so the list scrolled one card down to keep it on screen
+    expect(list.scrollTop).toBe(3000);
+    expect(lastUpNextProps().currentIndex).toBe(5);
+  });
+
+  it('shows just videos, with no error, when readings fail to load', async () => {
+    vi.mocked(fetchReadings).mockRejectedValue(new Error('Network down'));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5, 6].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 6');
+    expect(container.querySelector('.reading-card')).toBeNull();
+    expect(screen.queryByText('Network down')).toBeNull();
   });
 });

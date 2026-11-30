@@ -62,11 +62,16 @@ public class TopicFinder {
     public Found find(long userId, String ip, String typed, boolean asTyped) {
         String userKey = "user:" + userId;
         String ipKey = "ip:" + ip;
-        if (perUser.isLimited(userKey) || perIp.isLimited(ipKey)) {
+        // Checked and counted in one step, so a burst of parallel adds can't all pass before any is
+        // counted. One refused by the IP limit gives the account its count back.
+        boolean allowed = perUser.tryRecord(userKey);
+        if (allowed && !perIp.tryRecord(ipKey)) {
+            perUser.undoLast(userKey);
+            allowed = false;
+        }
+        if (!allowed) {
             throw ApiException.tooManyRequests("That's a lot of topics for one hour. Try again later.");
         }
-        perUser.record(userKey);
-        perIp.record(ipKey);
 
         TopicNames.Checked checked = TopicNames.check(typed);
         if (!checked.ok()) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchCurrentUser, login, logout, register } from './auth';
+import { deleteAccount, fetchCurrentUser, login, logout, register } from './auth';
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 
@@ -40,6 +40,22 @@ describe('auth api', () => {
     await logout();
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/logout');
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+  });
+
+  it('deleteAccount sends the password in a JSON DELETE', async () => {
+    const fetchMock = fakeFetch(null, 204);
+    await deleteAccount('quiet lemon river walk');
+    const [path, init] = fetchMock.mock.calls[0];
+    expect(path).toBe('/api/me/account');
+    expect(init.method).toBe('DELETE');
+    // the CSRF rules need JSON on every write
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toEqual({ password: 'quiet lemon river walk' });
+  });
+
+  it('deleteAccount passes on the backend message for a wrong password', async () => {
+    fakeFetch({ error: "That password isn't right." }, 403);
+    await expect(deleteAccount('not the right password')).rejects.toThrow("That password isn't right.");
   });
 
   it('fetchCurrentUser returns the user when logged in', async () => {
