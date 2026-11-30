@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.topics;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.feed.Topic;
 
@@ -61,7 +62,7 @@ public class TopicFinder {
      */
     public Found find(long userId, String ip, String typed, boolean asTyped) {
         String userKey = "user:" + userId;
-        String ipKey = "ip:" + ip;
+        String ipKey = "ip:" + ClientIp.limitKey(ip);
         // Checked and counted in one step, so a burst of parallel adds can't all pass before any is
         // counted. One refused by the IP limit gives the account its count back.
         boolean allowed = perUser.tryRecord(userKey);

@@ -134,6 +134,12 @@ class StudyPromptTest {
     }
 
     @Test
+    void asksForPlainTextMathAndNotForLatex() {
+        // gemma4 wrote "$\frac{1}{2}$" for math videos, which the page shows as plain text
+        assertTrue(StudyPrompt.SYSTEM.contains("never LaTeX"));
+    }
+
+    @Test
     void schemaAsksForTheAnswerLast() {
         // the order is what keeps small models from picking an answer before writing the options
         List<String> fields = List.copyOf(iterable(StudyPrompt.SCHEMA.path("properties").path("questions")

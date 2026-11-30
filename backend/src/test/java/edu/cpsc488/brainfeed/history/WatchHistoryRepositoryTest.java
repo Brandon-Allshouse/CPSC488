@@ -4,7 +4,11 @@ import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,6 +49,28 @@ class WatchHistoryRepositoryTest {
         assertEquals(List.of(id(2), id(1)), ids(user));
         history.record(user, id(1));
         assertEquals(List.of(id(1), id(2)), ids(user));
+    }
+
+    @Test
+    void parallelPlaysStillKeepOnly25() throws Exception {
+        for (int i = 0; i < 24; i++) {
+            history.record(user, id(i));
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            List<Future<Boolean>> plays = new ArrayList<>();
+            for (int i = 24; i < 30; i++) {
+                String video = id(i);
+                plays.add(pool.submit(() -> history.record(user, video)));
+            }
+            for (Future<Boolean> play : plays) {
+                assertTrue(play.get());
+            }
+        } finally {
+            pool.shutdown();
+        }
+        assertEquals(WatchHistoryController.LIMIT,
+                TestDatabase.number("SELECT count(*) FROM watch_history WHERE user_id = ?", user));
     }
 
     @Test

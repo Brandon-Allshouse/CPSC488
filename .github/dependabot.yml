@@ -6,12 +6,21 @@
 #
 # Java, Node and Postgres major versions are ignored because they're upgraded by hand. Each is set
 # in several files that have to change at the same time.
+#
+# Every update waits 14 days after its release (cooldown), the same "at least two weeks old" rule
+# we follow when adding packages by hand (SECURITY.md, PW.4): most hijacked releases are caught and
+# pulled within days. Security updates for known vulnerabilities don't wait.
+#
+# Docker images are pinned to a digest as well as a tag, and Dependabot updates the digest when a
+# tag gets a new build, which is how base image security patches arrive.
 version: 2
 updates:
   - package-ecosystem: maven
     directory: /backend
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       maven:
         patterns: ["*"]
@@ -20,6 +29,8 @@ updates:
     directory: /frontend
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       npm:
         patterns: ["*"]
@@ -32,6 +43,8 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       docker:
         patterns: ["*"]
@@ -46,6 +59,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       docker-compose:
         patterns: ["*"]
@@ -62,6 +77,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       github-actions:
         patterns: ["*"]

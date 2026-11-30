@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -38,8 +39,18 @@ public class LeaderboardRepository {
     public record Entry(Integer rank, String username, long points, long correct, int streak) {
     }
 
-    // Everyone with points since ?, ranked. Parameters: since, today - 1 (for streaks).
-    private static final String RANKED = """
+    /** The top list and the viewer's own row for one period. {@code you} is null for guests. */
+    public record Board(List<Entry> top, Entry you) {
+    }
+
+    // Everyone with points in the period, ranked, keeping the top TOP rows plus the viewer's.
+    // Parameters: since, today - 1 (for streaks), TOP, and the viewer's id (NULL for a guest,
+    // which matches nobody). position is the top list's order (rank, then username); usernames
+    // are unique ignoring case, so it never ties.
+    //
+    // One query for both, since each pass sums every answer in the period. With 500,000 answers
+    // the all-time top list and "your rank" took 33 + 32 ms as two queries, 35 ms as one.
+    private static final String BOARD = """
             WITH scores AS (
                 SELECT a.user_id, sum(a.points) AS points, count(*) FILTER (WHERE a.correct) AS correct
                 FROM quiz_attempts a
@@ -47,13 +58,18 @@ public class LeaderboardRepository {
                 GROUP BY a.user_id
                 HAVING sum(a.points) > 0
             )
-            SELECT u.id, u.username, s.points, s.correct,
-                   CASE WHEN st.last_day >= ? THEN st.current_days ELSE 0 END AS streak,
-                   rank() OVER (ORDER BY s.points DESC) AS rank
-            FROM scores s
-            JOIN users u ON u.id = s.user_id
-            LEFT JOIN quiz_streaks st ON st.user_id = s.user_id
-            WHERE u.banned_at IS NULL
+            SELECT id, username, points, correct, streak, rank, position FROM (
+                SELECT u.id, u.username, s.points, s.correct,
+                       CASE WHEN st.last_day >= ? THEN st.current_days ELSE 0 END AS streak,
+                       rank() OVER (ORDER BY s.points DESC) AS rank,
+                       row_number() OVER (ORDER BY s.points DESC, lower(u.username)) AS position
+                FROM scores s
+                JOIN users u ON u.id = s.user_id
+                LEFT JOIN quiz_streaks st ON st.user_id = s.user_id
+                WHERE u.banned_at IS NULL
+            ) ranked
+            WHERE position <= ? OR id = ?
+            ORDER BY position
             """;
 
     private final DataSource dataSource;
@@ -70,46 +86,49 @@ public class LeaderboardRepository {
                 .toInstant();
     }
 
-    /** The top {@link #TOP} by points earned since {@code since} (Instant.EPOCH for all time). */
-    public List<Entry> top(Instant since, LocalDate today) {
-        String sql = "SELECT username, points, correct, streak, rank FROM (" + RANKED + ") r"
-                + " ORDER BY rank, lower(username) LIMIT " + TOP;
+    /**
+     * The top {@link #TOP} by points earned since {@code since} (Instant.EPOCH for all time), and
+     * the user's own row ranked among everyone, so it works outside the top 20. {@code you} is null
+     * for a guest (null userId) or a user who doesn't exist or is banned; someone with no points
+     * gets rank null and 0 points.
+     */
+    public Board board(Instant since, LocalDate today, Long userId) {
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+             PreparedStatement ps = conn.prepareStatement(BOARD)) {
             bind(ps, since, today);
-            List<Entry> entries = new ArrayList<>();
+            ps.setInt(3, TOP);
+            ps.setObject(4, userId, Types.BIGINT);
+            List<Entry> top = new ArrayList<>();
+            Entry you = null;
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    entries.add(new Entry(rs.getInt("rank"), rs.getString("username"), rs.getLong("points"),
-                            rs.getLong("correct"), rs.getInt("streak")));
+                    Entry entry = new Entry(rs.getInt("rank"), rs.getString("username"), rs.getLong("points"),
+                            rs.getLong("correct"), rs.getInt("streak"));
+                    if (rs.getLong("position") <= TOP) {
+                        top.add(entry);
+                    }
+                    if (userId != null && rs.getLong("id") == userId) {
+                        you = entry;
+                    }
                 }
             }
-            return entries;
+            if (userId != null && you == null) {
+                you = unranked(conn, userId, since, today).orElse(null);
+            }
+            return new Board(List.copyOf(top), you);
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
     }
 
-    /**
-     * The user's own row, ranked among everyone (so it works outside the top 20). Empty only if the
-     * user doesn't exist or is banned; someone with no points gets rank null and 0 points.
-     */
+    /** Just the top list of {@link #board}. */
+    public List<Entry> top(Instant since, LocalDate today) {
+        return board(since, today, null).top();
+    }
+
+    /** Just the user's own row of {@link #board}. */
     public Optional<Entry> forUser(long userId, Instant since, LocalDate today) {
-        String sql = "SELECT username, points, correct, streak, rank FROM (" + RANKED + ") r WHERE id = ?";
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            bind(ps, since, today);
-            ps.setLong(3, userId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    return Optional.of(new Entry(rs.getInt("rank"), rs.getString("username"), rs.getLong("points"),
-                            rs.getLong("correct"), rs.getInt("streak")));
-                }
-            }
-            return unranked(conn, userId, since, today);
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+        return Optional.ofNullable(board(since, today, userId).you());
     }
 
     // Not on the board in this period: still show their correct answers (wrong-only weeks are 0)

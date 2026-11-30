@@ -215,6 +215,44 @@ class ProgressRepositoryTest {
     }
 
     @Test
+    void oneBoardCallGivesTheTopListAndYourRow() {
+        String video = quiz(1);
+        // 25 people tied on 10 points: the top 20 are cut by username, and all share rank 1
+        for (int i = 0; i < 25; i++) {
+            attempts.record(TestDatabase.addUser(String.format("student%02d", i)), video, 0, 1, true);
+        }
+        long me = TestDatabase.addUser("testuser");
+        attempts.record(me, video, 0, 2, false);
+
+        LeaderboardRepository.Board board = leaderboard.board(Instant.EPOCH, clock.today(), me);
+        assertEquals(LeaderboardRepository.TOP, board.top().size());
+        assertEquals("student00", board.top().get(0).username());
+        assertEquals("student19", board.top().get(19).username());
+        assertTrue(board.top().stream().allMatch(e -> e.rank() == 1));
+        // a wrong answer only: on no list, but still gets a row
+        assertEquals("testuser", board.you().username());
+        assertNull(board.you().rank());
+
+        long last = TestDatabase.number("SELECT id FROM users WHERE username = 'student24'");
+        LeaderboardRepository.Entry outside = leaderboard.board(Instant.EPOCH, clock.today(), last).you();
+        assertEquals(1, outside.rank());
+        assertEquals(10, outside.points());
+
+        long first = TestDatabase.number("SELECT id FROM users WHERE username = 'student00'");
+        LeaderboardRepository.Board inside = leaderboard.board(Instant.EPOCH, clock.today(), first);
+        assertEquals("student00", inside.you().username());
+        assertEquals(LeaderboardRepository.TOP, inside.top().size());
+    }
+
+    @Test
+    void aGuestsBoardHasNoOwnRow() {
+        attempts.record(TestDatabase.addUser("testuser"), quiz(1), 0, 1, true);
+        LeaderboardRepository.Board board = leaderboard.board(Instant.EPOCH, clock.today(), null);
+        assertEquals(1, board.top().size());
+        assertNull(board.you());
+    }
+
+    @Test
     void bannedUsersAreLeftOutBeforeRanking() {
         long cheater = TestDatabase.addUser("cheater");
         long me = TestDatabase.addUser("testuser");

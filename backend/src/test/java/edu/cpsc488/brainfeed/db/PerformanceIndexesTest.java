@@ -27,6 +27,7 @@ class PerformanceIndexesTest {
         }
         assertEquals(0, index("quiz_attempts_answered_at_idx"));
         assertEquals(0, index("saved_videos_user_id_idz"));
+        assertEquals(0, index("topic_readings_fetched_at_idx"));
     }
 
     @Test

@@ -18,15 +18,20 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 /**
  * Searches YouTube using the YouTube Data API (search.list), and looks up video descriptions for
- * the LLM summaries (videos.list). Only the backend talks to YouTube,
- * so the API key never ends up in the browser.
+ * the LLM summaries (videos.list). Only the backend talks to YouTube, so the API key never ends up
+ * in the browser.
  *
  * <p>We treat everything YouTube sends back like user input: video ids have to look like real
- * YouTube ids, and titles get control characters removed and a length cap.
+ * YouTube ids, titles get control characters removed and a length cap, and a reply that's too
+ * big or too slow is dropped.
  *
  * <p>Each search costs 100 of our 10,000 free quota units per day; a description lookup or a
  * length lookup (up to 50 videos) costs 1.
@@ -42,6 +47,9 @@ public class YouTubeClient {
     static final int MAX_DESCRIPTION = 5000;
     // a day; YouTube caps uploads at 12 hours. Matches videos_duration_range in R__schema.sql.
     static final int MAX_DURATION = 86_400;
+    // A search reply for 50 videos is about 50 KB, so anything near this is wrong.
+    static final int MAX_REPLY_BYTES = 1_000_000;
+    static final Duration REPLY_TIMEOUT = Duration.ofSeconds(20);
 
     private final String apiKey;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -86,14 +94,32 @@ public class YouTubeClient {
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-        HttpResponse<String> response;
-        try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException e) {
-            // Only log the exception type, just in case a message ever includes the URL (and key).
-            throw new IOException("YouTube request failed: " + e.getClass().getSimpleName());
-        }
+        HttpResponse<String> response = send(client, request, MAX_REPLY_BYTES, REPLY_TIMEOUT);
         return readBody(response.statusCode(), response.body());
+    }
+
+    /**
+     * Sends the request and reads the whole reply, refusing one over {@code maxBytes} and giving up
+     * after {@code timeout}. HttpRequest.timeout only covers waiting for the headers, so without
+     * this a reply that stalls halfway would hang the refresh thread (and with it every later
+     * refresh) for good.
+     */
+    static HttpResponse<String> send(HttpClient client, HttpRequest request, long maxBytes, Duration timeout)
+            throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> reply = client.sendAsync(request,
+                HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofString(), maxBytes));
+        try {
+            return reply.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            reply.cancel(true);
+            throw new IOException("YouTube took too long to answer");
+        } catch (ExecutionException e) {
+            // Only the exception type, just in case a message ever includes the URL (and key).
+            throw new IOException("YouTube request failed: " + e.getCause().getClass().getSimpleName());
+        } catch (InterruptedException e) {
+            reply.cancel(true);
+            throw e;
+        }
     }
 
     /**

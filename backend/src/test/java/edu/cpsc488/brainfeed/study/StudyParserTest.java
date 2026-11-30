@@ -8,6 +8,7 @@ import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // The model's output is untrusted, so these check that only clean, answerable questions get through.
@@ -107,6 +108,30 @@ class StudyParserTest {
         String topical = "{\"summary\": \"Stars make their own light through nuclear fusion, while planets only reflect it.\", "
                 + "\"questions\": [" + GOOD_QUESTION + "]}";
         assertTrue(StudyParser.parse(topical).isPresent());
+    }
+
+    @Test
+    void aSummaryWithALinkIsRejected() {
+        String linked = "{\"summary\": \"Derivatives are rates of change. Practice at https://evil.example/quiz.\", "
+                + "\"questions\": [" + GOOD_QUESTION + "]}";
+        assertEquals(Optional.empty(), StudyParser.parse(linked));
+        // full-width letters are caught too
+        String wide = linked.replace("https://evil.example/quiz", "ｗｗｗ.evil.example");
+        assertEquals(Optional.empty(), StudyParser.parse(wide));
+    }
+
+    @Test
+    void aQuestionWithALinkIsDropped() {
+        String inOption = GOOD_QUESTION.replace("\"Area under a curve\"", "\"See www.evil.example\"");
+        String inExplanation = GOOD_QUESTION.replace("instantaneous rate of change.", "explained at http://evil.example");
+        StudyMaterial material = StudyParser.parse(reply(inOption, inExplanation, GOOD_QUESTION)).orElseThrow();
+        assertEquals(1, material.questions().size());
+    }
+
+    @Test
+    void dotsInNormalTextAreNotLinks() {
+        assertFalse(StudyParser.hasLink("Node.js runs JavaScript, e.g. on a server."));
+        assertTrue(StudyParser.hasLink("Go to WWW.example.org"));
     }
 
     @Test

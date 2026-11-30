@@ -28,6 +28,7 @@ import { useStableCallback } from '@/lib/useStableCallback';
 import { clearGuestVotes, guestVotesById, loadGuestVotes, saveGuestVote } from '@/lib/guestVotes';
 import PageLoading from '../components/PageLoading';
 import { interleaveReadings, itemIndexOfVideo, sameItem, videoIndexAt } from '@/lib/feedItems';
+import { scrollBehavior } from '@/lib/motion';
 
 // Pages opened from the Profile menu are loaded the first time they're opened, so the feed shows
 // up without first downloading the admin tools, leaderboard and so on.
@@ -84,8 +85,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const [error, setError] = useState<string | null>(null);
   // Which video fills the feed right now, for the "Up next" column.
   const [currentIndex, setCurrentIndex] = useState(0);
-  // Topic names for the sidebar and the tag on each video. Empty until loaded (or if that fails).
-  const [topics, setTopics] = useState<Topic[]>([]);
+  // Topic names for the sidebar and the tag on each video. null until loaded; empty if that failed.
+  const [topics, setTopics] = useState<Topic[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,7 +95,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         if (!cancelled) setTopics(loaded);
       })
       // Only labels depend on this, so the feed works fine without it.
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setTopics([]);
+      });
     return () => {
       cancelled = true;
     };
@@ -427,7 +430,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   function scrollToVideo(index: number) {
     const list = listRef.current;
     const card = itemIndexOfVideo(items, index);
-    if (list && card >= 0) list.scrollTo({ top: card * list.clientHeight, behavior: 'smooth' });
+    if (list && card >= 0) list.scrollTo({ top: card * list.clientHeight, behavior: scrollBehavior() });
   }
 
   // Each card is as tall as the list, so scrolling by the list's height moves exactly one card.
@@ -443,11 +446,11 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     if (text) {
       const room = direction > 0 ? text.scrollHeight - text.clientHeight - text.scrollTop : text.scrollTop;
       if (room > 1) {
-        text.scrollBy({ top: direction * Math.min(room, text.clientHeight * 0.8), behavior: 'smooth' });
+        text.scrollBy({ top: direction * Math.min(room, text.clientHeight * 0.8), behavior: scrollBehavior() });
         return;
       }
     }
-    list.scrollBy({ top: direction * list.clientHeight, behavior: 'smooth' });
+    list.scrollBy({ top: direction * list.clientHeight, behavior: scrollBehavior() });
   }
 
   // Keyboard shortcuts while the feed is showing: ↓ or J for the next video, ↑ or K for the
@@ -519,7 +522,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   // The BrainFeed logo: back to the first video when already on the feed.
   function scrollToTop() {
-    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    listRef.current?.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   // Load the next page when the invisible marker under the last video comes within 600px.
@@ -534,15 +537,18 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-    // loadPage isn't listed here: what it uses either lives in refs or (user) remounts the page
-    // when it changes, except nextPage, which is listed. view is,
-    // because leaving the feed removes the marker and coming back draws a new one to watch.
+    // loadPage is left out: it only reads refs and values that can't change while this page is
+    // mounted (new topics or a new user remount it). view is listed because leaving the feed
+    // removes the marker and coming back draws a new one to watch.
   }, [nextPage, error, view]);
 
   // Memoized because FeedPage re-renders whenever the video on screen changes while scrolling.
-  const topicName = useMemo(() => new Map(topics.map((topic) => [topic.id, topic.name])), [topics]);
-  const pickedTopicNames = useMemo(() => topicIds.flatMap((id) => topicName.get(id) ?? []), [topicIds, topicName]);
-  const suggestions = useMemo(() => suggestSubjects(topics, topicIds, seed), [topics, topicIds, seed]);
+  const topicName = useMemo(() => new Map((topics ?? []).map((topic) => [topic.id, topic.name])), [topics]);
+  const pickedTopicNames = useMemo(
+    () => (topics === null ? null : topicIds.flatMap((id) => topicName.get(id) ?? [])),
+    [topics, topicIds, topicName],
+  );
+  const suggestions = useMemo(() => suggestSubjects(topics ?? [], topicIds, seed), [topics, topicIds, seed]);
 
   // A video in the notebook and a playlist counts once, same as the Saved tab on "Your videos".
   const savedCount = useMemo(

@@ -33,9 +33,10 @@ interface Props {
 
 /**
  * The "Video Summary" box under a video: a short summary and a quick quiz, both written by the
- * backend's LLM from the video's captions when it can get them, else its title and description. Loaded only when asked for (or when the
- * video plays), so scrolling past videos doesn't queue work for every one of them. Answers are
- * checked by the backend, which also keeps score for signed-in users (first answer only).
+ * backend's LLM from the video's captions when it can get them, else its title and description.
+ * Loaded only when asked for (or when the video plays), so scrolling past videos doesn't queue
+ * work for every one of them. Answers are checked by the backend, which also keeps score for
+ * signed-in users (first answer only).
  */
 export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboard }: Props) {
   const [state, setState] = useState<State>({ kind: 'idle' });

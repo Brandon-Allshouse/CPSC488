@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.study;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
@@ -140,7 +141,7 @@ public class StudyController {
     // checked and counted in one step (checking first and counting after let a burst all get past
     // the check); an answer refused by the account limit gives the IP its count back.
     private void limit(Context ctx, Optional<User> user) {
-        String ipKey = "ip:" + ctx.ip();
+        String ipKey = "ip:" + ClientIp.limitKey(ctx.ip());
         boolean allowed = perIp.tryRecord(ipKey);
         if (allowed && user.isPresent() && !perUser.tryRecord("user:" + user.get().id())) {
             perIp.undoLast(ipKey);

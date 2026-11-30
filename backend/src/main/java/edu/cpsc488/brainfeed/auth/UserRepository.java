@@ -145,8 +145,9 @@ public class UserRepository {
                         }
                     }
                 }
+                // admin_deleted keeps their topic removals from looking like the AI review's
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE admin_actions SET ip = NULL WHERE admin_id = ?")) {
+                        "UPDATE admin_actions SET ip = NULL, admin_deleted = true WHERE admin_id = ?")) {
                     ps.setLong(1, userId);
                     ps.executeUpdate();
                 }

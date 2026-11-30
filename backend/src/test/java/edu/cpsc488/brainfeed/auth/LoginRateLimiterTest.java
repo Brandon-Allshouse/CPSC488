@@ -172,4 +172,49 @@ class LoginRateLimiterTest {
         assertTrue(limiter.isLimited("email:student7@sru.edu"));
         assertFalse(limiter.isLimited("email:student8@sru.edu"));
     }
+
+    @Test
+    void aKeyKeepsOnlyAsManyAttemptsAsItsLimit() {
+        // A flood of record calls for one key used to keep every timestamp, so memory grew with
+        // the flood. Only the newest 3 matter here, so three undos must be enough to clear it.
+        LoginRateLimiter limiter = new LoginRateLimiter(3, Duration.ofMinutes(15));
+        for (int i = 0; i < 1_000; i++) {
+            limiter.record("ip:203.0.113.7");
+        }
+        assertTrue(limiter.isLimited("ip:203.0.113.7"));
+        limiter.undoLast("ip:203.0.113.7");
+        limiter.undoLast("ip:203.0.113.7");
+        limiter.undoLast("ip:203.0.113.7");
+        assertEquals(0, limiter.trackedKeys());
+    }
+
+    @Test
+    void whenFullNewKeysAreRefusedButKnownKeysStillCount() {
+        LoginRateLimiter limiter = new LoginRateLimiter(2, Duration.ofMinutes(15), 5);
+        for (int i = 0; i < 5; i++) {
+            assertTrue(limiter.tryRecord("email:student" + i + "@sru.edu"));
+        }
+        // fails closed: a key we can't track is treated as limited
+        assertFalse(limiter.tryRecord("email:test@sru.edu"));
+        assertTrue(limiter.isLimited("email:test@sru.edu"));
+        limiter.record("email:test@sru.edu");
+        assertEquals(5, limiter.trackedKeys());
+        // keys already tracked carry on as normal
+        assertTrue(limiter.tryRecord("email:student0@sru.edu"));
+        assertFalse(limiter.tryRecord("email:student0@sru.edu"));
+        assertFalse(limiter.isLimited("email:student1@sru.edu"));
+    }
+
+    @Test
+    void aFullLimiterTakesNewKeysAgainOnceOldOnesExpire() throws InterruptedException {
+        LoginRateLimiter limiter = new LoginRateLimiter(1, Duration.ofMillis(50), 3);
+        for (int i = 0; i < 3; i++) {
+            limiter.record("ip:student" + i);
+        }
+        assertFalse(limiter.tryRecord("ip:testuser"));
+        // past the window, and past the one-second gap between sweeps while full
+        Thread.sleep(1_100);
+        assertTrue(limiter.tryRecord("ip:testuser"));
+        assertEquals(1, limiter.trackedKeys());
+    }
 }

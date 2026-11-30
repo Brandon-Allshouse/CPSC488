@@ -103,6 +103,22 @@ class FeedApiTest {
         assertFalse(unknown.body().contains("SQL"));
     }
 
+    @Test
+    void aNewVotePastTheCapIs409WithAMessage() {
+        long user = TestDatabase.number("SELECT id FROM users WHERE username = 'testuser'");
+        TestDatabase.exec("""
+                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at)
+                SELECT 'many' || lpad(g::text, 7, '0'), ?, 'Video', 'Test Channel', now() FROM generate_series(1, ?) g""",
+                math, VideoRepository.MAX_VOTES);
+        TestDatabase.exec("INSERT INTO user_video_feedback (user_id, youtube_id, feedback) "
+                + "SELECT ?, youtube_id, 'liked' FROM videos WHERE youtube_id LIKE 'many%'", user);
+
+        HttpResponse<String> full = server.send("PUT", "/api/me/video-feedback/video000001", "{\"feedback\":\"liked\"}");
+        assertEquals(409, full.statusCode());
+        assertEquals("You can have at most 1000 likes and dislikes. Clear some in Your videos first.",
+                server.json(full).get("error").asText());
+    }
+
     private List<String> feedIds() {
         List<String> ids = new ArrayList<>();
         server.json(server.get("/api/feed?topics=" + math + "&seed=7&page=0")).get("videos")

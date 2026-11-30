@@ -111,7 +111,7 @@ public class SavedVideoRepository {
         }
     }
 
-    /** The user's saved videos, newest first. */
+    /** The user's saved videos, newest first, with their lengths like the feed has. */
     public List<Video> findByUser(long userId) {
         String sql = """
                 SELECT
@@ -119,7 +119,8 @@ public class SavedVideoRepository {
                     v.title,
                     v.channel_title,
                     v.topic_id,
-                    v.published_at
+                    v.published_at,
+                    v.duration_seconds
                 FROM saved_videos sv
                 JOIN videos v ON v.youtube_id = sv.youtube_id
                 WHERE sv.user_id = ?
@@ -140,7 +141,8 @@ public class SavedVideoRepository {
                             rs.getString("title"),
                             rs.getString("channel_title"),
                             rs.getInt("topic_id"),
-                            rs.getObject("published_at", OffsetDateTime.class)
+                            rs.getObject("published_at", OffsetDateTime.class),
+                            rs.getObject("duration_seconds", Integer.class)
                     ));
                 }
             }

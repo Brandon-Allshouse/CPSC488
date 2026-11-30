@@ -47,6 +47,33 @@ class PlaylistRepositoryTest {
     }
 
     @Test
+    void playlistsAreSortedByNameIgnoringCaseAndVideosNewestFirst() {
+        Playlist zoo = playlists.create(user, "zoology");
+        playlists.create(user, "Art");
+        playlists.create(user, "biology");
+        playlists.addVideo(user, zoo.id(), "video000001");
+        playlists.addVideo(user, zoo.id(), "video000002");
+        TestDatabase.exec("UPDATE playlist_videos SET added_at = now() - interval '1 day' WHERE youtube_id = 'video000002'");
+
+        List<Playlist> mine = playlists.list(user);
+        assertEquals(List.of(PlaylistRepository.WATCH_LATER, "Art", "biology", "zoology"),
+                mine.stream().map(Playlist::name).toList());
+        assertEquals(List.of("video000001", "video000002"),
+                mine.get(3).videos().stream().map(SavedVideo::youtubeId).toList());
+        assertTrue(mine.get(1).videos().isEmpty());
+    }
+
+    @Test
+    void watchLaterDoesntCountTowardTheLimit() {
+        playlists.list(user);
+        for (int i = 0; i < PlaylistRepository.MAX_PLAYLISTS; i++) {
+            playlists.create(user, "List " + i);
+        }
+        assertEquals(409, assertThrows(ApiException.class, () -> playlists.create(user, "One more")).status());
+        assertEquals(PlaylistRepository.MAX_PLAYLISTS + 1, playlists.list(user).size());
+    }
+
+    @Test
     void namesAreUniquePerUserIgnoringCase() {
         playlists.create(user, "Math");
         assertEquals(409, assertThrows(ApiException.class, () -> playlists.create(user, "MATH")).status());

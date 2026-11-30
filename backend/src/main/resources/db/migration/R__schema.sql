@@ -689,8 +689,8 @@ CREATE TABLE IF NOT EXISTS topic_readings (
     CONSTRAINT topic_readings_extract_no_control CHECK (extract !~ '[\x01-\x09\x0b-\x1f\x7f]')
 );
 
--- the refresher's "oldest first" pick
-CREATE INDEX IF NOT EXISTS topic_readings_fetched_at_idx ON topic_readings (fetched_at);
+-- No index on fetched_at: the refresher's pick sorts on more than that and joins every topic
+-- anyway, and the table only has one row per topic.
 
 
 -- =================================================================================================
@@ -717,6 +717,11 @@ ALTER TABLE video_study ADD COLUMN IF NOT EXISTS source TEXT
 -- re-reviews older topics at the next start, so a better catalog or prompt reaches them too.
 ALTER TABLE topics ADD COLUMN IF NOT EXISTS review_version INTEGER
     CONSTRAINT topics_review_version_range CHECK (review_version BETWEEN 1 AND 1000);
+
+-- Set by UserRepository.delete on a deleted admin's actions. Their admin_id and ip both become
+-- NULL, which on its own looks exactly like a removal by the AI review (TopicReviewer logs with
+-- neither), so without this the admin page would credit a person's removals to the AI.
+ALTER TABLE admin_actions ADD COLUMN IF NOT EXISTS admin_deleted BOOLEAN NOT NULL DEFAULT false;
 
 -- The Wikipedia article for a seeded topic whose name alone finds the wrong one or none (Quick
 -- reads, reading/ReadingRefresher): "Space" finds the idea of space, not outer space, and
@@ -772,3 +777,5 @@ DELETE FROM topic_readings WHERE topic_id IN (SELECT id FROM changed);
 DROP INDEX IF EXISTS quiz_attempts_answered_at_idx;
 -- The saved_videos primary key already covers it, so it only made every save write one more index.
 DROP INDEX IF EXISTS saved_videos_user_id_idz;
+-- No query could use it (see topic_readings).
+DROP INDEX IF EXISTS topic_readings_fetched_at_idx;

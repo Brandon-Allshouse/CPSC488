@@ -5,6 +5,7 @@ import { ApiError } from '../api/client';
 import {
   fetchFeed,
   fetchMyVideoFeedback,
+  fetchTopics,
   saveMyVideoFeedback,
   type SavedVideo,
   type Video,
@@ -289,6 +290,31 @@ describe('FeedPage', () => {
 
     expect(scrollBy).toHaveBeenNthCalledWith(1, { top: -600, behavior: 'smooth' });
     expect(scrollBy).toHaveBeenNthCalledWith(2, { top: 600, behavior: 'smooth' });
+  });
+
+  it('jumps instead of gliding for people who turned off motion', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    const { container } = renderFeed();
+    const list = container.querySelector('.feed-list')!;
+    const scrollBy = vi.fn();
+    Object.defineProperty(list, 'clientHeight', { value: 600 });
+    Object.defineProperty(list, 'scrollBy', { value: scrollBy });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scroll down' }));
+
+    expect(scrollBy).toHaveBeenCalledWith({ top: 600, behavior: 'auto' });
+    vi.unstubAllGlobals();
+  });
+
+  it("says the sidebar topics couldn't load instead of loading forever", async () => {
+    vi.mocked(fetchTopics).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    renderFeed();
+
+    const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
+    expect(await within(sidebar).findByText("Couldn't load your topics.")).toBeTruthy();
+    expect(within(sidebar).queryByText('Loading topics…')).toBeNull();
   });
 
   it('loads the first page when the feed opens', async () => {

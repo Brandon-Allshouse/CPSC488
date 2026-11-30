@@ -33,17 +33,18 @@ boundaries", has the full reasoning.
 ## Docker services and networks
 
 Everything runs from `docker-compose.yml` (project name `brainfeed`, so volumes are named
-`brainfeed_<volume>`).
+`brainfeed_<volume>`). Every image except the Maven one is pinned to a tag and a digest (see
+"Dependency updates" in the README).
 
 | Service | Image | What it does | Networks |
 |---|---|---|---|
-| `db` | `postgres:18` | The database. Data in the `brainfeed-pgdata` volume | `data` |
+| `db` | `postgres:18` | The database, with a read-only filesystem and only the capabilities its entrypoint needs. Data in the `brainfeed-pgdata` volume | `data` |
 | `backend` | built from `backend/Dockerfile` | The Java API, as the non-root `app` user with a read-only filesystem and no Linux capabilities. Security log in the `backend-logs` volume | `data`, `web`, `llm` |
 | `frontend-init` | `node:24-trixie-slim` | One-shot, before `frontend`: hands the `node_modules` volume (and any root-owned files in `./frontend`) to the `node` user, with only the `CHOWN` capability | none |
 | `frontend` | `node:24-trixie-slim` | Runs `npm install` then the Vite dev server as the non-root `node` user, with `./frontend` mounted live | `web` |
-| `ollama` | `ollama/ollama` (pinned tag) | Runs the model. Models in the `ollama-models` volume | `llm` |
+| `ollama` | `ollama/ollama` (pinned tag) | Runs the model, with a read-only filesystem and no Linux capabilities. Models in the `ollama-models` volume | `llm` |
 | `ollama-pull` | same as `ollama` | Downloads the model once, then exits | `llm` |
-| `pgadmin` | `dpage/pgadmin4:9` | Optional DB browser, only with `--profile tools` | `data` |
+| `pgadmin` | `dpage/pgadmin4:9.19` | Optional DB browser, only with `--profile tools`. Listens on 5050 inside the container too, so it needs no capabilities | `data` |
 | `backend-tests` | `maven:3.9.15-eclipse-temurin-25` | Runs `mvn -B clean test`, only with `docker compose run` | `data` |
 
 The three networks keep the layers apart:
@@ -54,9 +55,12 @@ The three networks keep the layers apart:
 
 The backend is the only service on more than one network, so the frontend container has no route
 to Postgres or Ollama even if someone points code at them. Host ports are bound to `127.0.0.1`
-only, so nothing is reachable from the network. `db`, `backend` and `ollama` have healthchecks
-(`docker compose ps` shows them), and every long-running service's logs are capped at 3 files of
-10 MB (`x-logging`).
+only, so nothing is reachable from the network. `db`, `backend`, `ollama`, `frontend` and
+`pgadmin` have healthchecks (`docker compose ps` shows them), and every long-running service's
+logs are capped at 3 files of 10 MB (`x-logging`). Every service drops the Linux capabilities it
+doesn't need and sets `no-new-privileges`, and the long-running ones have a process limit;
+`backend` (2 GB) and `db` (1 GB) also have memory limits. SECURITY.md, "Injection and web
+security", lists each one.
 
 ## Backend packages
 
@@ -96,7 +100,8 @@ Take `PUT /api/me/playlists/3/videos/dQw4w9WgXcQ` from a signed-in user:
    real client everywhere: rate limits, the security log, the admin page.
 3. **The `before` handler** in `App.configure` runs on every route:
    - sets the security headers (`Content-Security-Policy`, `X-Frame-Options`, `nosniff`,
-     `Cache-Control: no-store`, and HSTS when `COOKIE_SECURE=true`);
+     `Cache-Control: no-store`, `Cross-Origin-Resource-Policy: same-origin`, and HSTS when
+     `COOKIE_SECURE=true`);
    - for POST, PUT, PATCH and DELETE, rejects anything that isn't `Content-Type: application/json`
      (415) and any `Origin` not in `ALLOWED_ORIGINS` (403, logged as `cross_site_write`).
 4. **Admin check.** Routes under `/api/admin/*` also go through `AdminController.requireAdmin`,
@@ -165,8 +170,8 @@ license, and says it was shortened.
   proper User-Agent (mediawiki.org, "Wikimedia APIs/Rate limits"). Requests go one at a time, 7
   seconds apart, so we stay under even the strict limit; a 429, a `ratelimited` error or
   `maxlag` pauses lookups for as long as Wikipedia asks (1 minute to 1 hour), other errors for 15
-  minutes. With 20 topics a run every 10 minutes, the first fill of the ~150 seeded topics takes
-  about an hour and a half. Set `WIKIPEDIA_CONTACT` so Wikimedia can reach whoever runs the server.
+  minutes. With 20 topics a run every 10 minutes, the first fill of the 137 seeded topics (Explore
+  is skipped) takes about an hour and ten minutes. Set `WIKIPEDIA_CONTACT` so Wikimedia can reach whoever runs the server.
   A lookup that fails with a bug is logged and stored as a miss, so it can't block the topics
   after it.
 - **Storage.** `topic_readings` keeps one row per looked-up topic, including misses, so a topic

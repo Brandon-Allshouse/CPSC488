@@ -1,10 +1,12 @@
 package edu.cpsc488.brainfeed.auth;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.admin.AdminRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -12,6 +14,7 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -139,6 +142,26 @@ class UserRepositoryTest {
 
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM admin_actions WHERE admin_id IS NULL AND ip IS NULL"));
         assertEquals("192.0.2.2", TestDatabase.text("SELECT host(ip) FROM admin_actions WHERE admin_id = ?", otherAdmin));
+    }
+
+    @Test
+    void aDeletedAdminsTopicRemovalsArentCreditedToTheAiReview() {
+        // with no admin and no IP left, the row looked exactly like one the AI review wrote
+        long admin = TestDatabase.addUser("testadmin");
+        long otherAdmin = TestDatabase.addUser("otheradmin");
+        TestDatabase.makeAdmin(admin);
+        TestDatabase.makeAdmin(otherAdmin);
+        TestDatabase.exec("INSERT INTO admin_actions (admin_id, ip, action, target, reason) VALUES (?, '192.0.2.1', 'remove_topic', 'Comets (#5)', 'spam')", admin);
+        TestDatabase.exec("INSERT INTO admin_actions (admin_id, action, target, reason) VALUES (NULL, 'remove_topic', 'Bad Topic (#6)', 'Removed automatically')");
+
+        assertEquals(UserRepository.Deleted.DELETED, users.delete(admin));
+
+        List<AdminRepository.AdminAction> actions = new AdminRepository(TestDatabase.get()).recentActions(10);
+        AdminRepository.AdminAction byPerson = actions.stream().filter(a -> a.target().startsWith("Comets")).findFirst().orElseThrow();
+        AdminRepository.AdminAction byAi = actions.stream().filter(a -> a.target().startsWith("Bad Topic")).findFirst().orElseThrow();
+        assertNull(byPerson.admin());
+        assertNull(byPerson.ip());
+        assertEquals(AdminRepository.AI_REVIEW, byAi.admin());
     }
 
     @Test

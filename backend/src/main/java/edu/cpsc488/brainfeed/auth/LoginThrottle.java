@@ -1,5 +1,7 @@
 package edu.cpsc488.brainfeed.auth;
 
+import edu.cpsc488.brainfeed.ClientIp;
+
 import java.time.Duration;
 
 /**
@@ -11,7 +13,10 @@ import java.time.Duration;
  *   <li><b>Per account from anywhere</b> (loose, NIST's cap of 100): stops a guessing attack spread
  *       over many IPs.</li>
  * </ul>
- * There used to be one strict per-account counter, which let anyone who knew your email lock you
+ * IPv6 addresses are counted by their /64 ({@link ClientIp#limitKey}), so one host can't dodge
+ * the per-IP limits by switching addresses.
+ *
+ * <p>There used to be one strict per-account counter, which let anyone who knew your email lock you
  * out indefinitely with 10 wrong passwords every 15 minutes. Now the strict account counter only
  * blocks the IP doing the guessing; locking you out everywhere takes 100 failures, which one IP
  * can't produce (it's blocked at 10).
@@ -42,6 +47,7 @@ public class LoginThrottle {
 
     /** True if a login for this email from this IP shouldn't even be checked right now. */
     public boolean isBlocked(String ip, String email) {
+        ip = ClientIp.limitKey(ip);
         return perIp.isLimited(ip) || perAccountFromIp.isLimited(pair(ip, email)) || perAccount.isLimited(email);
     }
 
@@ -64,12 +70,14 @@ public class LoginThrottle {
 
     /** The right password after {@link #tryStart}: the IP gets its count back and the account is cleared. */
     public void succeeded(String ip, String email) {
+        ip = ClientIp.limitKey(ip);
         perIp.undoLast(ip);
         recordSuccess(ip, email);
     }
 
     /** Takes back what {@link #tryStart} counted, for a right password that still can't log in (banned). */
     public void cancel(String ip, String email) {
+        ip = ClientIp.limitKey(ip);
         perIp.undoLast(ip);
         perAccountFromIp.undoLast(pair(ip, email));
         perAccount.undoLast(email);
@@ -77,6 +85,7 @@ public class LoginThrottle {
 
     /** A wrong password (or unknown email). */
     public void recordFailure(String ip, String email) {
+        ip = ClientIp.limitKey(ip);
         perIp.record(ip);
         perAccountFromIp.record(pair(ip, email));
         perAccount.record(email);
@@ -84,7 +93,7 @@ public class LoginThrottle {
 
     /** Input too big to be a real login: counts against the IP only, since it can't be anyone's account. */
     public void recordJunk(String ip) {
-        perIp.record(ip);
+        perIp.record(ClientIp.limitKey(ip));
     }
 
     /**
@@ -92,12 +101,13 @@ public class LoginThrottle {
      * attacker can't reset their limit by logging into their own account between guesses.
      */
     public void recordSuccess(String ip, String email) {
+        ip = ClientIp.limitKey(ip);
         perAccountFromIp.reset(pair(ip, email));
         perAccount.reset(email);
     }
 
-    // IPs never contain a space (ClientIp only returns parsed addresses), so this can't make two
-    // different ip/email pairs look the same.
+    // IP keys never contain a space (ClientIp only returns parsed addresses), so this can't make
+    // two different ip/email pairs look the same.
     private static String pair(String ip, String email) {
         return ip + " " + email;
     }

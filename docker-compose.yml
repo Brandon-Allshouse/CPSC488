@@ -17,7 +17,10 @@ x-logging: &default-logging
 services:
   db:
     logging: *default-logging
-    image: postgres:18
+    # Every image is pinned to a digest as well as a tag, so every laptop and CI run the exact same
+    # build, and a hijacked tag on Docker Hub can't swap in something else. Dependabot opens a PR
+    # when a tag gets a new build (security patches), and `docker compose up` pulls it once merged.
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     environment:
       POSTGRES_DB: brainfeed
       POSTGRES_USER: ${DB_USER:-brainfeed}
@@ -41,6 +44,20 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+    # Hardening, as for the backend. The entrypoint starts as root only to fix folder ownership,
+    # then switches to the "postgres" user, so it keeps just the capabilities those two steps need.
+    # Postgres only writes to its volume, its socket folder and /tmp.
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    # Caps on processes and memory, so a runaway query or a flood of connections can't take the
+    # whole laptop down with it. Postgres uses about 200 MB here.
+    pids_limit: 256
+    mem_limit: 1g
     networks:
       - data
 
@@ -71,6 +88,10 @@ services:
       - /tmp:size=256m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # Caps on processes and memory (it uses about 250 MB), so a bug or a flood can't use up the
+    # laptop. Java sizes its heap from this limit (MaxRAMPercentage in the Dockerfile).
+    pids_limit: 512
+    mem_limit: 2g
     # The image has no curl, so bash asks /api/health over a plain TCP connection.
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/7070 && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"ok\"' <&3"]
@@ -97,7 +118,7 @@ services:
   # Ollama has no login, so it gets no port: only the backend can reach it.
   ollama:
     logging: *default-logging
-    image: ollama/ollama:0.40.11
+    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
     environment:
       # Keep the model in memory for 30 minutes after the last summary, then free the RAM. The
       # backend also sends this with every request (OllamaClient.KEEP_ALIVE); this is the fallback.
@@ -113,6 +134,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+    # It runs as root, but needs no Linux capabilities: it only writes to its models volume and
+    # /tmp. No memory limit, since what it needs depends on OLLAMA_MODEL (about 7 GB with the
+    # default loaded); Docker Desktop's own memory setting is the cap.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
     networks:
       - llm
 
@@ -120,7 +150,7 @@ services:
   # it's already there and finish in a second. Summaries say "unavailable" until it's done.
   ollama-pull:
     logging: *default-logging
-    image: ollama/ollama:0.40.11
+    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
     environment:
       OLLAMA_HOST: http://ollama:11434
     command: ["pull", "${OLLAMA_MODEL:-gemma4:e4b}"]
@@ -128,6 +158,10 @@ services:
       ollama:
         condition: service_healthy
     restart: "no"
+    # Only asks the ollama service to download, so it writes nothing itself.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks:
       - llm
 
@@ -137,7 +171,7 @@ services:
   # wrote into ./frontend (dist/, say) are only writable by root, so those are handed over too.
   # It only has the CHOWN capability and no network.
   frontend-init:
-    image: node:24-trixie-slim
+    image: node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
     user: root
     command:
       - sh
@@ -149,6 +183,7 @@ services:
       - ./frontend:/app
       - frontend-node-modules:/app/node_modules
     network_mode: none
+    read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN]
     security_opt: ["no-new-privileges:true"]
@@ -156,7 +191,7 @@ services:
 
   frontend:
     logging: *default-logging
-    image: node:24-trixie-slim
+    image: node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
     # Not root, so a malicious npm package or a Vite bug can't take over the container as root.
     # "node" comes with the image; frontend-init above gives it node_modules.
     user: node
@@ -182,6 +217,23 @@ services:
         condition: service_started
       frontend-init:
         condition: service_completed_successfully
+    # Hardening, as for the backend: only ./frontend, node_modules and the two tmpfs folders are
+    # writable (npm keeps its download cache in /home/node). No memory limit, because the test run
+    # starts one worker per CPU core.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/node:uid=1000,gid=1000
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    # Healthy once Vite answers. The first start runs a full npm install, hence the long wait.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 3
     # Not on the data network, so the frontend container can't reach the database at all.
     networks:
       - web
@@ -191,7 +243,7 @@ services:
   # it doesn't start with a plain `docker compose up`.
   pgadmin:
     logging: *default-logging
-    image: dpage/pgadmin4:9
+    image: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
     profiles: ["tools"]
     environment:
       # Its own login page, so other apps on this laptop can't open our database through it.
@@ -200,6 +252,9 @@ services:
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-}
       # Don't run the mail server that's built into the image; we don't send email.
       PGADMIN_DISABLE_POSTFIX: "true"
+      # Port 80 would need the NET_BIND_SERVICE capability, which no-new-privileges below takes
+      # away, so it listens on 5050 instead.
+      PGADMIN_LISTEN_PORT: "5050"
     volumes:
       # Shows our database in the sidebar already set up. Only read the first time pgAdmin starts.
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
@@ -207,21 +262,36 @@ services:
       - pgadmin-data:/var/lib/pgadmin
     ports:
       # 127.0.0.1 only, same as the database: reachable from this laptop, not the network.
-      - "127.0.0.1:5050:80"
+      - "127.0.0.1:5050:5050"
     depends_on:
       - db
+    # Runs as its own "pgadmin" user and needs no Linux capabilities.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5050/misc/ping"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     networks:
       - data
 
   # Runs the backend unit tests: `docker compose run --rm backend-tests`
   # The "test" profile means it doesn't start with `docker compose up`.
   backend-tests:
+    # Tag only, no digest: Dependabot skips this image (see .github/dependabot.yml), so a digest
+    # here would never get security patches. It's a build tool that never runs the app for real.
     image: maven:3.9.15-eclipse-temurin-25
     profiles: ["test"]
     working_dir: /app
-    # "clean" first: backend/target is shared with your machine, and a stale copy of a deleted or
-    # renamed migration there would make Flyway see two files with the same version.
+    # "clean" first: backend/target is shared with your machine, and a stale copy of a schema file
+    # that has since been deleted could still be picked up by Flyway.
     command: mvn -B clean test
+    # Maven runs as root here (it writes to the root-owned cache volume) but needs no capabilities.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       # Only used by the security-scan profile (see .env.example).
       NVD_API_KEY: ${NVD_API_KEY:-}

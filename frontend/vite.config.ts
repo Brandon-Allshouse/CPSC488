@@ -20,6 +20,23 @@ const CSP = [
   "form-action 'self'",
 ].join('; ');
 
+// A <meta> CSP can't stop other sites from framing the page (clickjacking), so these go out as real
+// headers. The dev server (what docker compose runs) can't use the full CSP because hot reload
+// needs inline scripts, but these parts don't get in its way. `vite preview` serves the built site,
+// so it gets everything.
+const BASE_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+const DEV_HEADERS = {
+  ...BASE_HEADERS,
+  'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+};
+const PREVIEW_HEADERS = {
+  ...BASE_HEADERS,
+  'Content-Security-Policy': `${CSP}; frame-ancestors 'none'`,
+};
+
 function contentSecurityPolicy(): Plugin {
   return {
     name: 'content-security-policy',
@@ -54,11 +71,15 @@ export default defineConfig({
     // Fail instead of silently switching to another port, because the backend's ALLOWED_ORIGINS
     // expects exactly http://localhost:5173.
     strictPort: true,
+    headers: DEV_HEADERS,
     watch: usePolling ? { usePolling: true, interval: 300 } : undefined,
     proxy: {
       // xfwd adds X-Forwarded-For, so the backend can see the real client's IP. The backend only
       // believes it from addresses in TRUSTED_PROXIES (see ClientIp.java).
       '/api': { target: apiProxyTarget, xfwd: true },
     },
+  },
+  preview: {
+    headers: PREVIEW_HEADERS,
   },
 });

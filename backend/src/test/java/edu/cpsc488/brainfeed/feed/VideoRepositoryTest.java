@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed.feed;
 
+import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,9 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,13 +151,81 @@ class VideoRepositoryTest {
         videos.saveFeedback(user, "video000001", "disliked");
         assertTrue(videos.findFeedback(user, "liked").isEmpty());
         assertEquals(1, videos.findFeedback(user, "disliked").size());
-        videos.saveFeedback(user, "video000001", null);
+        videos.clearFeedback(user, "video000001");
         assertTrue(videos.findFeedback(user, "disliked").isEmpty());
     }
 
     @Test
     void feedbackForAVideoWeDontHaveIsRefused() {
         assertFalse(videos.saveFeedback(user, "unknown0001", "liked"));
+    }
+
+    // Fills the user's votes up to the cap straight in the database, which is much faster than
+    // 1,000 saveFeedback calls.
+    private void voteOnManyVideos(long userId, int count) {
+        TestDatabase.exec("""
+                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at)
+                SELECT 'many' || lpad(g::text, 7, '0'), ?, 'Video', 'Test Channel', now()
+                FROM generate_series(1, ?) g
+                ON CONFLICT DO NOTHING""", math, count);
+        TestDatabase.exec("""
+                INSERT INTO user_video_feedback (user_id, youtube_id, feedback)
+                SELECT ?, 'many' || lpad(g::text, 7, '0'), 'liked' FROM generate_series(1, ?) g""", userId, count);
+    }
+
+    @Test
+    void newVotesAreRefusedPastTheCapButOldOnesCanStillChange() {
+        voteOnManyVideos(user, VideoRepository.MAX_VOTES);
+        videos.saveAll(List.of(video("video000001", math, "One too many")));
+
+        ApiException full = assertThrows(ApiException.class,
+                () -> videos.saveFeedback(user, "video000001", "liked"));
+        assertEquals(409, full.status());
+        assertTrue(videos.saveFeedback(user, "many0000001", "disliked"));
+        assertEquals("disliked", TestDatabase.text(
+                "SELECT feedback FROM user_video_feedback WHERE user_id = ? AND youtube_id = 'many0000001'", user));
+        // a video we don't have is still "not found", not "full"
+        assertFalse(videos.saveFeedback(user, "unknown0001", "liked"));
+        // the cap is per user
+        assertTrue(videos.saveFeedback(other, "video000001", "liked"));
+    }
+
+    @Test
+    void clearingAVoteMakesRoomForANewOne() {
+        voteOnManyVideos(user, VideoRepository.MAX_VOTES);
+        videos.saveAll(List.of(video("video000001", math, "New one")));
+        videos.clearFeedback(user, "many0000001");
+        assertTrue(videos.saveFeedback(user, "video000001", "liked"));
+    }
+
+    @Test
+    void parallelVotesCantGoPastTheCap() throws Exception {
+        voteOnManyVideos(user, VideoRepository.MAX_VOTES - 5);
+        List<Video> fresh = new ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            fresh.add(video("fresh%06d".formatted(i), math, "Fresh " + i));
+        }
+        videos.saveAll(fresh);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<Future<?>> results = new ArrayList<>();
+            for (Video v : fresh) {
+                results.add(pool.submit(() -> {
+                    try {
+                        videos.saveFeedback(user, v.youtubeId(), "disliked");
+                    } catch (ApiException e) {
+                        // the ones past the cap are refused
+                    }
+                }));
+            }
+            for (Future<?> result : results) {
+                result.get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+        assertEquals(VideoRepository.MAX_VOTES,
+                TestDatabase.number("SELECT count(*) FROM user_video_feedback WHERE user_id = ?", user));
     }
 
     // --- thumbs in the feed ---

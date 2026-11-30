@@ -62,8 +62,8 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
         this.clock = clock;
     }
 
-    @Override
     /** The hourly refresh: re-searches a few topics that are due, within the daily budget. */
+    @Override
     public void run() {
         // Catch everything here. If a scheduled task throws, Java quietly stops running it.
         try {

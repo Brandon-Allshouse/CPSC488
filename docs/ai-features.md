@@ -146,9 +146,10 @@ model reads and writes, and move the waiting to where nobody sees it:
 - The model is loaded at startup, and the context size never changes (we tried 2,048; it wasn't
   faster per token, and a change forces a reload).
 - Feed pages line up their first videos at low priority.
-- The system prompt is kept short (about 170 tokens). Ollama reads the whole prompt again for every
-  video, since gemma4 can't reuse a cached prefix (only a byte-identical prompt, like a retry), at
-  about 125 tokens a second on a CPU.
+- The system prompt is kept short (about 200 tokens). Ollama reads the whole prompt again for every
+  video, at about 125-150 tokens a second on a CPU: gemma4 only reuses its cache when two prompts
+  differ in their last few hundred tokens (a retry, or two topic reviews), and two videos' prompts
+  differ right after the system message.
 - Ollama's default thread count is kept: with other work on the CPU, more threads made writing
   much slower (24 threads: 2.8 tokens a second, against 12.7 at the default).
 
@@ -174,7 +175,7 @@ both questions, and the summaries still only used facts from the description.
 | Topic review | 318 prompt / 31 reply tokens, 7/7 valid | the same, with replies capped at 128 tokens |
 
 Things we tried that didn't help, so nobody needs to retry them: a shared system-prompt prefix
-(gemma4 re-reads it anyway), more Ollama threads (slower on a busy CPU), repairing bad JSON
+(gemma4 re-reads it when the rest of the prompt differs), more Ollama threads (slower on a busy CPU), repairing bad JSON
 instead of retrying (0 bad replies in 57), and more than one parallel slot (it splits the same
 cores). The next real speed step would be a smaller model such as `gemma4:e2b`, re-checked for
 quality first.
@@ -192,6 +193,20 @@ reading speed was the same at 8,192 (about 150 tokens a second), 8,192 forces a 
 the 4,000-character budget plus the reply cap fits in 4,096. Each extra 1,000 transcript tokens
 costs about 7 s. yt-dlp ships as a folder build, which starts in 0.7 s; the one-file binary unpacks
 itself on every run (4.5 s).
+
+| Measured 2026-11-30 (3 real math videos from their transcripts, gemma4:e4b on a busy CPU) | Before | After |
+|---|---|---|
+| Prompt tokens per video | 353 / 490 / 1,134 | 382 / 519 / 1,163 (+29, about 0.2 s) |
+| Reply tokens per video | 217 / 292 / 346 (338 on a rerun) | 212 / 222 / 280 |
+| Replies with LaTeX (`$\frac{1}{2}$`, unreadable as plain text) | 2 of 3 videos, every run of those | none |
+| Summaries that describe the video ("This video reviews...") instead of teaching | 1 of 2 runs of the long video | 2 of 2 with only the math line, 0 with the summary line too |
+| Valid replies with both questions | 4/4 | 9/9, across the three versions tried |
+
+The change: one line asking for math as plain text (`x^2`, `sqrt(x+3)`), and the summary told to
+state facts, not "this video explains". The two videos with formulas wrote about 65 fewer reply
+tokens, about 3 s at the 20 tokens a second we measured (the short one is from the version with
+only the math line). Seconds were too noisy that day to compare (the CPU was shared
+with test runs), so the token counts are the result.
 
 ## Typed topics and the AI review
 
@@ -241,7 +256,12 @@ are skipped, since they never move.
 Measured 2026-11-28 (26 typed topics plus 2 seeded, gemma4:e4b, CPU): 10/26 placed acceptably
 before, 25/26 after. CISSP, Security+, CGRC, OSCP and CEH now go under Cybersecurity, and CCNA, AWS,
 Azure and A+ under Information Technology. The one miss: French Revolution → History › World War II.
-A review prompt is now about 740 tokens (was 318), and replies about 40.
+A review prompt is now about 740 tokens (was 318), and replies about 40. The topic is the last
+thing in it, so a review right after another one reuses Ollama's cache for the subject list:
+measured 2026-11-30, 0.2 s to read the prompt instead of 4-10 s. A video summary in between clears
+that, so only the next review pays again. The French Revolution miss is still there: a stricter
+sub-subject rule ("a different event or era is not part of it") didn't change it, and still put
+the Cold War under World War II, so the prompt was left as it was.
 
 ## Prompt safety rules
 
@@ -262,7 +282,8 @@ quizzes" and "Adding topics and the AI review"):
 - **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.
   `think` is off.
 - **Check everything that comes back** before saving or showing it: `StudyParser` (lengths, 4
-  different options, the answer must match an option exactly, no echoed instructions) and
+  different options, the answer must match an option exactly, no echoed instructions, no web
+  addresses, since links never reach the model and one in a reply was planted) and
   `TopicParser` (a real boolean for `harmful`, subject and query formats, denylist).
 - **Show it as plain text.** React text only, never HTML.
 - **The model gets no tools,** so the worst a successful injection can do is a bad summary for one

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { BookOpen, Bookmark, CircleAlert, Heart, History, ListVideo, Loader2, Plus, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { fetchMyVideoFeedback, type MyVideoFeedback, type SavedVideo } from '../api/feed';
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { scrollBehavior } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 type Tab = 'saved' | 'progress' | 'review' | 'liked' | 'disliked';
@@ -92,7 +93,7 @@ export default function YourVideosPage({
     // After React shows the Saved tab. Focus moves too, so keyboard and screen reader users land there.
     requestAnimationFrame(() => {
       const heading = document.getElementById('study-notebook-title');
-      heading?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      heading?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
       heading?.focus({ preventScroll: true });
     });
   }
@@ -293,6 +294,7 @@ export default function YourVideosPage({
     onShowLeaderboard: () => leaveNotebook(navigation.onShowLeaderboard),
     onShowHistory: navigation.onShowHistory ? () => leaveNotebook(navigation.onShowHistory!) : undefined,
     onShowAdmin: navigation.onShowAdmin ? () => leaveNotebook(navigation.onShowAdmin!) : undefined,
+    onShowAccount: navigation.onShowAccount ? () => leaveNotebook(navigation.onShowAccount!) : undefined,
     onLogout: () => leaveNotebook(navigation.onLogout),
   };
 
@@ -407,6 +409,21 @@ export default function YourVideosPage({
     { key: 'disliked', label: 'Disliked', count: feedback?.dislikedVideos.length },
   ];
 
+  // Arrow keys, Home and End move between tabs, as screen reader users expect from a tab list.
+  // Only one tab is in the Tab order. Moving doesn't switch tabs: Enter or Space does, so arrowing
+  // past an open note doesn't keep asking whether to discard it.
+  function moveTabFocus(event: KeyboardEvent<HTMLDivElement>) {
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const last = buttons.length - 1;
+    const moves: Partial<Record<string, number>> = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    buttons[next].focus();
+  }
+
   return (
     <PageLayout
       {...guardedNavigation}
@@ -431,7 +448,7 @@ export default function YourVideosPage({
           <StatTile icon={<Heart />} label="Liked" value={feedback?.likedVideos.length ?? '–'} hint="thumbs up" />
         </section>
       )}
-      <div role="tablist" aria-label="Your videos" className="flex gap-1 overflow-x-auto border-b">
+      <div role="tablist" aria-label="Your videos" className="flex gap-1 overflow-x-auto border-b" onKeyDown={moveTabFocus}>
         {tabs.map(({ key, label, count }) => (
           <button
             key={key}
@@ -439,6 +456,7 @@ export default function YourVideosPage({
             role="tab"
             id={`your-videos-tab-${key}`}
             aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             aria-controls="your-videos-panel"
             className={cn(
               '-mb-px cursor-pointer border-b-2 border-transparent px-4 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground',

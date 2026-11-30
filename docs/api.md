@@ -48,7 +48,7 @@ keeps its entries without their name or IP.
 | GET    | `/api/me/interests` | none (login required)              | `200 { topicIds }`, empty if none picked yet             |
 | PUT    | `/api/me/interests` | `{ topicIds }` (login required)    | `200 { topicIds }`; replaces all of the user's interests |
 | GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
-| PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice |
+| PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice. `409` for a new vote when the user already has 1,000 likes and dislikes |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
 | GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below |
 | GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ topicId, topicName, title, extract, url }] }`; see "Quick reads" |

@@ -41,12 +41,17 @@ public class StudyNoteRepository {
     /**
      * Saves the note (an empty one clears it). Only works for a video in this user's notebook,
      * so the result is empty for any other id, including one another user saved.
+     *
+     * <p>FOR KEY SHARE waits for a removal of the same entry that's under way, and then finds
+     * nothing, so a note saved while its video is being removed is a "not found" instead of a
+     * foreign key error.
      */
     public Optional<StudyNote> save(long userId, String youtubeId, String note) {
         String sql = """
                 INSERT INTO study_notes (user_id, youtube_id, note)
                 SELECT user_id, youtube_id, ? FROM saved_videos
                 WHERE user_id = ? AND youtube_id = ?
+                FOR KEY SHARE
                 ON CONFLICT (user_id, youtube_id)
                 DO UPDATE SET note = EXCLUDED.note, updated_at = now()
                 RETURNING youtube_id, note, updated_at

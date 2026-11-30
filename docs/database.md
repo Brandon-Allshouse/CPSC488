@@ -33,7 +33,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `videos` | Videos fetched from YouTube | `youtube_id` must be 11 characters of `[A-Za-z0-9_-]`. `duration_seconds` (0 to a day, null until looked up) was added later, so it's an `ALTER` under "Changes to existing tables". The feed is served from here | `VideoRepository` |
-| `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked`. The feed leaves disliked videos out and shows less from their channels (`VideoRepository.page`) | `VideoRepository` |
+| `user_video_feedback` | Thumbs up/down | One per user and video, `liked` or `disliked`, at most 1,000 per user (`VideoRepository.MAX_VOTES`). The feed leaves disliked videos out and shows less from their channels (`VideoRepository.page`) | `VideoRepository` |
 | `youtube_searches` | One row per YouTube search `FeedRefresher` started, failed ones too | The 80-a-day search budget is counted from here, so restarts don't reset it. Not linked to `topics`, so deleting a searched topic doesn't give its search back. Rows older than two days are deleted as new ones are added | `TopicRepository` |
 
 ### Admin
@@ -41,7 +41,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null, and the IP blanked when they delete it themselves). AI review removals have no admin and no IP | `AdminRepository`, `AiTopicRepository`, `UserRepository` |
+| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false | `AdminRepository`, `AiTopicRepository`, `UserRepository` |
 
 ### Watch history, playlists and the Study notebook
 

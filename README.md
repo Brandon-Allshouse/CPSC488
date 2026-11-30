@@ -254,26 +254,34 @@ on every push to `main` and every pull request.
 ### Dependency updates
 
 Every week, Dependabot opens one PR for each kind of dependency (npm, Maven, Docker, GitHub
-Actions) with everything that has a new version. CI runs on each one. If CI passes, it's normally
-safe to merge. If it fails, the update needs a code change first, so don't merge it as is.
+Actions) with everything that has a new version at least 14 days old. CI runs on each one. If CI
+passes, it's normally safe to merge. If it fails, the update needs a code change first, so don't
+merge it as is.
 
 The exception is Java, Node and Postgres. Dependabot is set up not to suggest new major versions
 of these (see `.github/dependabot.yml`), because each one is set in several files that all have
-to change together. Their image tags (`25-jre`, `24-trixie-slim`, `18`) always point to the latest
-patch release, so CI gets security fixes automatically. Your laptop keeps whatever it downloaded
-first, so run this every so often to get the latest patches:
+to change together. Docker images are pinned to a digest as well as a tag
+(`postgres:18@sha256:...`), so every laptop runs the exact same build; when a tag gets a new build
+with security patches, Dependabot's Docker PR updates the digest, and the next
+`docker compose up --build` after you pull it downloads the new one. The Maven images
+(`maven:3.9.15-eclipse-temurin-25`) are the exception: Dependabot skips them, so they have no
+digest, and your laptop keeps the copy it downloaded first. Run this every so often to refresh
+them:
 
 ```powershell
-docker compose pull; docker compose build --pull
+docker compose pull backend-tests; docker compose build --pull backend
 ```
 
 When it's time to move to a new version, change everything in one row in a single PR:
 
 | Upgrading | What to change |
 |---|---|
-| Java | `maven.compiler.release` in `backend/pom.xml`, both `FROM` lines in `backend/Dockerfile`, the `backend-tests` image in `docker-compose.yml`, both `java-version` lines in `.github/workflows/ci.yml`, and the Stack section above. Also update the Maven version in those `maven:` tags to the newest one. |
-| Node | The `frontend` image in `docker-compose.yml`, `node-version` in `ci.yml`, and `@types/node` in `frontend/package.json` (to the same major version as Node). |
-| Postgres | The `db` image in `docker-compose.yml`, and rename its volume as the comment there explains. Everyone's local database will start empty. |
+| Java | `maven.compiler.release` in `backend/pom.xml`, all three `FROM` lines in `backend/Dockerfile` (the run image's digest too), the `backend-tests` image in `docker-compose.yml`, both `java-version` lines in `.github/workflows/ci.yml`, and the Stack section above. Also update the Maven version in those `maven:` tags to the newest one. |
+| Node | Both `node:` images (`frontend-init` and `frontend`, tag and digest) in `docker-compose.yml`, `node-version` in `ci.yml`, and `@types/node` in `frontend/package.json` (to the same major version as Node). |
+| Postgres | The `db` image (tag and digest) in `docker-compose.yml` and the `postgres` service in `ci.yml`, and rename its volume as the comment there explains. Everyone's local database will start empty. |
+
+To find the digest for a new tag, run `docker buildx imagetools inspect postgres:19` and copy the
+`Digest:` line.
 
 Only upgrade to long-term support (LTS) versions: Java 21, 25, 29 and so on (one every two years),
 and even-numbered Node versions. The versions in between only get about six months of updates.

@@ -457,6 +457,56 @@ describe('YourVideosPage', () => {
     expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Personal study notes' }).value).toBe('Finish these notes later.');
   });
 
+  it('asks before leaving for the Account page with an unsaved note', async () => {
+    vi.mocked(fetchSavedVideos).mockResolvedValue([
+      { youtubeId: 'video000004', title: 'Notebook lesson', channelTitle: 'Study channel', topicId: 1, publishedAt: '2026-10-01T00:00:00Z' },
+    ]);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onShowAccount = vi.fn();
+    render(<YourVideosPage user={testUser} {...handlers} playlists={testPlaylists} onShowAccount={onShowAccount} />);
+    const edit = await screen.findByRole<HTMLButtonElement>('button', { name: 'Edit note for Notebook lesson' });
+    await waitFor(() => expect(edit.disabled).toBe(false));
+    fireEvent.click(edit);
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Personal study notes' }), { target: { value: 'Half a note' } });
+    });
+    await waitFor(() => expect(screen.getByText('Unsaved changes')).toBeTruthy());
+
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Account' }));
+    expect(confirm).toHaveBeenCalled();
+    expect(onShowAccount).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Account' }));
+    expect(onShowAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves between tabs with the arrow keys, Home and End, and keeps only one tab in the Tab order', () => {
+    renderPage();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+
+    tabs[0].focus();
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabs[1]);
+    fireEvent.keyDown(tabs[1], { key: 'End' });
+    expect(document.activeElement).toBe(tabs[4]);
+    fireEvent.keyDown(tabs[4], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabs[0]);
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(tabs[4]);
+    fireEvent.keyDown(tabs[4], { key: 'Home' });
+    expect(document.activeElement).toBe(tabs[0]);
+
+    // Moving focus alone doesn't switch tabs; clicking (or Enter) does.
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(tabs[3]);
+    expect(screen.getByRole('tab', { name: /^Liked/ }).tabIndex).toBe(0);
+    expect(screen.getByRole('tab', { name: /^Saved/ }).tabIndex).toBe(-1);
+  });
+
   it('scrolls to the Study notebook when opened from a notebook link', async () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;

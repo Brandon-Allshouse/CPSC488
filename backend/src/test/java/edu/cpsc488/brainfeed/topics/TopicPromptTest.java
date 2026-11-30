@@ -26,6 +26,16 @@ class TopicPromptTest {
     }
 
     @Test
+    void twoReviewsShareEverythingBeforeTheTopic() {
+        // Ollama reuses its cache for a shared start, so the topic has to stay at the end
+        String first = TopicPrompt.userMessage("Black Holes", CATALOG);
+        String second = TopicPrompt.userMessage("Sourdough", CATALOG);
+        String shared = first.substring(0, first.indexOf("<topic>") + "<topic>".length());
+        assertTrue(second.startsWith(shared));
+        assertTrue(second.endsWith("Sourdough</topic>"));
+    }
+
+    @Test
     void typedTopicsAreNotOfferedAsSubSubjects() {
         // only seeded sub-subjects can hold other topics, so a user's topic never becomes a home for more
         List<Topic> catalog = new ArrayList<>(CATALOG);

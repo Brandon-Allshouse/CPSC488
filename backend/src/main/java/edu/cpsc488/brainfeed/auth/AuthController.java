@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.auth;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.RequestBodies;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
@@ -87,7 +88,7 @@ public class AuthController {
         // Counted before validation on purpose: invalid attempts still cost us work (breach check,
         // hashing) and can still be used to probe which emails are taken. Checked and counted in
         // one step, so a burst of parallel sign-ups can't all get in before the first is counted.
-        if (!registrations.tryRecord("ip:" + ctx.ip())) {
+        if (!registrations.tryRecord("ip:" + ClientIp.limitKey(ctx.ip()))) {
             SecurityLog.failure("register", ctx, null, "rate limited");
             throw ApiException.tooManyRequests("Too many sign-up attempts. Please try again later.");
         }

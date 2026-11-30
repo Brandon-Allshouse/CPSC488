@@ -148,7 +148,7 @@ public class FeedController {
     private void handleDeleteFeedback(Context ctx) {
         User user = requireUser(ctx);
         String youtubeId = checkYoutubeId(ctx.pathParam("youtubeId"));
-        videos.saveFeedback(user.id(), youtubeId, null);
+        videos.clearFeedback(user.id(), youtubeId);
         ctx.status(204);
     }
 

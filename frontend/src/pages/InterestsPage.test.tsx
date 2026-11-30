@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchTopics } from '../api/feed';
 import { addTopic } from '../api/topics';
-import InterestsPage, { topicsUnder } from './InterestsPage';
+import InterestsPage, { subjectSections, topicsUnder } from './InterestsPage';
 
 vi.mock('../api/feed', () => ({ fetchTopics: vi.fn() }));
 vi.mock('../api/topics', () => ({ addTopic: vi.fn() }));
@@ -328,5 +328,26 @@ describe('topicsUnder', () => {
     ];
     expect(topicsUnder(list, 37).map((t) => t.name)).toEqual(['Network Security', 'Security Certifications', 'CISSP', 'OSCP']);
     expect(topicsUnder(list, 2)).toEqual([]);
+  });
+});
+
+describe('subjectSections', () => {
+  it('gives every subject in order with the same topics topicsUnder finds for it', () => {
+    const list = [
+      { id: 51, name: 'Security Certifications', parentId: 37 },
+      { id: 125, name: 'CISSP', parentId: 51 },
+      { id: 37, name: 'Cybersecurity', parentId: null },
+      { id: 2, name: 'History', parentId: null },
+      { id: 50, name: 'Network Security', parentId: 37 },
+    ];
+    const sections = subjectSections(list);
+    expect(sections.map((section) => section.subject.name)).toEqual(['Cybersecurity', 'History']);
+    expect(sections[0].subs.map((t) => t.name)).toEqual(['Security Certifications', 'CISSP', 'Network Security']);
+    expect(sections[0].subs).toEqual(topicsUnder(list, 37));
+    expect(sections[1].subs).toEqual([]);
+  });
+
+  it('is empty when there are no topics yet', () => {
+    expect(subjectSections([])).toEqual([]);
   });
 });

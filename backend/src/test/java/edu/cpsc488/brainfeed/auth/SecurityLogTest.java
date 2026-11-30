@@ -81,6 +81,12 @@ class SecurityLogTest {
     }
 
     @Test
+    void invisibleDirectionCharactersAreReplaced() {
+        // U+202E would show the rest of the line reversed on the admin page
+        assertEquals("ua _evil_ x", SecurityLog.clean("ua \u202Eevil\u200B x"));
+    }
+
+    @Test
     void normalTextIsLeftAlone() {
         assertEquals("Mozilla/5.0 (Windows NT 10.0) café", SecurityLog.clean("Mozilla/5.0 (Windows NT 10.0) café"));
         assertEquals(200, SecurityLog.clean("a".repeat(200)).length());

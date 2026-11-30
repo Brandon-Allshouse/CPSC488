@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.llm.UntrustedText;
 
 import java.io.IOException;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -36,6 +37,8 @@ final class StudyParser {
     private static final Pattern OPTION_LABEL = Pattern.compile("^[A-Da-d1-4][).:]\\s+");
     // " A) Mutation B) Natural Selection ..." tacked onto the end of a question
     private static final Pattern LISTED_OPTIONS = Pattern.compile("\\s+[Aa1][).:]\\s.*[Bb2][).:]\\s.*$");
+    // Only unmistakable addresses: a bare "evil.com" can't be told apart from "Node.js" or "e.g."
+    private static final Pattern LINK = Pattern.compile("(?i)https?://|\\bwww\\.");
 
     private StudyParser() {
     }
@@ -55,7 +58,7 @@ final class StudyParser {
             return Optional.empty();
         }
         String summary = text(root.get("summary"), MAX_SUMMARY);
-        if (summary == null || echoesInstructions(summary)) {
+        if (summary == null || echoesInstructions(summary) || hasLink(summary)) {
             return Optional.empty();
         }
         List<StudyMaterial.Question> questions = new ArrayList<>();
@@ -73,14 +76,14 @@ final class StudyParser {
         String explanation = text(item.get("explanation"), MAX_EXPLANATION);
         String answer = text(item.get("answer"), MAX_OPTION);
         JsonNode rawOptions = item.get("options");
-        if (question == null || explanation == null || answer == null
+        if (question == null || explanation == null || answer == null || hasLink(question) || hasLink(explanation)
                 || rawOptions == null || !rawOptions.isArray() || rawOptions.size() != OPTIONS) {
             return Optional.empty();
         }
         List<String> cleaned = new ArrayList<>();
         for (JsonNode rawOption : rawOptions) {
             String option = text(rawOption, MAX_OPTION);
-            if (option == null) {
+            if (option == null || hasLink(option)) {
                 return Optional.empty();
             }
             cleaned.add(option);
@@ -128,6 +131,15 @@ final class StudyParser {
                     options.indexOf(answer), question.explanation()));
         }
         return new StudyMaterial(material.summary(), List.copyOf(questions), material.source());
+    }
+
+    /**
+     * True if the text has a web address. Links are taken out of everything the model reads, so
+     * one in its reply was made up or spelled out to it by an injection, and would send learners
+     * somewhere nobody checked (OWASP LLM05). NFKC first, so full-width "ｗｗｗ." counts too.
+     */
+    static boolean hasLink(String text) {
+        return LINK.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).find();
     }
 
     /** A cleaned, non-blank string of at most maxLength characters, or null if it isn't one. */
