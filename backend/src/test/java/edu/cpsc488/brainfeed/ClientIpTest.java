@@ -201,4 +201,32 @@ class ClientIpTest {
         assertThrows(IllegalArgumentException.class, () -> new ClientIp("10.0.0.0/33"));
         assertThrows(IllegalArgumentException.class, () -> new ClientIp("bad host!"));
     }
+
+    @Test
+    void aSecondForwardedForLineFromOurProxyIsRead() {
+        // The client sent its own header and the proxy added its view as a new line. Reading only
+        // the first line would believe whatever the client wrote.
+        ClientIp ip = new ClientIp(PROXY);
+        assertEquals("203.0.113.7", ip.resolveAll(PROXY, List.of("198.51.100.1", "203.0.113.7")));
+        assertEquals("203.0.113.7", ip.resolveAll(PROXY, List.of("198.51.100.1, 198.51.100.2", "203.0.113.7")));
+        assertEquals(PROXY, ip.resolveAll(PROXY, List.of()));
+    }
+
+    @Test
+    void rateLimitsCountIpv6ByItsSlash64() {
+        assertEquals("2001:db8:1:2::/64", ClientIp.limitKey("2001:db8:1:2:aaaa::1"));
+        assertEquals("2001:db8:1:2::/64", ClientIp.limitKey("[2001:db8:1:2:bbbb:cccc:dddd:eeee]"));
+        assertEquals("2001:db8:1:3::/64", ClientIp.limitKey("2001:db8:1:3::1"));
+        // running it twice gives the same key
+        assertEquals("2001:db8:1:2::/64", ClientIp.limitKey(ClientIp.limitKey("2001:db8:1:2::1")));
+    }
+
+    @Test
+    void rateLimitsCountIpv4ByTheWholeAddress() {
+        assertEquals("203.0.113.7", ClientIp.limitKey("203.0.113.7"));
+        // an IPv4 address written as IPv6 is still one IPv4 client
+        assertEquals("203.0.113.7", ClientIp.limitKey("::ffff:203.0.113.7"));
+        assertEquals("not an ip", ClientIp.limitKey("not an ip"));
+        assertNull(ClientIp.limitKey(null));
+    }
 }

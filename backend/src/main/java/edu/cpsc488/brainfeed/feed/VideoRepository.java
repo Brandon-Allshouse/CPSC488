@@ -1,5 +1,8 @@
 package edu.cpsc488.brainfeed.feed;
 
+import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.db.Database;
+
 import javax.sql.DataSource;
 import java.sql.Array;
 import java.sql.Connection;
@@ -190,26 +193,69 @@ public class VideoRepository {
         return videos;
     }
 
-    /** Saves or clears a user's feedback. Returns false if the video isn't in the database. */
+    /**
+     * Most likes and dislikes one account can keep. Every feed page reads all of the viewer's
+     * votes, so without a cap one account could vote on every video and make each of its own feed
+     * pages slow. Measured on 40,000 videos: a page took 11 ms with 50 votes, 17 ms with 1,000 and
+     * 144 ms with a vote on every video. Guests' browsers keep 50 of each.
+     */
+    static final int MAX_VOTES = 1000;
+
+    /**
+     * Saves a user's like or dislike. Changing an existing vote always works; a new one only while
+     * the user has fewer than {@link #MAX_VOTES}. Returns false if the video isn't in the database.
+     *
+     * @throws ApiException 409 if the user already has {@link #MAX_VOTES} votes
+     */
     public boolean saveFeedback(long userId, String youtubeId, String feedback) {
         String sql = """
                 INSERT INTO user_video_feedback (user_id, youtube_id, feedback)
-                SELECT ?, youtube_id, ? FROM videos WHERE youtube_id = ?
+                SELECT ?, youtube_id, ? FROM videos
+                WHERE youtube_id = ?
+                  AND (EXISTS (SELECT 1 FROM user_video_feedback WHERE user_id = ? AND youtube_id = ?)
+                       OR (SELECT count(*) FROM user_video_feedback WHERE user_id = ?) < ?)
                 ON CONFLICT (user_id, youtube_id) DO UPDATE SET feedback = EXCLUDED.feedback
                 """;
-        try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(feedback == null
-                     ? "DELETE FROM user_video_feedback WHERE user_id = ? AND youtube_id = ?"
-                     : sql)) {
-            ps.setLong(1, userId);
-            if (feedback == null) {
-                ps.setString(2, youtubeId);
-                ps.executeUpdate();
-                return true;
+        // Locking the user's row makes two votes at once take turns, so they can't both see 999
+        // and both insert (see Database.inTransaction).
+        return Database.inTransaction(dataSource, conn -> {
+            try (PreparedStatement lock = conn.prepareStatement("SELECT 1 FROM users WHERE id = ? FOR NO KEY UPDATE")) {
+                lock.setLong(1, userId);
+                lock.executeQuery().close();
             }
-            ps.setString(2, feedback);
-            ps.setString(3, youtubeId);
-            return ps.executeUpdate() > 0;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setLong(1, userId);
+                ps.setString(2, feedback);
+                ps.setString(3, youtubeId);
+                ps.setLong(4, userId);
+                ps.setString(5, youtubeId);
+                ps.setLong(6, userId);
+                ps.setInt(7, MAX_VOTES);
+                if (ps.executeUpdate() > 0) {
+                    return true;
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM videos WHERE youtube_id = ?")) {
+                ps.setString(1, youtubeId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return false;
+                    }
+                }
+            }
+            throw ApiException.conflict("You can have at most " + MAX_VOTES
+                    + " likes and dislikes. Clear some in Your videos first.");
+        });
+    }
+
+    /** Clears a user's like or dislike. Clearing one that isn't there does nothing. */
+    public void clearFeedback(long userId, String youtubeId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "DELETE FROM user_video_feedback WHERE user_id = ? AND youtube_id = ?")) {
+            ps.setLong(1, userId);
+            ps.setString(2, youtubeId);
+            ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }

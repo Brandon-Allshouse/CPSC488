@@ -66,6 +66,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -214,7 +215,8 @@ public class App {
         Javalin app = Javalin.create(config -> {
             configure(config, secureCookies, allowedOrigins);
             // ctx.ip() everywhere (rate limits, security log, admin page) gives the real client.
-            config.contextResolver.ip = ctx -> clientIp.resolve(ctx.req().getRemoteAddr(), ctx.header("X-Forwarded-For"));
+            config.contextResolver.ip = ctx -> clientIp.resolveAll(ctx.req().getRemoteAddr(),
+                    Collections.list(ctx.req().getHeaders("X-Forwarded-For")));
 
             config.routes.get("/api/health", ctx -> ctx.json(Map.of("status", "ok")));
             auth.register(config.routes);
@@ -310,14 +312,16 @@ public class App {
     /**
      * Strict JSON: bodies with fields we don't expect are rejected instead of silently ignored, and
      * so are bodies naming a field twice, like {"choice":0,"choice":3}, where which one counts
-     * would depend on the parser (OWASP ASVS 5.1.1, parameter pollution).
+     * would depend on the parser (OWASP ASVS 5.1.1, parameter pollution), and bodies with anything
+     * after the JSON value, like {"choice":0}{"choice":3}, which would otherwise be half read.
      */
     static ObjectMapper jsonMapper() {
         return new ObjectMapper()
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+                .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
     /**
@@ -361,6 +365,8 @@ public class App {
         ctx.header("X-Frame-Options", "DENY");
         ctx.header("Referrer-Policy", "no-referrer");
         ctx.header("Cache-Control", "no-store");
+        // Other sites can't even load an API response as an image or script (Spectre-style leaks).
+        ctx.header("Cross-Origin-Resource-Policy", "same-origin");
         // HSTS tells browsers to only ever use HTTPS for this site. Sending it over plain HTTP
         // (local dev) would be ignored at best, so only send it when we're behind HTTPS.
         if (https) {

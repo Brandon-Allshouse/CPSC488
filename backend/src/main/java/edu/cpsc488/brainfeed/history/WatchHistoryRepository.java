@@ -1,5 +1,7 @@
 package edu.cpsc488.brainfeed.history;
 
+import edu.cpsc488.brainfeed.db.Database;
+
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -29,47 +31,43 @@ public class WatchHistoryRepository {
      * Records that the user started watching a video, or moves it to the top if it's already there,
      * then deletes anything past the newest {@code limit}. Returns false if the video isn't in our
      * database (so only real feed videos can be recorded).
+     *
+     * <p>The user's row is locked first, so two plays at once (two tabs) take turns. Otherwise
+     * each trim only sees its own new row and the history can end up over the limit.
      */
     public boolean record(long userId, String youtubeId) {
-        try (Connection conn = dataSource.getConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                int added;
+        return Database.inTransaction(dataSource, conn -> {
+            try (PreparedStatement lock = conn.prepareStatement("SELECT 1 FROM users WHERE id = ? FOR NO KEY UPDATE")) {
+                lock.setLong(1, userId);
+                lock.executeQuery().close();
+            }
+            int added;
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    INSERT INTO watch_history (user_id, youtube_id, watched_at)
+                    SELECT ?, youtube_id, now() FROM videos WHERE youtube_id = ?
+                    ON CONFLICT (user_id, youtube_id) DO UPDATE SET watched_at = EXCLUDED.watched_at
+                    """)) {
+                ps.setLong(1, userId);
+                ps.setString(2, youtubeId);
+                added = ps.executeUpdate();
+            }
+            if (added > 0) {
                 try (PreparedStatement ps = conn.prepareStatement("""
-                        INSERT INTO watch_history (user_id, youtube_id, watched_at)
-                        SELECT ?, youtube_id, now() FROM videos WHERE youtube_id = ?
-                        ON CONFLICT (user_id, youtube_id) DO UPDATE SET watched_at = EXCLUDED.watched_at
+                        DELETE FROM watch_history
+                        WHERE user_id = ? AND youtube_id NOT IN (
+                            SELECT youtube_id FROM watch_history
+                            WHERE user_id = ?
+                            ORDER BY watched_at DESC, youtube_id
+                            LIMIT ?)
                         """)) {
                     ps.setLong(1, userId);
-                    ps.setString(2, youtubeId);
-                    added = ps.executeUpdate();
+                    ps.setLong(2, userId);
+                    ps.setInt(3, limit);
+                    ps.executeUpdate();
                 }
-                if (added > 0) {
-                    try (PreparedStatement ps = conn.prepareStatement("""
-                            DELETE FROM watch_history
-                            WHERE user_id = ? AND youtube_id NOT IN (
-                                SELECT youtube_id FROM watch_history
-                                WHERE user_id = ?
-                                ORDER BY watched_at DESC, youtube_id
-                                LIMIT ?)
-                            """)) {
-                        ps.setLong(1, userId);
-                        ps.setLong(2, userId);
-                        ps.setInt(3, limit);
-                        ps.executeUpdate();
-                    }
-                }
-                conn.commit();
-                return added > 0;
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            } finally {
-                conn.setAutoCommit(true);
             }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+            return added > 0;
+        });
     }
 
     /** The user's history, most recently watched first. */

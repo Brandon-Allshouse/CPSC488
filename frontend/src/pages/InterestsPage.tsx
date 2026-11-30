@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fetchTopics, type Topic } from '../api/feed';
 import { Check, ChevronRight, CircleAlert, Sparkles } from 'lucide-react';
 import AuthLayout from '@/components/layout/AuthLayout';
@@ -19,24 +19,41 @@ interface Props {
   notice?: string;
 }
 
-/**
- * The interests picker: subjects and sub-subjects from /api/topics, "Select all", and the topic
- * box (TopicFinder), which narrows the list as you type and adds a topic on Enter. Shown on
- * first login and from "Edit interests".
- */
+function childrenByParent(topics: Topic[]): Map<number, Topic[]> {
+  const children = new Map<number, Topic[]>();
+  for (const topic of topics) {
+    if (topic.parentId === null) continue;
+    const list = children.get(topic.parentId);
+    if (list) list.push(topic);
+    else children.set(topic.parentId, [topic]);
+  }
+  return children;
+}
+
+function under(children: Map<number, Topic[]>, subjectId: number): Topic[] {
+  return (children.get(subjectId) ?? []).flatMap((child) => [child, ...(children.get(child.id) ?? [])]);
+}
+
 /**
  * Everything under a subject, in order: each sub-subject followed by the typed topics filed under
  * it (topics go at most three levels deep, see AiTopicRepository.target). Picking the subject
  * includes all of them in the feed.
  */
 export function topicsUnder(topics: Topic[], subjectId: number): Topic[] {
-  const result: Topic[] = [];
-  for (const child of topics.filter((topic) => topic.parentId === subjectId)) {
-    result.push(child, ...topics.filter((topic) => topic.parentId === child.id));
-  }
-  return result;
+  return under(childrenByParent(topics), subjectId);
 }
 
+/** Each subject with everything under it, in one pass over the topics instead of one per subject. */
+export function subjectSections(topics: Topic[]): { subject: Topic; subs: Topic[] }[] {
+  const children = childrenByParent(topics);
+  return topics.filter((topic) => topic.parentId === null).map((subject) => ({ subject, subs: under(children, subject.id) }));
+}
+
+/**
+ * The interests picker: subjects and sub-subjects from /api/topics, "Select all", and the topic
+ * box (TopicFinder), which narrows the list as you type and adds a topic on Enter. Shown on
+ * first login and from "Edit interests".
+ */
 export default function InterestsPage({ initial, onSave, onCancel, isGuest, notice }: Props) {
   const [topics, setTopics] = useState<Topic[] | null>(null);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initial));
@@ -95,6 +112,9 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   function toggleAll() {
     setSelected(allSelected ? new Set() : new Set(subjectIds));
   }
+
+  // Memoized: the page re-renders on every keystroke in the topic box.
+  const sections = useMemo(() => subjectSections(topics ?? []), [topics]);
 
   // A subject matches if its name or any of its sub-subjects' names contain the search text.
   const search = query.trim().toLowerCase();
@@ -172,71 +192,68 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
 
       {topics && (
         <div id="subject-list" className="flex max-h-[55dvh] flex-col gap-2 overflow-y-auto pr-1">
-          {topics
-            .filter((topic) => topic.parentId === null)
-            .map((subject) => {
-              const subs = topicsUnder(topics, subject.id);
-              const picked = [subject, ...subs].filter((topic) => selected.has(topic.id)).length;
-              if (!matches(subject, subs)) return null;
-              // Open if something in it was picked already, or while searching, so the match shows.
-              const open = Boolean(search) || [subject, ...subs].some((topic) => startOpen.has(topic.id));
-              return (
-                <details
-                  key={subject.id}
-                  className="subject group rounded-lg border bg-background/40 transition-colors duration-150 open:bg-background/70"
-                  open={open}
-                >
-                  <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 font-medium select-none">
-                    <ChevronRight
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-90"
-                    />
-                    {subject.name}
-                    {picked > 0 && (
-                      <>
-                        {/* Read out as "Math · 2 picked"; the dot is hidden on screen. */}
-                        <span className="sr-only"> · </span>
-                        <span className="subject-count ml-auto rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold text-primary">
-                          {picked} picked
-                        </span>
-                      </>
-                    )}
-                  </summary>
-                  <div className="topic-grid flex flex-wrap gap-2 px-4 pb-4">
-                    {[subject, ...subs].map((topic) => {
-                      const isPicked = selected.has(topic.id);
-                      // A typed topic under a sub-subject (Cybersecurity › Security Certifications › CISSP)
-                      // shows its sub-subject, so it's clear where it was filed.
-                      const parent = topic.parentId !== subject.id && topic !== subject
-                        ? subs.find((sub) => sub.id === topic.parentId)
-                        : undefined;
-                      return (
-                        <button
-                          key={topic.id}
-                          type="button"
-                          aria-pressed={isPicked}
-                          onClick={() => toggle(topic.id)}
-                          className={cn(
-                            'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary/60 active:scale-95',
-                            isPicked && 'border-primary bg-primary/15 text-primary',
-                          )}
-                        >
-                          {isPicked && <Check aria-hidden="true" className="size-3.5" />}
-                          {parent && <span className="text-muted-foreground">{parent.name} ›</span>}
-                          {topic === subject ? `All of ${subject.name}` : topic.name}
-                          {topic.ai && (
-                            <>
-                              <Sparkles aria-hidden="true" className="size-3 text-muted-foreground" />
-                              <span className="sr-only">, added by a user</span>
-                            </>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </details>
-              );
-            })}
+          {sections.map(({ subject, subs }) => {
+            const picked = [subject, ...subs].filter((topic) => selected.has(topic.id)).length;
+            if (!matches(subject, subs)) return null;
+            // Open if something in it was picked already, or while searching, so the match shows.
+            const open = Boolean(search) || [subject, ...subs].some((topic) => startOpen.has(topic.id));
+            return (
+              <details
+                key={subject.id}
+                className="subject group rounded-lg border bg-background/40 transition-colors duration-150 open:bg-background/70"
+                open={open}
+              >
+                <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 font-medium select-none">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-90"
+                  />
+                  {subject.name}
+                  {picked > 0 && (
+                    <>
+                      {/* Read out as "Math · 2 picked"; the dot is hidden on screen. */}
+                      <span className="sr-only"> · </span>
+                      <span className="subject-count ml-auto rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold text-primary">
+                        {picked} picked
+                      </span>
+                    </>
+                  )}
+                </summary>
+                <div className="topic-grid flex flex-wrap gap-2 px-4 pb-4">
+                  {[subject, ...subs].map((topic) => {
+                    const isPicked = selected.has(topic.id);
+                    // A typed topic under a sub-subject (Cybersecurity › Security Certifications › CISSP)
+                    // shows its sub-subject, so it's clear where it was filed.
+                    const parent = topic.parentId !== subject.id && topic !== subject
+                      ? subs.find((sub) => sub.id === topic.parentId)
+                      : undefined;
+                    return (
+                      <button
+                        key={topic.id}
+                        type="button"
+                        aria-pressed={isPicked}
+                        onClick={() => toggle(topic.id)}
+                        className={cn(
+                          'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary/60 active:scale-95',
+                          isPicked && 'border-primary bg-primary/15 text-primary',
+                        )}
+                      >
+                        {isPicked && <Check aria-hidden="true" className="size-3.5" />}
+                        {parent && <span className="text-muted-foreground">{parent.name} ›</span>}
+                        {topic === subject ? `All of ${subject.name}` : topic.name}
+                        {topic.ai && (
+                          <>
+                            <Sparkles aria-hidden="true" className="size-3 text-muted-foreground" />
+                            <span className="sr-only">, added by a user</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            );
+          })}
         </div>
       )}
 

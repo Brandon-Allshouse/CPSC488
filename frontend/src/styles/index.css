@@ -7,6 +7,9 @@
  * in :root (light) and .dark, not the components.
  */
 @import 'tailwindcss';
+/* Tailwind skips files in .gitignore, but the container only sees frontend/, not the repo's
+   .gitignore. Without this it reads the last build's bundle and adds ~10 kB of unused classes. */
+@source not "../../dist";
 
 /*
  * Inter, latin and latin-ext only (copied from @fontsource-variable/inter's index.css). Importing

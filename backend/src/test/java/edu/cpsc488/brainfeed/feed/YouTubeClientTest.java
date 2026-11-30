@@ -2,17 +2,30 @@ package edu.cpsc488.brainfeed.feed;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// Tests reading YouTube's responses. Nothing here calls the real YouTube API.
+// Tests reading YouTube's responses. Nothing here calls the real YouTube API; the reply-reading
+// tests use a server on localhost.
 class YouTubeClientTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -252,5 +265,79 @@ class YouTubeClientTest {
         assertTrue(url.startsWith("https://www.googleapis.com/youtube/v3/videos?part=snippet&id=dQw4w9WgXcQ"), url);
         assertTrue(url.contains("&fields=items%28snippet%28description%29%29"), url);
         assertFalse(url.contains(" "));
+    }
+
+    // --- reading the reply: a local server stands in for YouTube ---
+
+    private static HttpServer server(com.sun.net.httpserver.HttpHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", handler);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.start();
+        return server;
+    }
+
+    private static HttpResponse<String> fetch(HttpServer server, long maxBytes, Duration timeout) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/")).GET().build();
+        return YouTubeClient.send(HttpClient.newHttpClient(), request, maxBytes, timeout);
+    }
+
+    @Test
+    void aSmallReplyIsReadWhole() throws Exception {
+        HttpServer server = server(exchange -> {
+            byte[] body = "{\"items\": []}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        try {
+            HttpResponse<String> reply = fetch(server, 1000, Duration.ofSeconds(5));
+            assertEquals(200, reply.statusCode());
+            assertEquals("{\"items\": []}", reply.body());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aReplyOverTheSizeCapIsRefused() throws Exception {
+        HttpServer server = server(exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write(new byte[50_000]);
+            exchange.close();
+        });
+        try {
+            IOException e = assertThrows(IOException.class, () -> fetch(server, 10_000, Duration.ofSeconds(5)));
+            assertFalse(e.getMessage().contains("127.0.0.1"), e.getMessage());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aReplyThatStallsHalfwayTimesOut() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        HttpServer server = server(exchange -> {
+            // the headers and a first piece arrive, then nothing
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write("{\"items\": [".getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.close();
+        });
+        try {
+            long start = System.nanoTime();
+            IOException e = assertThrows(IOException.class, () -> fetch(server, 10_000, Duration.ofMillis(300)));
+            assertEquals("YouTube took too long to answer", e.getMessage());
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
     }
 }

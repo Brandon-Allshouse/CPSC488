@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed.auth;
 
+import edu.cpsc488.brainfeed.ClientIp;
 import io.javalin.http.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +29,9 @@ public final class SecurityLog {
 
     // \p{Cc} is every control character, not only the ASCII ones \p{Cntrl} covers: a header can
     // carry U+0085 (NEL), which some log viewers start a new line on, and so do U+2028 and U+2029.
-    private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\"]");
+    // \p{Cf} is the invisible format characters, like the right-to-left override U+202E, which can
+    // make a line on the admin page read differently from what was logged.
+    private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\"]");
     private static final int MAX_FIELD = 200;
 
     private SecurityLog() {
@@ -62,11 +65,10 @@ public final class SecurityLog {
     /** Logs a refused or failed action, with a short reason (never a password or email). */
     public static void failure(String event, Context ctx, Long userId, String reason) {
         LoginRateLimiter limiter = repeats;
-        String key = event + " " + ctx.ip();
-        if (limiter.isLimited(key)) {
+        String key = event + " " + ClientIp.limitKey(ctx.ip());
+        if (!limiter.tryRecord(key)) {
             return;
         }
-        limiter.record(key);
         if (limiter.isLimited(key)) {
             // in front, since clean() cuts long reasons (like a blocked Origin) at 200 characters
             reason = "repeats muted for a minute: " + reason;

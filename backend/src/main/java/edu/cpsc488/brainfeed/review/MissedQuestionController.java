@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
@@ -94,7 +95,7 @@ public class MissedQuestionController {
     // checked and counted in one step, so a burst can't overshoot it; a retry refused by the
     // account limit gives the IP its count back.
     private void limit(Context ctx, User user) {
-        String ipKey = "ip:" + ctx.ip();
+        String ipKey = "ip:" + ClientIp.limitKey(ctx.ip());
         boolean allowed = perIp.tryRecord(ipKey);
         if (allowed && !perUser.tryRecord("user:" + user.id())) {
             perIp.undoLast(ipKey);

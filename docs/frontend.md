@@ -23,7 +23,8 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   playlist with the video in it (`SaveMenu.tsx`). Playlists are managed on the Saved tab of "Your
   videos".
 - **The feed's side columns** show on wide screens only. The left one has the same links as the
-  Profile menu plus the topics the feed is built from. The right one ("Up next", 1280px and wider)
+  Profile menu plus the topics the feed is built from (or "Couldn't load your topics." if
+  `/api/topics` failed). The right one ("Up next", 1280px and wider)
   lists the next five videos (click one to jump to it). ↓/J and ↑/K still move through the feed.
 - **Your progress** (left column, signed-in users): videos watched today, saved videos and liked
   videos. "Today" comes from the watch history, which only keeps 25 videos, so it shows "25+" when
@@ -82,11 +83,12 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
     exam prep"), and removes it if it's harmful (see [ai-features.md](ai-features.md)).
   Topics users added have a small sparkle next to their name. Picks made while typing are kept.
 - **Your videos** (Profile menu): tabs for Saved (the Study notebook, then playlists), Learning
-  progress (signed-in users), Liked and Disliked. "Study notebook" in the Profile menu or the
+  progress and Review (signed-in users), Liked and Disliked. ←/→, Home and End move between the
+  tabs; Enter or Space opens one. "Study notebook" in the Profile menu or the
   sidebar opens the same page scrolled to the notebook. The notebook searches titles, creators and
   note text, filters by videos with or without a note, and downloads all notes as a text file; the
   pencil opens a note (up to 2,000 characters, Ctrl+Enter saves, an unsaved draft asks before
-  closing). The progress rules are in [api.md](api.md#learning-progress).
+  closing it, switching tabs or leaving the page). The progress rules are in [api.md](api.md#learning-progress).
 - **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
   videos, AI-added topics, recent admin actions with a CSV download, and the security log.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
@@ -98,7 +100,8 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   rank, points, right answers and streak (even outside the top 20), and "Update leaderboard" to
   reload. Guests see the board and a line asking them to log in. Built in `LeaderboardPage.tsx`.
 - **Keyboard:** ↓ or J for the next video, ↑ or K for the previous one. The Profile menu closes with
-  Escape or a click outside it.
+  Escape or a click outside it. With "reduce motion" turned on in the OS, these and the other
+  scroll jumps happen at once instead of gliding (`lib/motion.ts`).
 
 ## Adding a page
 
@@ -147,6 +150,12 @@ Full-screen steps before the feed (like login) use `AuthLayout` instead.
   re-renders on each scroll step.
 - Only Inter's latin and latin-ext files are loaded (`styles/index.css`). Titles in other scripts
   fall back to the system font.
+- `styles/index.css` tells Tailwind not to scan `dist/`. Inside the container Tailwind can't see
+  the repo's `.gitignore`, and without that line every second build pulled ~10 kB of unused classes
+  out of the previous bundle.
+- `lib/motion.ts`'s `scrollBehavior()` gives `'smooth'`, or `'auto'` for reduced motion. Use it for
+  any `scrollTo`/`scrollBy`/`scrollIntoView` call; the CSS rule doesn't cover scrolling started
+  from code.
 - The logo is a 144 px wide PNG, twice its largest size on screen. Keep replacements that small.
 - To save a file from the browser, use `saveFile()` in `lib/download.ts`. It always frees the
   object URL, even if the click fails.

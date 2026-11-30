@@ -154,4 +154,16 @@ class LoginThrottleTest {
     void theAppUsesFifteenMinutes() {
         assertEquals(Duration.ofMinutes(15), new LoginThrottle().window());
     }
+
+    @Test
+    void switchingIpv6AddressesInsideOneNetworkDoesntDodgeTheIpLimit() {
+        // one home or server normally has a whole /64, so a fresh address per guess is easy
+        LoginThrottle throttle = throttle();
+        throttle.recordFailure("2001:db8:1:2::a", "test@sru.edu");
+        throttle.recordFailure("2001:db8:1:2::b", "other@sru.edu");
+        throttle.recordFailure("2001:db8:1:2:ffff::c", "third@sru.edu");
+        assertTrue(throttle.isBlocked("2001:db8:1:2::d", "fourth@sru.edu"));
+        // a different network isn't affected
+        assertFalse(throttle.isBlocked("2001:db8:1:3::a", "fourth@sru.edu"));
+    }
 }

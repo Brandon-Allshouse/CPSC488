@@ -34,9 +34,18 @@ target-*/
 # Node / Vite
 node_modules/
 dist/
+# TypeScript's incremental build cache, rewritten by every `npm run build`
+*.tsbuildinfo
 
-# Local env
+# Local env. Copies like .env.backup or .env.local hold the same secrets, so they're ignored too;
+# only the template is committed.
 .env
+.env.*
+!.env.example
+
+# Claude Code: per-person settings and the temporary git worktrees its agents work in
+.claude/settings.local.json
+.claude/worktrees/
 
 # Security log file written by the backend when run outside Docker (see SecurityLogFile)
 logs/

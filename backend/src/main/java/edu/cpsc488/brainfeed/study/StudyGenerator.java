@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed.study;
 
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.llm.Llm;
 import org.slf4j.Logger;
@@ -223,7 +224,7 @@ public class StudyGenerator {
         if (llm == null || now.isBefore(pausedUntil) || repository.writtenInLastDay() >= DAILY_LIMIT) {
             return Result.of(Status.UNAVAILABLE);
         }
-        String ipKey = ip == null ? null : "ip:" + ip;
+        String ipKey = ip == null ? null : "ip:" + ClientIp.limitKey(ip);
         // Checked and counted in one step so a burst can't all pass the check, then given back if
         // nothing was queued.
         if (ipKey != null && !newPerIp.tryRecord(ipKey)) {
@@ -251,7 +252,7 @@ public class StudyGenerator {
         if (llm == null || now.isBefore(pausedUntil) || youtubeIds == null || youtubeIds.isEmpty()) {
             return 0;
         }
-        String ipKey = ip == null ? null : "prefetch:" + ip;
+        String ipKey = ip == null ? null : "prefetch:" + ClientIp.limitKey(ip);
         Set<String> wanted = new LinkedHashSet<>();
         // Only the first few places on the page, even if some are already done. Otherwise
         // reloading the page would reach further down it each time.

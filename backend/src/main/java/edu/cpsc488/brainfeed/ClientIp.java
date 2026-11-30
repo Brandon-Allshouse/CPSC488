@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed;
 
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
@@ -118,6 +119,34 @@ public final class ClientIp {
             }
         }
         return client;
+    }
+
+    /**
+     * For a request that carries X-Forwarded-For more than once. The copies are one list in order
+     * (RFC 9110, section 5.3), and a proxy may add its own as a new line rather than appending to
+     * the client's, so reading only the first would read only what the client wrote.
+     */
+    public String resolveAll(String remoteAddress, List<String> forwardedForHeaders) {
+        return resolve(remoteAddress, forwardedForHeaders.isEmpty() ? null : String.join(",", forwardedForHeaders));
+    }
+
+    /**
+     * What per-IP rate limits should count an address under: the address itself for IPv4, but the
+     * whole /64 for IPv6, because one home or server is normally given a /64 and could otherwise
+     * use a fresh address for every request. Anything that isn't an IP comes back unchanged.
+     */
+    public static String limitKey(String ip) {
+        InetAddress address = parseIp(ip);
+        if (address == null) {
+            return ip;
+        }
+        if (!(address instanceof Inet6Address)) {
+            return address.getHostAddress();
+        }
+        byte[] b = address.getAddress();
+        return String.format("%x:%x:%x:%x::/64",
+                (b[0] & 0xFF) << 8 | b[1] & 0xFF, (b[2] & 0xFF) << 8 | b[3] & 0xFF,
+                (b[4] & 0xFF) << 8 | b[5] & 0xFF, (b[6] & 0xFF) << 8 | b[7] & 0xFF);
     }
 
     private boolean isTrusted(InetAddress address) {

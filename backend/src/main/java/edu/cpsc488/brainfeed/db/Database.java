@@ -69,7 +69,13 @@ public final class Database {
                 conn.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
-                conn.rollback();
+                // On a broken connection the rollback fails too; the original error is the one
+                // that matters (e.g. a 409 must stay a 409), so the rollback's is only attached.
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackFailed) {
+                    e.addSuppressed(rollbackFailed);
+                }
                 throw e;
             } finally {
                 conn.setAutoCommit(true);

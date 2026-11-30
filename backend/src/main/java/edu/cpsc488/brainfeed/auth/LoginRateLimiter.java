@@ -9,33 +9,50 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Counts attempts per key (e.g. {@code "ip:1.2.3.4"} or {@code "email:a@b.co"}) over a sliding
- * time window, to slow down password guessing and sign-up spam. Usage: {@link #tryRecord} when
- * every attempt counts, or {@link #isLimited} before the action and {@link #record} afterwards
- * when only some do (for logins, only failed ones).
+ * time window, to slow down password guessing and sign-up spam. Use {@link #tryRecord}, which
+ * checks and counts in one step. {@link #isLimited} followed by {@link #record} lets a burst of
+ * parallel requests all pass before any is counted, so only use the pair under a lock of your
+ * own, as {@link LoginThrottle} does.
  *
  * <p>Counts live in memory, so they reset when the backend restarts and aren't shared between
  * multiple backend instances. See "Known gaps" in SECURITY.md.
+ *
+ * <p>Memory is bounded twice over: a key never holds more than {@code maxAttempts} timestamps
+ * (older ones can't change the answer), and at most {@link #MAX_KEYS} keys are tracked. When that
+ * many are live, a key we haven't seen counts as limited (fails closed), since letting new keys
+ * in unchecked is exactly what a flood of made-up emails or rotated IPv6 addresses would want.
  */
 public class LoginRateLimiter {
 
-    // An attacker could send attempts for millions of different emails to fill up memory. Once
-    // this many keys are tracked, stale ones are swept out before new ones are added.
+    // Stale keys are swept out once this many are tracked.
     private static final int CLEANUP_THRESHOLD = 10_000;
+    // Roughly 25 MB per limiter at a few hundred bytes a key; real traffic is far below this.
+    static final int MAX_KEYS = 100_000;
+    // While full, a new key triggers a sweep at most this often, so a flood can't make every
+    // request pay for a pass over 100,000 keys.
+    private static final Duration FULL_SWEEP_GAP = Duration.ofSeconds(1);
 
     private final int maxAttempts;
     private final Duration window;
+    private final int maxKeys;
     private final ConcurrentHashMap<String, Deque<Instant>> attempts = new ConcurrentHashMap<>();
     // A sweep looks at every key, so it can't run on every record: with 10,000 keys still inside
-    // the window, nothing gets removed and each request paid for a full pass (1.4 ms each at
-    // 30,000 keys). Now the next sweep waits until the map has doubled or a window has passed,
-    // which keeps the cost per record constant on average.
+    // the window, nothing gets removed and each request would pay for a full pass. The next sweep
+    // waits until the map has doubled or a window has passed, which keeps the cost per record
+    // constant on average.
     private volatile int sweepAtSize = CLEANUP_THRESHOLD;
     private volatile Instant lastSweep = Instant.now();
     private final AtomicBoolean sweeping = new AtomicBoolean();
 
     public LoginRateLimiter(int maxAttempts, Duration window) {
+        this(maxAttempts, window, MAX_KEYS);
+    }
+
+    /** For tests, with a small key cap. */
+    LoginRateLimiter(int maxAttempts, Duration window, int maxKeys) {
         this.maxAttempts = maxAttempts;
         this.window = window;
+        this.maxKeys = maxKeys;
     }
 
     /** How far back attempts are counted. */
@@ -47,7 +64,7 @@ public class LoginRateLimiter {
     public boolean isLimited(String key) {
         Deque<Instant> times = attempts.get(key);
         if (times == null) {
-            return false;
+            return isFull();
         }
         synchronized (times) {
             prune(times);
@@ -55,8 +72,12 @@ public class LoginRateLimiter {
         }
     }
 
+    /** Counts an attempt. A new key is dropped while the limiter is full (it's limited anyway). */
     public void record(String key) {
         sweepIfDue();
+        if (!attempts.containsKey(key) && isFull()) {
+            return;
+        }
         // compute runs atomically with the sweep's removal of this key, so an attempt can't land
         // in a list the sweep has just thrown away.
         attempts.compute(key, (k, times) -> {
@@ -64,6 +85,9 @@ public class LoginRateLimiter {
             synchronized (list) {
                 prune(list);
                 list.addLast(Instant.now());
+                while (list.size() > maxAttempts) {
+                    list.removeFirst();
+                }
             }
             return list;
         });
@@ -77,6 +101,9 @@ public class LoginRateLimiter {
      */
     public boolean tryRecord(String key) {
         sweepIfDue();
+        if (!attempts.containsKey(key) && isFull()) {
+            return false;
+        }
         boolean[] allowed = new boolean[1];
         // compute holds this key's lock, so two calls for one key can't both take the last attempt
         attempts.compute(key, (k, times) -> {
@@ -111,6 +138,20 @@ public class LoginRateLimiter {
     /** How many keys are being tracked. For tests. */
     int trackedKeys() {
         return attempts.size();
+    }
+
+    /**
+     * True if no new key can be tracked, even after sweeping out stale ones. Several threads can
+     * pass this at once, so the cap can be overshot by about the number of request threads.
+     */
+    private boolean isFull() {
+        if (attempts.size() < maxKeys) {
+            return false;
+        }
+        if (lastSweep.isBefore(Instant.now().minus(FULL_SWEEP_GAP))) {
+            cleanup();
+        }
+        return attempts.size() >= maxKeys;
     }
 
     private void sweepIfDue() {

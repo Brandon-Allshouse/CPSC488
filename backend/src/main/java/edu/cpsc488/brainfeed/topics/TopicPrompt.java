@@ -77,6 +77,10 @@ final class TopicPrompt {
      * The subjects with their seeded sub-subjects, then the topic, each in its own tags. The
      * Explore catch-all isn't offered, and neither are typed topics: only seeded sub-subjects can
      * hold other topics, so a user's topic never becomes a home for others.
+     *
+     * <p>The topic goes last on purpose: two reviews in a row then differ only in their last few
+     * tokens, and Ollama reuses what it read of the rest. Measured: 0.2 s to read a ~740-token
+     * review prompt after another review, 4-10 s from scratch.
      */
     static String userMessage(String topic, List<Topic> catalog) {
         Map<Integer, List<String>> subjects = new LinkedHashMap<>();

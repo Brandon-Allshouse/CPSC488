@@ -22,13 +22,14 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['hour', 3_600_000],
   ['minute', 60_000],
 ];
+// Made once: building a formatter is slow, and every row asks for one on each render.
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
 /** "5 minutes ago", "yesterday", or "just now" for under a minute. */
 export function timeAgo(date: string, now = Date.now()) {
   const elapsed = now - new Date(date).getTime();
-  const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
   for (const [unit, ms] of UNITS) {
-    if (elapsed >= ms) return format.format(-Math.floor(elapsed / ms), unit);
+    if (elapsed >= ms) return relative.format(-Math.floor(elapsed / ms), unit);
   }
   return 'just now';
 }

@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.admin;
 
 import edu.cpsc488.brainfeed.ClientIp;
+import edu.cpsc488.brainfeed.db.Database;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -265,10 +266,11 @@ public class AdminRepository {
     /** Shown as the admin for removals made by the background AI review (topics/TopicReviewer). */
     public static final String AI_REVIEW = "AI review";
 
-    // The AI review logs its removals with no admin and no IP. A real admin always has an id
-    // (until their account is deleted) and a request IP, so this tells the two apart.
-    private static final String ADMIN_LABEL = "CASE WHEN a.admin_id IS NULL AND a.ip IS NULL AND a.action = 'remove_topic'"
-            + " THEN '" + AI_REVIEW + "' ELSE u.username END";
+    // The AI review logs its removals with no admin and no IP. Deleting an admin's account clears
+    // both on their rows too, so UserRepository.delete also marks them admin_deleted; without that
+    // their removals would be credited to the AI.
+    private static final String ADMIN_LABEL = "CASE WHEN a.admin_id IS NULL AND a.ip IS NULL AND NOT a.admin_deleted"
+            + " AND a.action = 'remove_topic' THEN '" + AI_REVIEW + "' ELSE u.username END";
 
     public List<AdminAction> recentActions(int limit) {
         String sql = """
@@ -328,10 +330,6 @@ public class AdminRepository {
         T map(ResultSet rs) throws SQLException;
     }
 
-    private interface TransactionWork {
-        boolean run(Connection conn) throws SQLException;
-    }
-
     private <T> List<T> query(String sql, Binder binder, RowMapper<T> mapper) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -355,21 +353,7 @@ public class AdminRepository {
         }
     }
 
-    private boolean inTransaction(TransactionWork work) {
-        try (Connection conn = dataSource.getConnection()) {
-            conn.setAutoCommit(false);
-            try {
-                boolean result = work.run(conn);
-                conn.commit();
-                return result;
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            } finally {
-                conn.setAutoCommit(true);
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+    private boolean inTransaction(Database.TransactionWork<Boolean> work) {
+        return Database.inTransaction(dataSource, work);
     }
 }

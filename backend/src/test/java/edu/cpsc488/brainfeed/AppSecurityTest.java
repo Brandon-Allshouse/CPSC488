@@ -45,6 +45,7 @@ class AppSecurityTest {
         assertEquals("DENY", response.headers().firstValue("X-Frame-Options").orElse(""));
         assertEquals("no-referrer", response.headers().firstValue("Referrer-Policy").orElse(""));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+        assertEquals("same-origin", response.headers().firstValue("Cross-Origin-Resource-Policy").orElse(""));
         // no server name or version for attackers
         assertTrue(response.headers().firstValue("Server").isEmpty());
         // HSTS only makes sense over HTTPS
@@ -111,6 +112,15 @@ class AppSecurityTest {
         assertEquals(400, response.statusCode());
         assertFalse(response.body().contains("admin"));
         assertEquals(200, server.send("POST", "/api/echo", "{\"name\":\"testuser\"}").statusCode());
+    }
+
+    @Test
+    void anythingAfterTheJsonIsRefused() {
+        start(false);
+        // the parser would otherwise read the first object and quietly ignore the second
+        HttpResponse<String> response = server.send("POST", "/api/echo", "{\"name\":\"testuser\"}{\"name\":\"admin\"}");
+        assertEquals(400, response.statusCode());
+        assertFalse(response.body().contains("admin"));
     }
 
     @Test

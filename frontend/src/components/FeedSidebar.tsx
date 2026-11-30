@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils';
 
 interface Props {
   user: User | null;
-  /** Names of the topics the feed is built from, in the order they were picked. */
-  topicNames: string[];
+  /** Names of the topics the feed is built from, in the order they were picked. null while loading. */
+  topicNames: string[] | null;
   onGoHome: () => void;
   onEditInterests: () => void;
   onShowLikedVideos: () => void;
@@ -111,16 +111,19 @@ export default function FeedSidebar({
             Edit topics
           </Button>
         </div>
-        {topicNames.length > 0 ? (
+        {topicNames === null ? (
+          <p className="text-sm text-muted-foreground">Loading topics…</p>
+        ) : topicNames.length > 0 ? (
           <ul className="flex flex-wrap gap-1.5">
-            {topicNames.map((name) => (
-              <li key={name} className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
+            {/* Keyed by position: two subjects can each have a topic with the same name. */}
+            {topicNames.map((name, index) => (
+              <li key={index} className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
                 {name}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">Loading topics…</p>
+          <p className="text-sm text-muted-foreground">Couldn't load your topics.</p>
         )}
       </section>
 

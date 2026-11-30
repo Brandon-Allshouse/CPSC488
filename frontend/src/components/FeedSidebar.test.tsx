@@ -52,6 +52,20 @@ describe('FeedSidebar', () => {
     expect(handlers.onEditInterests).toHaveBeenCalledTimes(1);
   });
 
+  it('says loading while the topic names are on their way, and admits it when they never came', () => {
+    const { rerender } = render(<FeedSidebar user={testUser} topicNames={null} {...handlers} />);
+    expect(screen.getByText('Loading topics…')).toBeTruthy();
+
+    rerender(<FeedSidebar user={testUser} topicNames={[]} {...handlers} />);
+    expect(screen.queryByText('Loading topics…')).toBeNull();
+    expect(screen.getByText("Couldn't load your topics.")).toBeTruthy();
+  });
+
+  it('shows two topics with the same name twice', () => {
+    render(<FeedSidebar user={testUser} topicNames={['Mechanics', 'Mechanics']} {...handlers} />);
+    expect(screen.getAllByText('Mechanics')).toHaveLength(2);
+  });
+
   it('shows the Admin link only to admins', () => {
     const { rerender } = render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} />);
     expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();

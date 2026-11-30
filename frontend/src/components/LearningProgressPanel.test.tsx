@@ -72,6 +72,13 @@ it('marks a completed item reviewed and loads the new server schedule', async ()
   expect(fetchLearningProgress).toHaveBeenCalledTimes(2);
 });
 
+it("names the server's review interval after a review, not a fixed 7 days", async () => {
+  vi.mocked(fetchLearningProgress).mockResolvedValue({ ...base, reviewIntervalDays: 14 });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: /Mark reviewed/ }));
+  await screen.findByText('Review saved. Your next review is in 14 days.');
+});
+
 it('retains the last saved status on failure and allows retrying the load', async () => {
   vi.mocked(setLearningStatus).mockRejectedValue(new Error('Connection interrupted'));
   show();

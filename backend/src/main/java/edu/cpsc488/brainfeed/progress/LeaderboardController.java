@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.progress;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
@@ -27,8 +28,9 @@ import java.util.Optional;
  */
 public class LeaderboardController {
 
-    // Each request runs two ranking queries over every answer, so one IP can't keep the database
-    // busy with it. Refreshing by hand never gets near this.
+    // Each request ranks everyone twice (this week and all time), and the all-time one sums every
+    // answer ever given, so one IP can't keep the database busy with it. Refreshing by hand never
+    // gets near this.
     static final int PER_IP_PER_MINUTE = 30;
 
     private final LeaderboardRepository repository;
@@ -52,7 +54,7 @@ public class LeaderboardController {
     }
 
     private void handleGet(Context ctx) {
-        if (!perIp.tryRecord("ip:" + ctx.ip())) {
+        if (!perIp.tryRecord("ip:" + ClientIp.limitKey(ctx.ip()))) {
             SecurityLog.failure("leaderboard_rate_limited", ctx, null, "too many leaderboard requests");
             throw ApiException.tooManyRequests("Too many requests. Wait a minute and try again.");
         }
@@ -70,10 +72,11 @@ public class LeaderboardController {
     }
 
     private Map<String, Object> board(Instant since, LocalDate today, Optional<User> user) {
+        LeaderboardRepository.Board found = repository.board(since, today, user.map(User::id).orElse(null));
         Map<String, Object> board = new LinkedHashMap<>();
-        board.put("top", repository.top(since, today));
+        board.put("top", found.top());
         // null for guests; a signed-in user with no points gets rank null
-        board.put("you", user.flatMap(u -> repository.forUser(u.id(), since, today)).orElse(null));
+        board.put("you", found.you());
         return board;
     }
 }

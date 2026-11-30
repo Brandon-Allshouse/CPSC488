@@ -57,7 +57,8 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
     return () => { cancelled = true; };
   }, [retry]);
 
-  async function update(youtubeId: string, action: () => Promise<void>, success: string) {
+  // success can depend on the reloaded data, e.g. the review interval the server uses.
+  async function update(youtubeId: string, action: () => Promise<void>, success: string | ((data: LearningSnapshot) => string)) {
     if (pending.current || exportPending.current) return;
     pending.current = true;
     setBusy(youtubeId);
@@ -72,7 +73,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
       const data = await fetchLearningProgress();
       if (mounted.current) {
         setSnapshot(data);
-        setMessage(success);
+        setMessage(typeof success === 'string' ? success : success(data));
       }
     } catch (failure) {
       if (!mounted.current) return;
@@ -190,7 +191,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
                       </label>
                       {reviewDueAt && <p className="text-xs text-muted-foreground">{dueForReview ? 'Review due' : 'Next review'}: <time dateTime={reviewDueAt}>{new Date(reviewDueAt).toLocaleDateString()}</time></p>}
                       {progress.status === 'completed' && (
-                        <Button variant="outline" size="sm" disabled={busy !== null || exporting || error !== null} onClick={() => void update(progress.youtubeId, () => markLearningReviewed(progress.youtubeId), 'Review saved. Your next review is in 7 days.')}>
+                        <Button variant="outline" size="sm" disabled={busy !== null || exporting || error !== null} onClick={() => void update(progress.youtubeId, () => markLearningReviewed(progress.youtubeId), (data) => `Review saved. Your next review is in ${data.reviewIntervalDays} days.`)}>
                           <Check aria-hidden="true" />Mark reviewed
                         </Button>
                       )}
