@@ -49,6 +49,17 @@ describe('feed api', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/feed?topics=1%2C2&seed=42&page=3');
   });
 
+  it("fetchFeed sends a guest's votes, and nothing when there are none", async () => {
+    const fetchMock = fakeFetch({ videos: [], nextPage: null });
+    await fetchFeed([1], 42, 0, { disliked: ['video000001', 'video000002'], liked: ['video000003'] });
+    expect(fetchMock.mock.calls[0][0])
+      .toBe('/api/feed?topics=1&seed=42&page=0&disliked=video000001%2Cvideo000002&liked=video000003');
+    await fetchFeed([1], 42, 0, { disliked: [], liked: [] });
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/feed?topics=1&seed=42&page=0');
+    await fetchFeed([1], 42, 0, { disliked: [], liked: ['video000003'] });
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/feed?topics=1&seed=42&page=0&liked=video000003');
+  });
+
   it('fetchMyVideoFeedback returns the signed-in user video lists', async () => {
     const feedback = {
       likedVideos: [{ youtubeId: 'dQw4w9WgXcQ', title: 'Title', creator: 'Creator' }],

@@ -113,6 +113,34 @@ describe('VideoCard', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
+  it('says what a dislike does, and nothing for a like', () => {
+    const { container, rerender } = renderVideoCard(video, 'disliked');
+    expect(container.querySelector('.video-feedback-note')?.textContent)
+      .toBe("Got it. This video won't come back in your feed, and you'll see less from Test Channel.");
+    rerender(<VideoCard video={video} feedback="liked" onFeedbackChange={onFeedbackChange} />);
+    expect(container.querySelector('.video-feedback-note')).toBeNull();
+  });
+
+  it('shows a channel name with markup in the dislike note as plain text', () => {
+    const { container } = renderVideoCard({ ...video, channelTitle: '<img src=x onerror=alert(1)>' }, 'disliked');
+    const note = container.querySelector('.video-feedback-note')!;
+    expect(note.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(note.querySelector('img')).toBeNull();
+  });
+
+  it('shows the error instead of the dislike note when saving failed', async () => {
+    const fail = vi.fn().mockRejectedValue(new Error('Could not save your choice.'));
+    const { container } = render(<VideoCard video={video} feedback="disliked" onFeedbackChange={fail} />);
+    fireEvent.click(screen.getByRole('button', { name: "I didn't really like this video" }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not save your choice.');
+    expect(container.querySelector('.video-feedback-note')).toBeNull();
+  });
+
+  it('only shows the dislike note on cards that can vote', () => {
+    const { container } = render(<VideoCard video={video} feedback="disliked" />);
+    expect(container.querySelector('.video-feedback-note')).toBeNull();
+  });
+
   it('disables the thumbs while a choice is saving, so it is only sent once', async () => {
     let finish: () => void = () => {};
     const slow = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));

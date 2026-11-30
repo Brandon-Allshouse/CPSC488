@@ -158,5 +158,6 @@ matching page, passing each one the same `navigation` callbacks.
 | `src/lib/` | Small helpers: dates, progress numbers, theme, notebook search and download, topic matching |
 | `src/styles/index.css` | Color tokens, fonts and animations |
 
-Guests' interests live only in React state. Everything else a user owns comes from the backend.
+Guests' interests live only in React state, and their thumbs in `localStorage` (`lib/guestVotes.ts`,
+sent along with each feed request). Everything else a user owns comes from the backend.
 More on the UI, and how to add a page, is in [frontend.md](frontend.md).

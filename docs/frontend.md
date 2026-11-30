@@ -28,6 +28,13 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
 - **Your progress** (left column, signed-in users): videos watched today, saved videos and liked
   videos. "Today" comes from the watch history, which only keeps 25 videos, so it shows "25+" when
   the history is full. Built in `lib/activity.ts`; there's no stats endpoint yet.
+- **Thumbs up / down** on each video. A dislike shows "Got it. This video won't come back in your
+  feed, and you'll see less from (channel)." The card stays put so the dislike can be undone, and
+  the next pages leave it out. Guests can vote too: their newest 50 likes and 50 dislikes are kept
+  in this browser (`lib/guestVotes.ts`, checked when read since storage can be edited) and sent
+  with each feed request. Signed-in users' votes are saved on the server, and signing in deletes
+  the browser's guest votes. After any vote the feed asks for page 0 again (same seed, skipping
+  videos already shown), since the vote reorders what comes next.
 - **Explore more subjects** (under "Up next"): up to four subjects the feed isn't built from yet.
   "Add" saves it to your interests (in the browser only for guests) and the feed starts over with
   it mixed in. Which four you see changes each visit (`suggestSubjects` in `FeedPage.tsx`).

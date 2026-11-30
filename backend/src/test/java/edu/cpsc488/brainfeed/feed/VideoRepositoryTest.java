@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -153,5 +154,172 @@ class VideoRepositoryTest {
     @Test
     void feedbackForAVideoWeDontHaveIsRefused() {
         assertFalse(videos.saveFeedback(user, "unknown0001", "liked"));
+    }
+
+    // --- thumbs in the feed ---
+
+    /** 100 videos from "Good Channel" (good...) and 100 from "Bad Channel" (bad...), all in Math. */
+    private void twoChannels() {
+        List<Video> all = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            all.add(new Video("good%07d".formatted(i), "Good " + i, "Good Channel", math, OffsetDateTime.parse("2026-01-15T10:00:00Z")));
+            all.add(new Video("bad%08d".formatted(i), "Bad " + i, "Bad Channel", math, OffsetDateTime.parse("2026-01-15T10:00:00Z")));
+        }
+        videos.saveAll(all);
+    }
+
+    private List<String> feedIds(FeedVotes votes, int limit) {
+        return videos.page(List.of(math), votes, 42, 0, limit).stream().map(Video::youtubeId).toList();
+    }
+
+    private static long fromBad(List<String> ids) {
+        return ids.stream().filter(id -> id.startsWith("bad")).count();
+    }
+
+    @Test
+    void noVotesIsTheSameAsThePlainFeed() {
+        twoChannels();
+        List<String> plain = videos.page(List.of(math), 42, 0, 50).stream().map(Video::youtubeId).toList();
+        assertEquals(plain, feedIds(FeedVotes.NONE, 50));
+        assertEquals(plain, feedIds(FeedVotes.ofUser(user), 50));
+    }
+
+    @Test
+    void aDislikedVideoIsLeftOutOfThatUsersFeedOnly() {
+        twoChannels();
+        videos.saveFeedback(user, "good0000001", "disliked");
+        assertFalse(feedIds(FeedVotes.ofUser(user), 500).contains("good0000001"));
+        assertEquals(199, feedIds(FeedVotes.ofUser(user), 500).size());
+        assertTrue(feedIds(FeedVotes.ofUser(other), 500).contains("good0000001"));
+        assertTrue(feedIds(FeedVotes.NONE, 500).contains("good0000001"));
+    }
+
+    /** How many of the top 20 videos are from Bad Channel, added up over 10 seeds so one lucky shuffle can't decide. */
+    private long badInTop20(FeedVotes votes) {
+        long total = 0;
+        for (long seed = 1; seed <= 10; seed++) {
+            total += fromBad(videos.page(List.of(math), votes, seed, 0, 20).stream().map(Video::youtubeId).toList());
+        }
+        return total;
+    }
+
+    @Test
+    void aDislikedChannelComesUpLessButIsntHidden() {
+        twoChannels();
+        long before = badInTop20(FeedVotes.ofUser(user));
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        long after = badInTop20(FeedVotes.ofUser(user));
+        // Out of 200 top-20 spots, about 100 go to each channel without votes. One dislike leaves
+        // Bad Channel about 40 (each of its videos beats a Good one only 1 time in 5).
+        assertTrue(before >= 80, "before: " + before);
+        assertTrue(after < before / 2, "before " + before + ", after " + after);
+        assertTrue(after > 0, "less, not never");
+        // everything except the disliked video is still somewhere in the feed
+        assertEquals(199, feedIds(FeedVotes.ofUser(user), 500).size());
+    }
+
+    @Test
+    void moreDislikesPushAChannelFurtherDown() {
+        twoChannels();
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        long oneDislike = badInTop20(FeedVotes.ofUser(user));
+        videos.saveFeedback(user, "bad00000002", "disliked");
+        videos.saveFeedback(user, "bad00000003", "disliked");
+        assertTrue(badInTop20(FeedVotes.ofUser(user)) < oneDislike);
+    }
+
+    @Test
+    void aLikeFromTheSameChannelCancelsADislike() {
+        twoChannels();
+        List<String> plain = feedIds(FeedVotes.NONE, 200);
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        videos.saveFeedback(user, "bad00000002", "liked");
+        List<String> expected = plain.stream().filter(id -> !id.equals("bad00000001")).toList();
+        assertEquals(expected, feedIds(FeedVotes.ofUser(user), 200));
+    }
+
+    @Test
+    void pagesWithVotesDontOverlapAndKeepTheirOrder() {
+        twoChannels();
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        FeedVotes votes = FeedVotes.ofUser(user);
+        List<String> all = feedIds(votes, 500);
+        List<String> paged = new ArrayList<>();
+        for (int offset = 0; offset < 200; offset += 10) {
+            videos.page(List.of(math), votes, 42, offset, 10).forEach(v -> paged.add(v.youtubeId()));
+        }
+        assertEquals(all, paged);
+    }
+
+    @Test
+    void aGuestsVotesWorkTheSameWay() {
+        twoChannels();
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        List<String> signedIn = feedIds(FeedVotes.ofUser(user), 200);
+        assertEquals(signedIn, feedIds(FeedVotes.ofGuest(Set.of("bad00000001"), Set.of()), 200));
+        // a guest's like cancels their dislike the same way
+        assertEquals(feedIds(FeedVotes.NONE, 200).stream().filter(id -> !id.equals("bad00000001")).toList(),
+                feedIds(FeedVotes.ofGuest(Set.of("bad00000001"), Set.of("bad00000002")), 200));
+    }
+
+    @Test
+    void aGuestsVotesForVideosWeDontHaveChangeNothing() {
+        twoChannels();
+        assertEquals(feedIds(FeedVotes.NONE, 200),
+                feedIds(FeedVotes.ofGuest(Set.of("unknown0001"), Set.of("unknown0002")), 200));
+    }
+
+    private List<String> plainWithout(String... hidden) {
+        List<String> gone = List.of(hidden);
+        return feedIds(FeedVotes.NONE, 200).stream().filter(id -> !gone.contains(id)).toList();
+    }
+
+    @Test
+    void moreLikesThanDislikesDontPushAChannelUp() {
+        twoChannels();
+        videos.saveFeedback(user, "bad00000001", "disliked");
+        videos.saveFeedback(user, "bad00000002", "liked");
+        videos.saveFeedback(user, "bad00000003", "liked");
+        assertEquals(plainWithout("bad00000001"), feedIds(FeedVotes.ofUser(user), 200));
+    }
+
+    @Test
+    void anotherUsersDislikesDontChangeMyOrder() {
+        twoChannels();
+        videos.saveFeedback(other, "bad00000001", "disliked");
+        assertEquals(plainWithout(), feedIds(FeedVotes.ofUser(user), 200));
+    }
+
+    @Test
+    void aGuestWithOnlyLikesGetsThePlainOrder() {
+        twoChannels();
+        assertEquals(plainWithout(), feedIds(FeedVotes.ofGuest(Set.of(), Set.of("bad00000001")), 200));
+    }
+
+    @Test
+    void dislikesStopCountingAtTheCap() {
+        twoChannels();
+        for (int i = 1; i <= VideoRepository.MAX_CHANNEL_DISLIKES; i++) {
+            videos.saveFeedback(user, "bad%08d".formatted(i), "disliked");
+        }
+        List<String> atCap = feedIds(FeedVotes.ofUser(user), 200);
+        String oneMore = "bad%08d".formatted(VideoRepository.MAX_CHANNEL_DISLIKES + 1);
+        videos.saveFeedback(user, oneMore, "disliked");
+        assertEquals(atCap.stream().filter(id -> !id.equals(oneMore)).toList(), feedIds(FeedVotes.ofUser(user), 200));
+    }
+
+    @Test
+    void aDislikeInASubSubjectHidesItFromTheSubjectsFeed() {
+        videos.saveAll(List.of(video("video000001", algebra, "Algebra lesson"), video("video000002", math, "Math lesson")));
+        videos.saveFeedback(user, "video000001", "disliked");
+        assertEquals(List.of("video000002"), ids(videos.page(List.of(math), FeedVotes.ofUser(user), 1, 0, 10)));
+    }
+
+    @Test
+    void aVideoInBothGuestListsCountsAsDisliked() {
+        twoChannels();
+        FeedVotes both = FeedVotes.ofGuest(Set.of("good0000001"), Set.of("good0000001"));
+        assertTrue(both.guestLiked().isEmpty());
+        assertFalse(feedIds(both, 500).contains("good0000001"));
     }
 }

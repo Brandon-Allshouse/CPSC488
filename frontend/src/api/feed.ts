@@ -76,10 +76,18 @@ export async function saveMyInterests(topicIds: number[]): Promise<number[]> {
 
 /**
  * One page of the feed. Keep the same `seed` while scrolling so pages don't repeat; a new seed
- * gives a new shuffle.
+ * gives a new shuffle. Signed-in users' thumbs are applied by the backend; a guest's (kept in the
+ * browser, see lib/guestVotes.ts) are passed as `guestVotes` so disliked videos are left out.
  */
-export async function fetchFeed(topicIds: number[], seed: number, page: number): Promise<FeedPage> {
+export async function fetchFeed(
+  topicIds: number[],
+  seed: number,
+  page: number,
+  guestVotes?: { disliked: string[]; liked: string[] },
+): Promise<FeedPage> {
   const params = new URLSearchParams({ topics: topicIds.join(','), seed: String(seed), page: String(page) });
+  if (guestVotes?.disliked.length) params.set('disliked', guestVotes.disliked.join(','));
+  if (guestVotes?.liked.length) params.set('liked', guestVotes.liked.join(','));
   return request<FeedPage>(`/api/feed?${params}`);
 }
 

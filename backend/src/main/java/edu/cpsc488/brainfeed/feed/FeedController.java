@@ -25,6 +25,9 @@ import java.util.Set;
  * database. The only way the feed reaches YouTube is asking FeedRefresher to fetch topics that have
  * never been searched, and that has a daily budget, so nobody can burn through our quota.
  *
+ * <p>The feed leaves out videos the viewer disliked and shows less from channels they disliked:
+ * a signed-in user's thumbs come from the database, a guest's are sent along by their browser.
+ *
  * <p>/api/me/interests and /api/me/video-feedback need a login and only touch the logged-in user's
  * own rows. The user comes from the session cookie, so there's no user id in the request to tamper
  * with.
@@ -39,6 +42,9 @@ public class FeedController {
     // Nobody picks 200 topics: "Select all subjects" sends the subjects only (at most 40, see
     // TopicFinder.LIMITS), so anything past this is junk.
     static final int MAX_TOPICS_PER_REQUEST = 200;
+    // A guest's browser keeps their 50 newest likes and dislikes (see guestVotes.ts), so more than
+    // that is a tampered request. It also keeps the URL well under any server's length limit.
+    static final int MAX_GUEST_VOTES = 50;
 
     record InterestsRequest(List<Integer> topicIds) {
     }
@@ -146,13 +152,18 @@ public class FeedController {
         ctx.status(204);
     }
 
-    /** GET /api/feed?topics=1,2,3&seed=123&page=0 */
+    /**
+     * GET /api/feed?topics=1,2,3&seed=123&page=0, plus &disliked=id,id&liked=id,id from guests.
+     * Videos the viewer disliked are left out and their channels come up less (see VideoRepository.page).
+     */
     private void handleFeed(Context ctx) {
         FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"));
         Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds()));
+        FeedVotes votes = feedVotes(auth.currentUser(ctx).map(User::id).orElse(null),
+                ctx.queryParam("disliked"), ctx.queryParam("liked"));
 
         // ask for one extra video so we know if there's another page after this one
-        List<Video> found = videos.page(topicIds, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+        List<Video> found = videos.page(topicIds, votes, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
         // only on the first page: that is where a new pick shows up, and scrolling shouldn't re-check
         boolean fetching = query.page() == 0 && fetcher.fetchMissing(topicIds);
         FeedPage page = toPage(found, query.page(), fetching);
@@ -192,6 +203,41 @@ public class FeedController {
         } catch (NumberFormatException e) {
             throw ApiException.badRequest("Invalid feed request.");
         }
+    }
+
+    /**
+     * Whose votes shape the feed. A signed-in user's come from the database, and any vote parameters
+     * they send are ignored, not trusted: the session decides. A guest's are checked here.
+     */
+    static FeedVotes feedVotes(Long userId, String dislikedParam, String likedParam) {
+        if (userId != null) {
+            return FeedVotes.ofUser(userId);
+        }
+        return FeedVotes.ofGuest(parseVideoIds(dislikedParam), parseVideoIds(likedParam));
+    }
+
+    /**
+     * Reads a comma-separated list of video ids from a guest's feed request. Empty or missing means
+     * none. Throws a 400 for anything that isn't a YouTube id, or for more than MAX_GUEST_VOTES.
+     */
+    static Set<String> parseVideoIds(String param) {
+        if (param == null || param.isBlank()) {
+            return Set.of();
+        }
+        // The split limit stops after one piece too many, so a long list isn't split all the way
+        // just to be refused.
+        String[] parts = param.split(",", MAX_GUEST_VOTES + 2);
+        if (parts.length > MAX_GUEST_VOTES) {
+            throw ApiException.badRequest("Too many votes.");
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (String part : parts) {
+            if (!YouTubeClient.VIDEO_ID.matcher(part).matches()) {
+                throw ApiException.badRequest("Invalid video id.");
+            }
+            ids.add(part);
+        }
+        return ids;
     }
 
     /**

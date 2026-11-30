@@ -42,7 +42,7 @@ with `COOKIE_SECURE=true`.
 | GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
 | PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
-| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`      | `200 { videos, nextPage, fetching }`; see below         |
+| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below |
 
 Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
 has its subject's id; a topic a user typed can also sit under a seeded sub-subject (Cybersecurity ›
@@ -58,13 +58,37 @@ and that search is happening now, so ask for page 0 again in a few seconds.
 A `video` is `{ youtubeId, title, channelTitle, topicId, publishedAt, durationSeconds }`; `durationSeconds`
 is null for videos saved before lengths were looked up (they get one at their topic's next refresh).
 Videos can be any length: short clips and full lessons are mixed. Pages hold 10 videos. The
-feed comes in a shuffled order, and the same `seed` always gives the same order, so keep it while
-scrolling. Videos are served from our database (each topic is re-searched about once a week by
+feed comes in a shuffled order, and the same `seed` always gives the same order (as long as the
+viewer's votes stay the same, see below), so keep it while scrolling. Videos are served from our database (each topic is re-searched about once a week by
 `FeedRefresher`, see [architecture.md](architecture.md#youtube-quota)), so browsing never spends
 YouTube search quota. Serving a page also lines up AI summaries for its first 5 videos in the
-background (see [ai-features.md](ai-features.md#when-it-runs)). Video feedback requires a signed-in account and is private
-to that account. The feedback endpoint returns saved videos as `{ youtubeId, title, creator }`;
-guests are asked to log in before voting.
+background (see [ai-features.md](ai-features.md#when-it-runs)). Saved video feedback requires a signed-in account and is private
+to that account. The feedback endpoint returns saved videos as `{ youtubeId, title, creator }`.
+Guests can vote too, but only in their browser (see "Thumbs in the feed").
+
+### Thumbs in the feed
+
+The feed uses the viewer's thumbs (`VideoRepository.page`):
+
+- **Disliked videos are left out.** Clearing the dislike brings the video back.
+- **Disliked channels come up less, not never.** Each video from a channel gets weight
+  1 / (1 + 3 × net dislikes), where net dislikes = that channel's disliked videos minus its liked
+  ones (0 to 10). A video of weight w comes before a normal one w / (1 + w) of the time, so after
+  one dislike that's 1 time in 5 instead of 1 in 2, and after two 1 in 8. In a feed that was half
+  that channel, it gets about 2 of the first 10 instead of 5.
+  A liked video from the same channel cancels a dislike. Channels are matched by name.
+- **It's still one stable order per seed.** The shuffle is weighted (each video's sort key is
+  ln(u) / weight, with u from the same seeded hash as the plain feed), so pages never overlap or
+  skip while the votes stay the same. A vote reorders everything, so after one the frontend asks
+  for page 0 again with the same seed and skips videos it already shows. That way nothing that
+  moved into the pages already loaded is missed.
+
+Signed-in users' votes come from the database. Guests' votes stay in their browser
+(`lib/guestVotes.ts`, the newest 50 likes and 50 dislikes) and are sent as `disliked` and `liked`:
+comma-separated YouTube ids, at most 50 each, or a `400`. A signed-in user's `disliked` and `liked`
+parameters are ignored, since the session decides whose votes count. Signing in deletes the
+browser's guest votes rather than copying them to the account, since on a shared computer they
+may be someone else's.
 
 ## Watch history API
 
