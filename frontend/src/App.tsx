@@ -59,6 +59,13 @@ export default function App() {
     setEditingInterests(false);
   }
 
+  // The backend already ended every session and cleared the cookie, so there's nothing to log out.
+  function handleAccountDeleted() {
+    setSession({ kind: 'anonymous' });
+    setInterests(null);
+    setEditingInterests(false);
+  }
+
   async function handleSaveInterests(topicIds: number[]) {
     // Logged-in users' picks are saved on the server; guests' stay in the browser.
     const saved = session.kind === 'user' ? await saveMyInterests(topicIds) : topicIds;
@@ -109,6 +116,7 @@ export default function App() {
           // Saving changes the interests, so the feed starts over with the new subject mixed in.
           onAddTopic={(topicId) => handleSaveInterests([...interests, topicId])}
           onLogout={handleLogout}
+          onAccountDeleted={handleAccountDeleted}
         />
       );
     }

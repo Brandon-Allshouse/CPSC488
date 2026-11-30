@@ -35,6 +35,15 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   with each feed request. Signed-in users' votes are saved on the server, and signing in deletes
   the browser's guest votes. After any vote the feed asks for page 0 again (same seed, skipping
   videos already shown), since the vote reorders what comes next.
+- **Quick reads:** after every 5 videos the feed shows a card with the opening of a picked
+  topic's Wikipedia article (`ReadingCard.tsx`), as tall as a video so scrolling and ↓/J work the
+  same (on a short screen, ↓/↑ first scroll through a reading's text, then move on). If readings
+  load after you've scrolled past one's spot, the feed keeps the card you're on in place. Each reading shows once, in the feed seed's order; when they run out it's just videos. The
+  card credits Wikipedia, links the CC BY-SA license and "Read the full article" (new tab,
+  `noopener noreferrer`). The text is untrusted and shown as plain React text, and
+  `api/readings.ts` drops any reading whose link isn't `https://en.wikipedia.org/?curid=<number>`.
+  If readings can't be loaded the feed is just videos, with no error. Up next still counts videos
+  only (`lib/feedItems.ts` maps between card and video positions).
 - **Explore more subjects** (under "Up next"): up to four subjects the feed isn't built from yet.
   "Add" saves it to your interests (in the browser only for guests) and the feed starts over with
   it mixed in. Which four you see changes each visit (`suggestSubjects` in `FeedPage.tsx`).
@@ -80,6 +89,11 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   closing). The progress rules are in [api.md](api.md#learning-progress).
 - **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
   videos, AI-added topics, recent admin actions with a CSV download, and the security log.
+- **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
+  joined, and "Delete account". Deleting needs your password and a ticked "I understand" box; the
+  button sends one request at a time. After it's done the app goes straight to the login page
+  (the backend has already ended every session, so there's no logout call). A wrong password shows
+  the backend's message and keeps you signed in. Built in `AccountPage.tsx`.
 - **Leaderboard:** the top 20 by quiz points, with a "This week" / "All time" toggle, your own
   rank, points, right answers and streak (even outside the top 20), and "Update leaderboard" to
   reload. Guests see the board and a line asking them to log in. Built in `LeaderboardPage.tsx`.

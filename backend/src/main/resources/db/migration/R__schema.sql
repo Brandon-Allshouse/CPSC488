@@ -384,6 +384,25 @@ CREATE TABLE IF NOT EXISTS videos (
 
 CREATE INDEX IF NOT EXISTS videos_topic_id_idx ON videos (topic_id);
 
+-- One row per YouTube search FeedRefresher starts (failed ones too, since YouTube charges for
+-- them), so the 80-a-day search budget is counted here and survives restarts. It used to be
+-- counted from topics.videos_fetched_at plus a counter in memory: a restart dropped the counter,
+-- and deleting a searched topic gave its search back. No link to topics on purpose, for the same
+-- reason. Rows older than two days are deleted as new ones are added (TopicRepository.recordSearch).
+CREATE TABLE IF NOT EXISTS youtube_searches (
+    id          BIGSERIAL   PRIMARY KEY,
+    searched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS youtube_searches_searched_at_idx ON youtube_searches (searched_at);
+
+-- Carries the last day's searches over when this table is first added. Only an empty table gets
+-- them, and since every search is logged here first, that only happens on the upgrade.
+INSERT INTO youtube_searches (searched_at)
+SELECT videos_fetched_at FROM topics
+WHERE videos_fetched_at > now() - interval '1 day'
+  AND NOT EXISTS (SELECT 1 FROM youtube_searches);
+
 -- One like or dislike per user and video. Private to the user who made it.
 CREATE TABLE IF NOT EXISTS user_video_feedback (
     user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -645,6 +664,36 @@ CREATE INDEX IF NOT EXISTS missed_question_clears_youtube_id_idx ON missed_quest
 
 
 -- =================================================================================================
+-- Quick reads from Wikipedia
+-- =================================================================================================
+
+-- The opening of each topic's Wikipedia article, shown as a "Quick read" card in the feed
+-- (reading/ReadingRefresher fetches them slowly in the background through Wikipedia's API). One
+-- row per topic that has been looked up. page_id NULL means no article clearly fits, so the topic
+-- isn't looked up again until the row is old enough to retry. The text is CC BY-SA, so the card
+-- always credits Wikipedia and links the article (built from page_id; no URL is stored).
+CREATE TABLE IF NOT EXISTS topic_readings (
+    topic_id   INT         PRIMARY KEY REFERENCES topics (id) ON DELETE CASCADE,
+    page_id    BIGINT      CHECK (page_id > 0),
+    -- ReadingText.MAX_TITLE and MAX_EXTRACT
+    title      TEXT        CHECK (char_length(title) BETWEEN 1 AND 255),
+    extract    TEXT        CHECK (char_length(extract) BETWEEN 1 AND 700),
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    -- found (all three set) or not found (none set), never half of each
+    CONSTRAINT topic_readings_found_or_not CHECK (
+        (page_id IS NULL AND title IS NULL AND extract IS NULL)
+        OR (page_id IS NOT NULL AND title IS NOT NULL AND extract IS NOT NULL)),
+    -- Wikipedia text is untrusted. Paragraph breaks are the only control characters ReadingText keeps.
+    CONSTRAINT topic_readings_title_no_control   CHECK (title !~ '[[:cntrl:]]'),
+    CONSTRAINT topic_readings_extract_no_control CHECK (extract !~ '[\x01-\x09\x0b-\x1f\x7f]')
+);
+
+-- the refresher's "oldest first" pick
+CREATE INDEX IF NOT EXISTS topic_readings_fetched_at_idx ON topic_readings (fetched_at);
+
+
+-- =================================================================================================
 -- Changes to existing tables
 -- =================================================================================================
 
@@ -668,6 +717,48 @@ ALTER TABLE video_study ADD COLUMN IF NOT EXISTS source TEXT
 -- re-reviews older topics at the next start, so a better catalog or prompt reaches them too.
 ALTER TABLE topics ADD COLUMN IF NOT EXISTS review_version INTEGER
     CONSTRAINT topics_review_version_range CHECK (review_version BETWEEN 1 AND 1000);
+
+-- The Wikipedia article for a seeded topic whose name alone finds the wrong one or none (Quick
+-- reads, reading/ReadingRefresher): "Space" finds the idea of space, not outer space, and
+-- "Programming" is a disambiguation page. NULL means look it up by name. Only set here, never from
+-- a request, and never on typed topics. No "|" because the API uses it to separate titles.
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS wikipedia_title TEXT
+    CONSTRAINT topics_wikipedia_title_valid
+        CHECK (char_length(wikipedia_title) BETWEEN 1 AND 255 AND wikipedia_title !~ '[[:cntrl:]|]');
+
+-- Setting, changing or (by taking a name out of the list) clearing a title deletes the topic's
+-- stored reading, so the next lookup uses the new one.
+-- Checked against Wikipedia on 2026-11-30: each is a real article, not a redirect or disambiguation.
+WITH wanted (name, title) AS (VALUES
+    ('Space', 'Outer space'),
+    ('Programming', 'Computer programming'),
+    ('English', 'English studies'),
+    ('AI and Data Science', 'Artificial intelligence'),
+    ('Algebra 1', 'Elementary algebra'),
+    ('Algebra 2', 'Algebra'),
+    ('Data Structures and Algorithms', 'Data structure'),
+    -- the name finds a book called "Electricity and Magnetism"
+    ('Electricity and Magnetism', 'Electromagnetism'),
+    ('Waves and Sound', 'Sound'),
+    ('Relativity', 'Theory of relativity'),
+    ('Atoms and the Periodic Table', 'Periodic table'),
+    ('Stars and Galaxies', 'Star'),
+    ('Weather and Climate', 'Weather'),
+    ('World Cultures', 'Culture'),
+    ('Spanish', 'Spanish language'),
+    ('French', 'French language'),
+    ('German', 'German language'),
+    ('Japanese', 'Japanese language'),
+    ('Fitness', 'Physical fitness'),
+    ('Incident Response', 'Computer security incident management'),
+    ('Security Certifications', 'List of computer security certifications')
+), changed AS (
+    UPDATE topics t SET wikipedia_title = (SELECT w.title FROM wanted w WHERE w.name = t.name)
+    WHERE t.source = 'seeded'
+      AND t.wikipedia_title IS DISTINCT FROM (SELECT w.title FROM wanted w WHERE w.name = t.name)
+    RETURNING t.id
+)
+DELETE FROM topic_readings WHERE topic_id IN (SELECT id FROM changed);
 
 
 -- =================================================================================================

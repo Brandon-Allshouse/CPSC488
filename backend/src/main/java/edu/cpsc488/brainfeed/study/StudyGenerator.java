@@ -224,13 +224,15 @@ public class StudyGenerator {
             return Result.of(Status.UNAVAILABLE);
         }
         String ipKey = ip == null ? null : "ip:" + ip;
-        if (ipKey != null && newPerIp.isLimited(ipKey)) {
+        // Checked and counted in one step so a burst can't all pass the check, then given back if
+        // nothing was queued.
+        if (ipKey != null && !newPerIp.tryRecord(ipKey)) {
             // BUSY, so the page tries again later instead of giving up on this video.
             return Result.of(Status.BUSY);
         }
         Status status = enqueue(new Job(youtubeId, video.get(), false, now, now, nextSeq.getAndIncrement()));
-        if (status == Status.PENDING && ipKey != null) {
-            newPerIp.record(ipKey);
+        if (status != Status.PENDING && ipKey != null) {
+            newPerIp.undoLast(ipKey);
         }
         return Result.of(status);
     }
@@ -266,23 +268,24 @@ public class StudyGenerator {
         int written = wanted.isEmpty() ? 0 : repository.writtenInLastDay();
         int added = 0;
         for (String id : wanted) {
-            if (ipKey != null && prefetchPerIp.isLimited(ipKey)) {
-                break;
-            }
             // counts what's already waiting too (this page's included), so a burst of pages
             // can't overshoot it
             if (written + queuedCount() >= PREFETCH_DAILY_LIMIT) {
                 break;
             }
+            // taken up front, in one step, so parallel page loads can't overshoot the IP limit
+            if (ipKey != null && !prefetchPerIp.tryRecord(ipKey)) {
+                break;
+            }
             Status status = enqueue(new Job(id, null, true, now, now.plus(PREFETCH_HANDICAP), nextSeq.getAndIncrement()));
             if (status != Status.PENDING) {
+                if (ipKey != null) {
+                    prefetchPerIp.undoLast(ipKey);
+                }
                 // the line is full or the worker is gone; the rest wouldn't fit either
                 break;
             }
             added++;
-            if (ipKey != null) {
-                prefetchPerIp.record(ipKey);
-            }
         }
         return added;
     }

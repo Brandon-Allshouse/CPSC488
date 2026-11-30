@@ -5,7 +5,6 @@ import AuthLayout from '@/components/layout/AuthLayout';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import LanguageSelect from '@/components/LanguageSelect';
 import TopicFinder from '@/components/TopicFinder';
 
 interface Props {
@@ -144,8 +143,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
       {topics === null && !error && <p className="text-sm text-muted-foreground">Loading topics…</p>}
 
       {topics && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <LanguageSelect />
+        <div className="flex justify-end">
           <Button variant="outline" size="sm" onClick={toggleAll}>
             {allSelected ? 'Clear all' : 'Select all subjects'}
           </Button>

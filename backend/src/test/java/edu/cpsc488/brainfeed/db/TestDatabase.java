@@ -87,7 +87,9 @@ public final class TestDatabase {
         exec("DELETE FROM banned_videos");
         exec("DELETE FROM users");
         exec("DELETE FROM videos");
+        exec("DELETE FROM youtube_searches");
         exec("UPDATE topics SET videos_fetched_at = NULL");
+        exec("DELETE FROM topic_readings");
     }
 
     /** Adds a user named {@code username} with email {@code username@sru.edu}. Returns their id. */

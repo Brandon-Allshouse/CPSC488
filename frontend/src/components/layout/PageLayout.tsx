@@ -19,6 +19,8 @@ export interface PageNavigation {
   onShowLeaderboard: () => void;
   onShowHistory?: () => void;
   onShowAdmin?: () => void;
+  /** The Account page (signed-in users only). */
+  onShowAccount?: () => void;
   onLogout: () => void;
 }
 

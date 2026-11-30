@@ -157,14 +157,31 @@ public class TopicRepository {
         return missing;
     }
 
-    /** How many topics were searched in the last 24 hours, which is how much quota we've used. */
+    /** How many YouTube searches were started in the last 24 hours, which is how much quota we've used. */
     int searchesInLastDay() {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(
-                     "SELECT count(*) FROM topics WHERE videos_fetched_at > now() - interval '1 day'");
+                     "SELECT count(*) FROM youtube_searches WHERE searched_at > now() - interval '1 day'");
              ResultSet rs = ps.executeQuery()) {
             rs.next();
             return rs.getInt(1);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Logs one YouTube search, before it's sent (YouTube charges even if it fails), and deletes
+     * the ones too old to count (two days old, which leaves a margin over the one day that
+     * counts).
+     */
+    void recordSearch() {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement prune = conn.prepareStatement(
+                     "DELETE FROM youtube_searches WHERE searched_at < now() - interval '2 days'");
+             PreparedStatement insert = conn.prepareStatement("INSERT INTO youtube_searches DEFAULT VALUES")) {
+            prune.executeUpdate();
+            insert.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }

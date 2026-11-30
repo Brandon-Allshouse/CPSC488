@@ -51,10 +51,14 @@ class FeedRefresherTest {
         }
 
         @Override
+        void recordSearch() {
+            searchesToday++;
+        }
+
+        @Override
         void markFetched(int topicId) {
             marked.add(topicId);
             missing.removeIf(topic -> topic.id() == topicId);
-            searchesToday++;
         }
     }
 
@@ -196,22 +200,28 @@ class FeedRefresherTest {
     }
 
     @Test
-    void deletingSearchedTopicsDoesntGiveTheBudgetBack() {
-        // Topics the review removes drop out of the database count. Adding ones it will remove,
-        // over and over, used to get a fresh search every time.
+    void everySearchIsLoggedBeforeItIsSent() {
+        // the log is what the budget is counted from (TopicRepositoryTest covers restarts and
+        // deleted topics), so a search that fails must be in it too
+        topics.due = List.of(topic(1, "math explained"), topic(2, "history explained"));
+        youtube.failOnTopic = 2;
+
+        refresher.run();
+
+        assertEquals(2, topics.searchesToday);
+        assertEquals(List.of(1), topics.marked);
+    }
+
+    @Test
+    void newTopicsStopOnceTheLoggedSearchesReachTheBudget() {
         topics.missing = new ArrayList<>(numberedTopics(FeedRefresher.DAILY_SEARCH_BUDGET + 5));
         for (int round = 0; round < FeedRefresher.DAILY_SEARCH_BUDGET / FeedRefresher.MAX_FETCHES_PER_REQUEST + 1; round++) {
             List<Integer> ids = topics.missing.stream().map(TopicRepository.SearchTopic::id).toList();
             refresher.fetchMissing(ids);
             runWaitingWork();
-            // the review removed every one of them
-            topics.searchesToday = 0;
         }
         assertEquals(FeedRefresher.DAILY_SEARCH_BUDGET, youtube.searchedFor.size());
-
-        // a day later the budget is back
-        clock.now = clock.now.plus(Duration.ofDays(1)).plusSeconds(1);
-        assertTrue(refresher.fetchMissing(List.of(FeedRefresher.DAILY_SEARCH_BUDGET + 1)));
+        assertFalse(refresher.fetchMissing(List.of(FeedRefresher.DAILY_SEARCH_BUDGET + 1)));
     }
 
     @Test

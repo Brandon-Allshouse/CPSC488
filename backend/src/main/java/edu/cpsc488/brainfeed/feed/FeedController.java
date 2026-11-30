@@ -41,7 +41,7 @@ public class FeedController {
     static final int MAX_PAGE = 100;
     // Nobody picks 200 topics: "Select all subjects" sends the subjects only (at most 40, see
     // TopicFinder.LIMITS), so anything past this is junk.
-    static final int MAX_TOPICS_PER_REQUEST = 200;
+    public static final int MAX_TOPICS_PER_REQUEST = 200;
     // A guest's browser keeps their 50 newest likes and dislikes (see guestVotes.ts), so more than
     // that is a tampered request. It also keeps the URL well under any server's length limit.
     static final int MAX_GUEST_VOTES = 50;

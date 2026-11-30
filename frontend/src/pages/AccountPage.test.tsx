@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deleteAccount } from '../api/auth';
+import { ApiError } from '../api/client';
+import AccountPage from './AccountPage';
+
+vi.mock('../api/auth', () => ({ deleteAccount: vi.fn() }));
+
+const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
+const handlers = {
+  onBack: vi.fn(),
+  onEditInterests: vi.fn(),
+  onShowLikedVideos: vi.fn(),
+  onShowLeaderboard: vi.fn(),
+  onLogout: vi.fn(),
+  onAccountDeleted: vi.fn(),
+};
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+function deleteButton() {
+  return screen.getByRole('button', { name: 'Delete my account' }) as HTMLButtonElement;
+}
+
+function fillIn(password = 'quiet lemon river walk', confirm = true) {
+  fireEvent.change(screen.getByLabelText('Your password'), { target: { value: password } });
+  if (confirm) fireEvent.click(screen.getByRole('checkbox'));
+}
+
+describe('AccountPage', () => {
+  it('shows who is signed in, as plain text', () => {
+    render(<AccountPage user={{ ...testUser, username: '<b>testuser</b>' }} {...handlers} />);
+    expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy();
+    // the Profile menu shows the username too, so look inside the page itself
+    const page = within(document.getElementById('account-page')!);
+    expect(page.getByText('<b>testuser</b>')).toBeTruthy();
+    expect(page.getByText('test@sru.edu')).toBeTruthy();
+    expect(page.getByText('October 2026')).toBeTruthy();
+    expect(document.querySelector('b')).toBeNull();
+  });
+
+  it('needs the password and the checkbox before it can delete', () => {
+    render(<AccountPage user={testUser} {...handlers} />);
+    expect(deleteButton().disabled).toBe(true);
+    fillIn('quiet lemon river walk', false);
+    expect(deleteButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(deleteButton().disabled).toBe(false);
+    expect(screen.getByLabelText('Your password').getAttribute('type')).toBe('password');
+  });
+
+  it('deletes with the password and then signs out to the login page', async () => {
+    vi.mocked(deleteAccount).mockResolvedValue(undefined);
+    render(<AccountPage user={testUser} {...handlers} />);
+    fillIn();
+    const button = deleteButton();
+    fireEvent.click(button);
+    // a double click only sends one request
+    fireEvent.click(button);
+
+    await vi.waitFor(() => expect(handlers.onAccountDeleted).toHaveBeenCalledTimes(1));
+    expect(deleteAccount).toHaveBeenCalledTimes(1);
+    expect(deleteAccount).toHaveBeenCalledWith('quiet lemon river walk');
+    expect(handlers.onLogout).not.toHaveBeenCalled();
+  });
+
+  it('shows the backend message for a wrong password and keeps the account', async () => {
+    vi.mocked(deleteAccount).mockRejectedValue(new ApiError(403, "That password isn't right."));
+    render(<AccountPage user={testUser} {...handlers} />);
+    fillIn('not the right password');
+    fireEvent.click(deleteButton());
+
+    expect((await screen.findByRole('alert')).textContent).toContain("That password isn't right.");
+    expect(handlers.onAccountDeleted).not.toHaveBeenCalled();
+    expect(deleteButton().disabled).toBe(false);
+  });
+
+  it('goes back to sign in when the session has already ended', async () => {
+    vi.mocked(deleteAccount).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+    render(<AccountPage user={testUser} {...handlers} />);
+    fillIn();
+    fireEvent.click(deleteButton());
+
+    await vi.waitFor(() => expect(handlers.onLogout).toHaveBeenCalledTimes(1));
+    expect(handlers.onAccountDeleted).not.toHaveBeenCalled();
+  });
+
+  it('has nothing to delete for guests', () => {
+    render(<AccountPage user={null} {...handlers} />);
+    expect(screen.queryByRole('button', { name: 'Delete my account' })).toBeNull();
+    expect(screen.getByText(/Guests don.t have an account/)).toBeTruthy();
+  });
+});

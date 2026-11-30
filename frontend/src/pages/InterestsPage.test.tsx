@@ -255,12 +255,12 @@ describe('InterestsPage', () => {
     expect(screen.getByRole('button', { name: 'Select all subjects' })).toBeTruthy();
   });
 
-  it('only shows Select all and the language picker once the topics have loaded', async () => {
+  it('only shows Select all once the topics have loaded', async () => {
     render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
     expect(screen.queryByRole('button', { name: 'Select all subjects' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Language' })).toBeNull();
     expect(await screen.findByRole('button', { name: 'Select all subjects' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Language' })).toBeTruthy();
+    // the language dropdown that didn't translate anything is gone
+    expect(screen.queryByRole('combobox', { name: 'Language' })).toBeNull();
   });
 
   it('guests get the topic box too, but are told new topics need a login', async () => {

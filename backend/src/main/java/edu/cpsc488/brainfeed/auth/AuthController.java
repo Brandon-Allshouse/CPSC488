@@ -33,12 +33,16 @@ public class AuthController {
     // Deliberately doesn't say which part was wrong, so it can't be used to test whether an email
     // has an account.
     private static final String BAD_CREDENTIALS = "Incorrect email or password.";
+    private static final String WRONG_PASSWORD = "That password isn't right.";
 
     // JSON request bodies. Jackson rejects bodies with any other fields (see App.java).
     record LoginRequest(String email, String password) {
     }
 
     record RegisterRequest(String email, String username, String password) {
+    }
+
+    record DeleteAccountRequest(String password) {
     }
 
     private final UserRepository users;
@@ -76,6 +80,7 @@ public class AuthController {
         routes.post("/api/auth/login", this::handleLogin);
         routes.post("/api/auth/logout", this::handleLogout);
         routes.get("/api/auth/me", this::handleMe);
+        routes.delete("/api/me/account", this::handleDeleteAccount);
     }
 
     private void handleRegister(Context ctx) {
@@ -180,6 +185,57 @@ public class AuthController {
             sessions.delete(token);
         }
         user.ifPresent(u -> SecurityLog.success("logout", ctx, u.id()));
+        setSessionCookie(ctx, "", 0);
+        ctx.status(204);
+    }
+
+    /**
+     * Deletes the signed-in user's account for good. The current password is required even with a
+     * valid session (re-authentication, ASVS V3/V6), so someone who finds a logged-in laptop or
+     * steals a cookie can't erase the account. Wrong passwords count against the same limits as
+     * failed logins for this account and IP, so this endpoint gives no extra guesses.
+     */
+    private void handleDeleteAccount(Context ctx) {
+        User user = currentUser(ctx)
+                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        DeleteAccountRequest req = RequestBodies.parse(ctx, DeleteAccountRequest.class);
+        String password = req.password() == null ? "" : req.password();
+        if (password.isEmpty()) {
+            throw ApiException.badRequest("Enter your password to delete your account.");
+        }
+
+        String ip = ctx.ip();
+        String email = user.email();
+        // 403 rather than 401 for a wrong password, so the page doesn't mistake it for a lost session.
+        if (PasswordPolicy.length(password) > PasswordPolicy.MAX_LENGTH) {
+            loginFailures.recordJunk(ip);
+            SecurityLog.failure("account_delete", ctx, user.id(), "oversized input");
+            throw ApiException.forbidden(WRONG_PASSWORD);
+        }
+        if (!loginFailures.tryStart(ip, email)) {
+            SecurityLog.failure("account_delete", ctx, user.id(), "rate limited");
+            throw ApiException.tooManyRequests("Too many wrong passwords. Please try again in "
+                    + loginFailures.window().toMinutes() + " minutes.");
+        }
+        Optional<UserRepository.Credentials> found = users.findByEmail(email);
+        if (found.isEmpty() || found.get().user().id() != user.id()
+                || !hasher.verify(password, found.get().passwordHash())) {
+            SecurityLog.failure("account_delete", ctx, user.id(), "wrong password");
+            throw ApiException.forbidden(WRONG_PASSWORD);
+        }
+        loginFailures.succeeded(ip, email);
+
+        switch (users.delete(user.id())) {
+            case LAST_ADMIN -> {
+                SecurityLog.failure("account_delete", ctx, user.id(), "last admin");
+                throw ApiException.conflict(
+                        "You're the only admin. Make someone else an admin before deleting this account.");
+            }
+            case NOT_FOUND -> throw ApiException.unauthorized("Not logged in.");
+            // Only the id, which no longer points at anyone; never the email.
+            case DELETED -> SecurityLog.success("account_deleted", ctx, user.id());
+        }
+        // The sessions went with the account (ON DELETE CASCADE); this clears the browser's copy.
         setSessionCookie(ctx, "", 0);
         ctx.status(204);
     }
