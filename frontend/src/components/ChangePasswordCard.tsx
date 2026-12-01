@@ -1,0 +1,128 @@
+import { useState, type FormEvent } from 'react';
+import { CheckCircle2, CircleAlert, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
+import { changePassword } from '../api/auth';
+import { ApiError } from '../api/client';
+import { validateNewPassword } from '../validation';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+interface Props {
+  /** The session ended some other way (401): show the login page. */
+  onLogout: () => void;
+}
+
+/**
+ * Account page card: change your password. Asks for the current one (the backend checks it again)
+ * and the new one twice. Afterwards you stay signed in here and are signed out everywhere else.
+ */
+export default function ChangePasswordCard({ onLogout }: Props) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setSaved(false);
+    // Checked here first for instant feedback; the backend checks all of it again, plus the
+    // breached-password check.
+    if (current === '') {
+      setError('Enter your current password.');
+      return;
+    }
+    const problem = validateNewPassword(next);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (next !== confirm) {
+      setError("The new passwords don't match.");
+      return;
+    }
+    if (next === current) {
+      setError('Your new password must be different from your current one.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await changePassword(current, next);
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      setSaved(true);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onLogout();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Couldn't change your password. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const type = showPasswords ? 'text' : 'password';
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="change-password-title">Change password</CardTitle>
+        <CardDescription>
+          At least 15 characters. A few random words works well. You&apos;ll be signed out on your other devices.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form className="flex max-w-md flex-col gap-4" onSubmit={handleSubmit} aria-labelledby="change-password-title" noValidate>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="current-password">Current password</Label>
+            <Input id="current-password" type={type} autoComplete="current-password" value={current}
+              onChange={(e) => setCurrent(e.target.value)} required />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="new-password">New password</Label>
+            <Input id="new-password" type={type} autoComplete="new-password" value={next}
+              onChange={(e) => setNext(e.target.value)} required />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="confirm-password">Confirm new password</Label>
+            <Input id="confirm-password" type={type} autoComplete="new-password" value={confirm}
+              onChange={(e) => setConfirm(e.target.value)} required />
+          </div>
+          <div>
+            <Button type="button" variant="ghost" size="sm" aria-pressed={showPasswords}
+              onClick={() => setShowPasswords((s) => !s)}>
+              {showPasswords ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+              {showPasswords ? 'Hide passwords' : 'Show passwords'}
+            </Button>
+          </div>
+          {error && (
+            <Alert variant="destructive" role="alert">
+              <CircleAlert aria-hidden="true" />
+              {error}
+            </Alert>
+          )}
+          {saved && (
+            <Alert variant="success" role="status">
+              <CheckCircle2 aria-hidden="true" />
+              Password changed. You&apos;ve been signed out on your other devices.
+            </Alert>
+          )}
+          <div>
+            <Button type="submit" disabled={saving}>
+              {saving ? <Loader2 aria-hidden="true" className="animate-spin" /> : <KeyRound aria-hidden="true" />}
+              {saving ? 'Saving…' : 'Change password'}
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}

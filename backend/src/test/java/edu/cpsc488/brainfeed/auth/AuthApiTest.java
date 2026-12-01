@@ -408,4 +408,107 @@ class AuthApiTest {
                 .header("Cookie", "brainfeed_session=" + "a".repeat(43)).GET());
         assertEquals(401, response.statusCode());
     }
+
+    // ---- Change password / change username (Account page) ----
+
+    static final String NEW_PASSWORD = "brave otter sings loudly";
+
+    static String changePassword(String current, String next) {
+        return "{\"currentPassword\":\"" + current + "\",\"newPassword\":\"" + next + "\"}";
+    }
+
+    static String changeUsername(String username, String password) {
+        return "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
+    }
+
+    @Test
+    void changingYourPasswordNeedsTheOldOneAndSignsOutOtherDevices() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        // a second browser signed in to the same account
+        String otherCookie = sessionCookie(server.send("POST", "/api/auth/login", LOGIN)).split(";")[0];
+        server.clearCookies();
+        server.send("POST", "/api/auth/login", LOGIN);
+
+        HttpResponse<String> changed = server.send("PUT", "/api/me/password", changePassword(PASSWORD, NEW_PASSWORD));
+
+        assertEquals(204, changed.statusCode(), changed.body());
+        // this browser got a fresh session and is still signed in; the other one is signed out
+        assertTrue(sessionCookie(changed).startsWith("brainfeed_session="), sessionCookie(changed));
+        assertEquals(200, server.get("/api/auth/me").statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM sessions"));
+        server.clearCookies();
+        assertEquals(401, server.send(server.builder("/api/auth/me").header("Cookie", otherCookie).GET()).statusCode());
+        // the old password stops working and the new one works
+        assertEquals(401, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+        assertEquals(200, server.send("POST", "/api/auth/login",
+                "{\"email\":\"test@sru.edu\",\"password\":\"" + NEW_PASSWORD + "\"}").statusCode());
+    }
+
+    @Test
+    void aBadPasswordChangeChangesNothing() {
+        assertEquals(401, server.send("PUT", "/api/me/password", changePassword(PASSWORD, NEW_PASSWORD)).statusCode());
+        server.send("POST", "/api/auth/register", REGISTER);
+        // wrong current password: 403, not 401, so the page doesn't think the session ended
+        assertEquals(403, server.send("PUT", "/api/me/password",
+                changePassword("not the right password", NEW_PASSWORD)).statusCode());
+        // missing fields, too short, same as before, or containing the username
+        assertEquals(400, server.send("PUT", "/api/me/password", "{}").statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/password", changePassword("", NEW_PASSWORD)).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/password", changePassword(PASSWORD, "short")).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/password", changePassword(PASSWORD, PASSWORD)).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/password",
+                changePassword(PASSWORD, "testuser is my password")).statusCode());
+        // made-up fields are refused, not ignored
+        assertEquals(400, server.send("PUT", "/api/me/password",
+                "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"" + NEW_PASSWORD + "\",\"userId\":2}").statusCode());
+        // the old password still works
+        server.clearCookies();
+        assertEquals(200, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+    }
+
+    @Test
+    void wrongPasswordsWhenChangingItShareTheLoginLimit() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        for (int i = 0; i < 10; i++) {
+            assertEquals(403, server.send("PUT", "/api/me/password",
+                    changePassword("not the right password", NEW_PASSWORD)).statusCode());
+        }
+        assertEquals(429, server.send("PUT", "/api/me/password", changePassword(PASSWORD, NEW_PASSWORD)).statusCode());
+        assertEquals(429, server.send("PUT", "/api/me/username", changeUsername("newname", PASSWORD)).statusCode());
+        assertEquals(429, server.send("POST", "/api/auth/login", LOGIN).statusCode());
+    }
+
+    @Test
+    void changingYourUsernameNeedsYourPasswordAndReturnsTheNewName() {
+        assertEquals(401, server.send("PUT", "/api/me/username", changeUsername("newname", PASSWORD)).statusCode());
+        server.send("POST", "/api/auth/register", REGISTER);
+
+        HttpResponse<String> changed = server.send("PUT", "/api/me/username", changeUsername("  new_name  ", PASSWORD));
+
+        assertEquals(200, changed.statusCode(), changed.body());
+        assertEquals("new_name", server.json(changed).get("user").get("username").asText());
+        assertEquals("new_name", server.json(server.get("/api/auth/me")).get("user").get("username").asText());
+        assertEquals("new_name", TestDatabase.text("SELECT username FROM users"));
+        // changing only the capital letters of your own name is fine
+        assertEquals(200, server.send("PUT", "/api/me/username", changeUsername("New_Name", PASSWORD)).statusCode());
+    }
+
+    @Test
+    void aBadUsernameChangeChangesNothing() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        server.clearCookies();
+        server.send("POST", "/api/auth/register",
+                "{\"email\":\"other@sru.edu\",\"username\":\"otheruser\",\"password\":\"" + PASSWORD + "\"}");
+
+        assertEquals(403, server.send("PUT", "/api/me/username",
+                changeUsername("newname", "not the right password")).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/username", changeUsername("ab", PASSWORD)).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/username", changeUsername("<script>", PASSWORD)).statusCode());
+        assertEquals(400, server.send("PUT", "/api/me/username", changeUsername("newname", "")).statusCode());
+        // taken, ignoring case
+        HttpResponse<String> taken = server.send("PUT", "/api/me/username", changeUsername("TestUser", PASSWORD));
+        assertEquals(409, taken.statusCode());
+        assertTrue(server.json(taken).get("error").asText().contains("already taken"));
+        assertEquals("otheruser,testuser", TestDatabase.text("SELECT string_agg(username, ',' ORDER BY username) FROM users"));
+    }    
 }

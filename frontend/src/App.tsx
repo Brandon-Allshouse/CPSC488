@@ -117,6 +117,8 @@ export default function App() {
           onAddTopic={(topicId) => handleSaveInterests([...interests, topicId])}
           onLogout={handleLogout}
           onAccountDeleted={handleAccountDeleted}
+          // A new username from the Account page, so the header and menus show it right away.
+          onUserUpdated={(updated) => setSession({ kind: 'user', user: updated })}
         />
       );
     }

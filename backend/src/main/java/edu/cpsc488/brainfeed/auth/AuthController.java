@@ -46,6 +46,12 @@ public class AuthController {
     record DeleteAccountRequest(String password) {
     }
 
+    record ChangePasswordRequest(String currentPassword, String newPassword) {
+    }
+
+    record ChangeUsernameRequest(String username, String password) {
+    }    
+
     private final UserRepository users;
     private final SessionRepository sessions;
     private final PasswordHasher hasher;
@@ -82,6 +88,8 @@ public class AuthController {
         routes.post("/api/auth/logout", this::handleLogout);
         routes.get("/api/auth/me", this::handleMe);
         routes.delete("/api/me/account", this::handleDeleteAccount);
+        routes.put("/api/me/password", this::handleChangePassword);
+        routes.put("/api/me/username", this::handleChangeUsername);
     }
 
     private void handleRegister(Context ctx) {
@@ -241,6 +249,100 @@ public class AuthController {
         ctx.status(204);
     }
 
+    /**
+     * Changes the signed-in user's password. Needs the current password (re-authentication, like
+     * deleting the account), and the new one must pass the same rules as at sign-up (length,
+     * not the email or username, not in a known breach). Afterwards every session of the account
+     * is ended, on every device, and this browser gets a brand-new one so it stays signed in.
+     */
+    private void handleChangePassword(Context ctx) {
+        User user = currentUser(ctx)
+                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        ChangePasswordRequest req = RequestBodies.parse(ctx, ChangePasswordRequest.class);
+        // Passwords are never trimmed or truncated (NIST SP 800-63B).
+        String currentPassword = req.currentPassword() == null ? "" : req.currentPassword();
+        String newPassword = req.newPassword() == null ? "" : req.newPassword();
+        if (newPassword.isEmpty()) {
+            throw ApiException.badRequest("Enter a new password.");
+        }
+
+        requireCurrentPassword(ctx, user, currentPassword, "password_change");
+
+        if (newPassword.equals(currentPassword)) {
+            throw ApiException.badRequest("Your new password must be different from your current one.");
+        }
+        Optional<String> passwordProblem = policy.check(newPassword, user.username(), user.email());
+        if (passwordProblem.isPresent()) {
+            SecurityLog.failure("password_change", ctx, user.id(), "password rejected by policy");
+            throw ApiException.badRequest(passwordProblem.get());
+        }
+
+        users.updatePassword(user.id(), hasher.hash(newPassword));
+        // Sign out everywhere else (someone may have known the old password), then start a fresh
+        // session here so this browser stays logged in.
+        sessions.deleteAllForUser(user.id());
+        startSession(ctx, user);
+        SecurityLog.success("password_change", ctx, user.id());
+        ctx.status(204);
+    }
+
+    /**
+     * Changes the signed-in user's username. Same rules as at sign-up (3-30 letters, numbers or
+     * underscores, unique ignoring case), and the current password is needed here too.
+     * Returns the updated user so the page can show the new name.
+     */
+    private void handleChangeUsername(Context ctx) {
+        User user = currentUser(ctx)
+                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        ChangeUsernameRequest req = RequestBodies.parse(ctx, ChangeUsernameRequest.class);
+        String username = req.username() == null ? "" : req.username().trim();
+        String password = req.password() == null ? "" : req.password();
+        if (!isValidUsername(username)) {
+            throw ApiException.badRequest("Username must be 3-30 characters: letters, numbers, or underscores.");
+        }
+
+        requireCurrentPassword(ctx, user, password, "username_change");
+
+        if (username.equals(user.username())) {
+            ctx.json(Map.of("user", user));
+            return;
+        }
+        User updated = users.updateUsername(user.id(), username);
+        SecurityLog.success("username_change", ctx, user.id());
+        ctx.json(Map.of("user", updated));
+    }
+
+    /**
+     * Re-checks the signed-in user's password before an account change. Wrong passwords count
+     * against the same limits as failed logins (like deleting the account), so a stolen session
+     * gives no extra guesses. Wrong passwords are 403, not 401, so the page doesn't think the
+     * session ended.
+     */
+    private void requireCurrentPassword(Context ctx, User user, String password, String event) {
+        if (password.isEmpty()) {
+            throw ApiException.badRequest("Enter your current password.");
+        }
+        String ip = ctx.ip();
+        String email = user.email();
+        if (PasswordPolicy.length(password) > PasswordPolicy.MAX_LENGTH) {
+            loginFailures.recordJunk(ip);
+            SecurityLog.failure(event, ctx, user.id(), "oversized input");
+            throw ApiException.forbidden(WRONG_PASSWORD);
+        }
+        if (!loginFailures.tryStart(ip, email)) {
+            SecurityLog.failure(event, ctx, user.id(), "rate limited");
+            throw ApiException.tooManyRequests("Too many wrong passwords. Please try again in "
+                    + loginFailures.window().toMinutes() + " minutes.");
+        }
+        Optional<UserRepository.Credentials> found = users.findByEmail(email);
+        if (found.isEmpty() || found.get().user().id() != user.id()
+                || !hasher.verify(password, found.get().passwordHash())) {
+            SecurityLog.failure(event, ctx, user.id(), "wrong password");
+            throw ApiException.forbidden(WRONG_PASSWORD);
+        }
+        loginFailures.succeeded(ip, email);
+    }
+        
     private void handleMe(Context ctx) {
         User user = currentUser(ctx)
                 .orElseThrow(() -> ApiException.unauthorized("Not logged in."));

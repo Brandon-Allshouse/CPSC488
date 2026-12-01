@@ -53,6 +53,8 @@ interface Props {
   onLogout: () => void;
   /** The account was just deleted: back to the login page, without calling logout. */
   onAccountDeleted?: () => void;
+  /** The username was changed on the Account page. */
+  onUserUpdated?: (user: User) => void;
 }
 
 // How many subjects "Explore more subjects" suggests.
@@ -72,7 +74,7 @@ export function suggestSubjects(topics: Topic[], topicIds: number[], seed: numbe
 
 // The scrolling video feed. Loads 10 videos at a time as the user nears the bottom.
 // App.tsx remounts this page when the interests change, which starts a fresh feed.
-export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, onLogout, onAccountDeleted }: Props) {
+export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, onLogout, onAccountDeleted, onUserUpdated }: Props) {
   // A random seed per visit gives a new shuffle each time, but stays fixed while scrolling so
   // pages don't repeat videos.
   const [seed] = useState(() => Math.floor(Math.random() * 1_000_000_000));
@@ -600,7 +602,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   if (view === 'leaderboard') return <Suspense fallback={<PageLoading />}><LeaderboardPage {...navigation} /></Suspense>;
   if (view === 'admin') return <Suspense fallback={<PageLoading />}><AdminPage {...navigation} /></Suspense>;
   if (view === 'account') {
-    return <Suspense fallback={<PageLoading />}><AccountPage {...navigation} onAccountDeleted={onAccountDeleted ?? onLogout} /></Suspense>;
+    return <Suspense fallback={<PageLoading />}><AccountPage {...navigation} onAccountDeleted={onAccountDeleted ?? onLogout} onUserUpdated={onUserUpdated} /></Suspense>;
   }
 
   return (

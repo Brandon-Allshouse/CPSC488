@@ -47,6 +47,26 @@ export async function deleteAccount(password: string): Promise<void> {
   });
 }
 
+/**
+ * Changes the signed-in user's password. The backend checks the current password again, applies
+ * the sign-up password rules to the new one, and signs the account out on every other device.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await request<void>('/api/me/password', {
+    method: 'PUT',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+/** Changes the signed-in user's username (needs their password). Returns the updated user. */
+export async function changeUsername(username: string, password: string): Promise<User> {
+  const { user } = await request<{ user: User }>('/api/me/username', {
+    method: 'PUT',
+    body: JSON.stringify({ username, password }),
+  });
+  return user;
+}
+
 /** Returns the logged-in user, or null if there's no valid session. */
 export async function fetchCurrentUser(): Promise<User | null> {
   try {

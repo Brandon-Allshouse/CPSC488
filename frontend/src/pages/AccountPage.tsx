@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { CircleAlert, Loader2, Trash2 } from 'lucide-react';
 import { deleteAccount } from '../api/auth';
+import type { User } from '../api/auth';
+import ChangePasswordCard from '@/components/ChangePasswordCard';
+import ChangeUsernameCard from '@/components/ChangeUsernameCard';
 import { ApiError } from '../api/client';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
@@ -13,10 +16,12 @@ import { monthYear } from '@/lib/activity';
 interface Props extends PageNavigation {
   /** The account is gone (and so are its sessions): show the login page. */
   onAccountDeleted: () => void;
+  /** The username was changed: show the new one everywhere. */
+  onUserUpdated?: (user: User) => void;
 }
 
 /** Account: who you're signed in as, and deleting the account for good. Signed-in users only. */
-export default function AccountPage({ onAccountDeleted, ...navigation }: Props) {
+export default function AccountPage({ onAccountDeleted, onUserUpdated, ...navigation }: Props) {
   const { user, onLogout } = navigation;
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -62,6 +67,9 @@ export default function AccountPage({ onAccountDeleted, ...navigation }: Props) 
               </dl>
             </CardContent>
           </Card>
+
+          <ChangeUsernameCard user={user} onUserUpdated={onUserUpdated ?? (() => undefined)} onLogout={onLogout} />
+          <ChangePasswordCard onLogout={onLogout} />
 
           <Card className="border-destructive/50">
             <CardHeader>

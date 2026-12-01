@@ -100,6 +100,50 @@ public class UserRepository {
         }
     }
 
+    /**
+     * Saves a new password hash (Change password on the Account page). The caller checks the
+     * current password and the password rules first, and hashes the new one.
+     */
+    void updatePassword(long userId, String passwordHash) {
+        String sql = "UPDATE users SET password_hash = ? WHERE id = ?";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, passwordHash);
+            ps.setLong(2, userId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Changes a user's username (Change username on the Account page) and returns the updated user.
+     * Callers must validate the username first.
+     *
+     * @throws ApiException 409 if someone else already has that username (ignoring case)
+     * @throws ApiException 404 if the account no longer exists
+     */
+    User updateUsername(long userId, String username) {
+        String sql = "UPDATE users SET username = ? WHERE id = ? RETURNING *";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, username);
+            ps.setLong(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw ApiException.notFound("Account not found.");
+                }
+                return mapUser(rs);
+            }
+        } catch (SQLException e) {
+            // users_username_key is the only unique index this UPDATE can hit (see create above).
+            if (UNIQUE_VIOLATION.equals(e.getSQLState())) {
+                throw ApiException.conflict("That username is already taken.");
+            }
+            throw new RuntimeException(e);
+        }
+    }
+        
     /** What {@link #delete} did. */
     enum Deleted { DELETED, LAST_ADMIN, NOT_FOUND }
 
