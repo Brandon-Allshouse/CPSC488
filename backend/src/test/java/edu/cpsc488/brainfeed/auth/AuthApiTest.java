@@ -436,9 +436,9 @@ class AuthApiTest {
         assertTrue(sessionCookie(changed).startsWith("brainfeed_session="), sessionCookie(changed));
         assertEquals(200, server.get("/api/auth/me").statusCode());
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM sessions"));
+        server.clearCookies();
         assertEquals(401, server.send(server.builder("/api/auth/me").header("Cookie", otherCookie).GET()).statusCode());
         // the old password stops working and the new one works
-        server.clearCookies();
         assertEquals(401, server.send("POST", "/api/auth/login", LOGIN).statusCode());
         assertEquals(200, server.send("POST", "/api/auth/login",
                 "{\"email\":\"test@sru.edu\",\"password\":\"" + NEW_PASSWORD + "\"}").statusCode());
