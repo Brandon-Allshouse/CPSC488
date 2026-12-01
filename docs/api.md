@@ -13,6 +13,9 @@ Every endpoint the backend serves, with request and response shapes. The package
 - Bodies are at most 16 KB, and unknown JSON fields are a `400`.
 - `/api/me/...` routes need a login (`401` otherwise) and always act on the user from the session
   cookie. `/api/admin/...` routes also need an admin (`403` otherwise).
+- Going over a rate limit is a `429` with a message saying to wait a minute. Each endpoint's limit
+  is listed with it; they're counted per IP address (an IPv6 address by its /64), some per account
+  too, and before the request is checked, so bad requests count as well.
 - `GET /api/health` returns `{ "status": "ok" }`.
 
 When you add a route, add it here and, for `/api/me` and `/api/admin`, to `AccessControlTest`
@@ -23,11 +26,12 @@ When you add a route, add it here and, for `/api/me` and `/api/admin`, to `Acces
 | Method | Path                 | Body                            | Success response                                   |
 |--------|----------------------|---------------------------------|----------------------------------------------------|
 | POST   | `/api/auth/register` | `{ email, username, password }` | `201 { user }`, and logs in (sets session cookie)  |
-| POST   | `/api/auth/login`    | `{ email, password }`           | `200 { user }`, and sets session cookie            |
+| POST   | `/api/auth/login`    | `{ email, password }`           | `200 { user }`, and sets session cookie. With two-step verification on: `200 { mfaRequired: true }` and a pending-login cookie instead (no session yet) |
+| POST   | `/api/auth/mfa`      | `{ code }` (6-digit app code or a recovery code) | `200 { user }`, and sets session cookie. `401` wrong code, no or expired pending login, or 5 wrong codes |
 | POST   | `/api/auth/logout`   | none                            | `204`, and ends the session                        |
 | GET    | `/api/auth/me`       | none                            | `200 { user }`, or `401` if not logged in          |
 | DELETE | `/api/me/account`    | `{ password }` (login required) | `204`; deletes the account for good, ends all its sessions and clears the cookie |
-| PUT    | `/api/me/password`   | `{ currentPassword, newPassword }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password |
+| PUT    | `/api/me/password`   | `{ currentPassword, newPassword }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password. Wrong passwords share the login limits (`429`) |
 | PUT    | `/api/me/username`   | `{ username, password }` (login required) | `200 { user }` with the new username. `403` wrong password, `409` taken |
 
 `user` is `{ id, email, username, createdAt, admin }`. Other error codes: `400` invalid input, `403`
@@ -41,6 +45,29 @@ count against the same 10-per-15-minutes limits as failed logins for that accoun
 `409` for the last admin, who has to make someone else an admin first. Everything the user owns is
 deleted with the account (see [database.md](database.md#learning-progress), the note under the last table), and the admin log
 keeps its entries without their name or IP.
+
+### Two-step verification
+
+An authenticator app code (TOTP: SHA-1, 6 digits, 30-second steps) asked for after the password.
+See SECURITY.md, "Two-step verification", for the rules behind it.
+
+| Method | Path                         | Body                    | Success response |
+|--------|------------------------------|-------------------------|------------------|
+| GET    | `/api/me/mfa`                | none                    | `200 { enabled, recoveryCodesLeft }` |
+| POST   | `/api/me/mfa/setup`          | `{ password }`          | `200 { secret, uri, qr: { size, rows } }`: the base32 secret, its `otpauth://` link and the QR code as `size` strings of `0`/`1`. Nothing changes for login yet. `403` wrong password, `409` already on |
+| POST   | `/api/me/mfa/enable`         | `{ code }`              | `200 { recoveryCodes }`: turns it on; the 10 codes are only ever in this response. `403` wrong code, `409` setup not started |
+| POST   | `/api/me/mfa/recovery-codes` | `{ password, code }`    | `200 { recoveryCodes }`: 10 new codes, the old ones stop working. `403` wrong password or code, `409` it's off |
+| DELETE | `/api/me/mfa`                | `{ password, code }`    | `204`: turns it off and deletes the secret and recovery codes. `403` wrong password or code, `409` it's off |
+
+Logging in with it on takes two requests. `POST /api/auth/login` with the right password answers
+`{ "mfaRequired": true }` and sets `brainfeed_mfa` (`__Host-brainfeed_mfa` with
+`COOKIE_SECURE=true`): `HttpOnly`, `SameSite=Strict`, 5 minutes. Then `POST /api/auth/mfa` with a
+code swaps it for the session cookie. The pending login works once, and 5 wrong codes end it (enter
+the password again). A wrong password gets the usual `401` whether or not the account has two-step
+verification. `code` can be the 6-digit code (spaces are ignored) or a recovery code
+(`abcd-efgh-ijkl-mnop-qrst-uvwx`, any case, dashes optional). Wherever a code is checked, a code
+already used is refused, and guesses are limited to 10 per account per 15 minutes, 100 per account a
+day and 20 per IP per 15 minutes (`429`). Passwords count against the login limits as usual.
 
 ## Feed API
 
@@ -76,6 +103,20 @@ YouTube search quota. Serving a page also lines up AI summaries for its first 5 
 background (see [ai-features.md](ai-features.md#when-it-runs)). Saved video feedback requires a signed-in account and is private
 to that account. The feedback endpoint returns saved videos as `{ youtubeId, title, creator }`.
 Guests can vote too, but only in their browser (see "Thumbs in the feed").
+
+**Rate limits** (`429`, counted per minute; see `FeedController` for how the numbers were chosen):
+
+| Endpoints | Per IP | Per account |
+|---|---|---|
+| `GET /api/feed` | 1,200 | none |
+| `GET /api/topics`, `/api/me/interests`, `/api/me/video-feedback` (shared) | 600 | none |
+| `GET /api/readings` | 600 | none |
+| `PUT /api/me/interests`, `PUT` and `DELETE /api/me/video-feedback/{youtubeId}` (shared) | 600 | 120 |
+
+A fast scroller asks for about 6 feed pages a minute, and even a long session with a vote on every
+page stays under 600, so nobody using the app normally gets near these. They're high per IP because
+a campus or a household can share one address. A request the account limit refuses doesn't count
+against the IP.
 
 ### Thumbs in the feed
 
@@ -115,7 +156,8 @@ It's public like the feed, and it only reads the `topic_readings` table: no requ
 the backend contact Wikipedia. `ReadingRefresher` fills that table in the background (see
 [architecture.md](architecture.md#wikipedia-quick-reads)). Topic ids follow the feed's rules (1 to
 200 numbers, otherwise a `400`); ids that aren't topics just match nothing. A topic without a
-reading yet (or with no article that clearly fits) simply has none.
+reading yet (or with no article that clearly fits) simply has none, and neither does a topic whose
+reading an admin hid (see the Admin API).
 
 ## Watch history API
 
@@ -151,6 +193,10 @@ A `playlist` is `{ id, name, watchLater, videos }`, and its `videos` are `{ yout
 newest-saved first. Names are trimmed and must be 1-50 characters on one line; "Watch later" is
 reserved, and names are compared ignoring case ("Math" and "math" are the same). Deleting a playlist
 doesn't touch the videos themselves, and a video an admin bans disappears from every playlist.
+
+Rate limits (`429`): loading the list, 600 a minute per IP; the four changes together, 600 a minute
+per IP and 120 per account. The Save menu reloads the list after each change, so only the changes
+count per account.
 
 ## Study notebook API
 
@@ -198,7 +244,10 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 |--------|-----------------------------------|------|------------------|
 | GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions?, source? }`. `400` for an invalid id, `404` if the video isn't in our database |
 | POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist, or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
-| GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you } }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `429` past 30 a minute per IP |
+| GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you }, hidden }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `hidden` is true when the caller turned "Show me on the leaderboard" off (always false for guests). `429` past 30 a minute per IP |
+| GET    | `/api/me/leaderboard-visibility`  | none | `200 { showOnLeaderboard }`, true unless you turned it off. `401` for guests |
+| PUT    | `/api/me/leaderboard-visibility`  | `{ showOnLeaderboard }` | `200 { showOnLeaderboard }`. Must be JSON `true` or `false` (`"false"`, `0` and `null` are a `400`). `401` for guests, `429` past 120 changes a minute per account (600 per IP) |
+| PUT    | `/api/me/quiz-reports/{youtubeId}` | `{ reason, details? }` | `200 { updated }`: reports the video's summary and quiz as wrong; `updated` is true when it replaced your earlier report (one per person and video). `reason` is `wrong_answer`, `confusing`, `not_about_video` or `other`; `details` is optional text, cleaned to one line, at most 200 characters (blank counts as none). `400` for anything else, `401` for guests, `404` if the video has no quiz, `429` past 20 reports an hour per account or 60 per IP |
 
 `status` is one of:
 
@@ -229,9 +278,16 @@ All of it was written by the LLM, so the frontend shows it as plain text only.
 - **Ranks** use standard competition ranking: equal points share a rank and the next one skips
   (1, 2, 2, 4), listed by username within a tie. Only people with points are ranked, and banned
   users are left out.
+- **Hiding from the board:** "Show me on the leaderboard" (Account page) is on by default. Turned
+  off, you're left out of everyone else's board the same way banned users are, so nobody else's
+  rank changes. You still see your own place: your own board ranks you as if you were shown (you
+  can even see yourself in the top 20), and `hidden` is true so the page can say only you see it.
 - **Banned videos:** banning a video deletes its quiz, but the points people already earned on it
   stay (they answered in good faith). Their answers are detached from the video, so if it's ever
   unbanned and gets a new quiz, those new questions can be answered again.
+- **Rewritten quizzes:** when an admin rewrites a reported quiz, the same happens: points stay,
+  the answers detach (and leave "Review what you missed"), and the new quiz can be answered and
+  scored once more.
 - The board shows usernames only, never emails, ids or IPs. Deleting an account deletes its scores.
 
 ## Missed questions API
@@ -292,16 +348,23 @@ Every `/api/admin/` endpoint answers `401` if not logged in and `403` if the use
 | GET    | `/api/admin/banned-videos`              | none              | `200 { videos }`, the 200 newest bans                                |
 | PUT    | `/api/admin/banned-videos/{youtubeId}`  | `{ reason }`      | `204`; removes it from the feed and everyone's liked lists for good  |
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
-| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent bans, unbans and topic removals, with the admin's IP. Removals by the AI review have no admin or IP |
+| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent admin actions (bans, unbans, topic removals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
 | GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is 1-500 (default 100); anything else is a `400` |
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, the 200 newest AI-added topics: `{ id, name, subject, addedBy, createdAt, picks }` |
 | DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
+| GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |
+| POST   | `/api/admin/quiz-reports/{youtubeId}/rewrite` | `{ reason }` | `204`; deletes the summary and quiz and its reports, so it's written again the next time someone opens the video. Points stay (see "How scoring works"). `404` if the video has no quiz |
+| DELETE | `/api/admin/quiz-reports/{youtubeId}`   | `{ reason }`      | `204`; clears the video's reports and keeps its quiz. `404` if it has none |
+| GET    | `/api/admin/readings`                   | `?q=topic`        | `200 { readings }`, up to 50 topics with a stored Quick read (or a hidden one) whose name matches, hidden first: `{ topicId, topic, subject, title, extract, url, fetchedAt, hidden, refreshRequested }`. `title`, `extract` and `url` are null when no article fits |
+| POST   | `/api/admin/readings/{topicId}/refresh` | none              | `204`; the reading is looked up again on `ReadingRefresher`'s next run (within about 10 minutes), never from the request. `404` if the topic has no stored reading yet |
+| PUT    | `/api/admin/readings/{topicId}/hidden`  | `{ reason }`      | `204`; the topic's Quick read isn't shown until it's unhidden, even after refreshes. `404` for an unknown topic |
+| DELETE | `/api/admin/readings/{topicId}/hidden`  | none              | `204`; shows it again. `404` if it wasn't hidden |
 
 A user in `users` is `{ id, username, email, createdAt, admin, bannedAt, banReason, signupIp,
 lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged in has no login
 IP), and they're never included in any non-admin response. A reason (1-200 characters, one line) is
-required for every ban. Banning a video works for any YouTube id, even one the feed hasn't fetched
+required for every ban, topic removal, quiz rewrite, report dismissal and Quick read hide. Banning a video works for any YouTube id, even one the feed hasn't fetched
 yet.
 
 There is no endpoint that makes someone an admin; see "Admin accounts" in the [README](../README.md#admin-accounts).

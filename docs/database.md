@@ -12,14 +12,14 @@ way as below. The comments in that file explain each constraint; this is the ove
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only | `UserRepository`, `AdminRepository` |
+| `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only and cleared after 90 days (see "IP addresses"). `show_on_leaderboard` (default true) is "Show me on the leaderboard" | `UserRepository`, `AdminRepository`, `LeaderboardRepository`, `IpRetention` |
 | `sessions` | Login sessions | Only the SHA-256 hash of the cookie token (`sessions_token_is_sha256`). Valid while `expires_at` is in the future and `last_seen_at` is within the idle timeout | `SessionRepository` |
 
 ### Topics and interests
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
+| `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. `reading_hidden` means an admin hid its Quick read. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
 | `user_interests` | Which topics each user follows | Guests' picks aren't stored | `TopicRepository`, `AiTopicRepository` |
 
 The seeded catalog is 23 subjects, 114 sub-subjects and the **Explore** subject (id 121), where a
@@ -41,7 +41,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban and topic removal | Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false | `AdminRepository`, `AiTopicRepository`, `UserRepository` |
+| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, and Quick read refresh, hide or unhide | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
 
 ### Watch history, playlists and the Study notebook
 
@@ -61,6 +61,21 @@ written out in the schema file so every database gets the same ones.
 | `quiz_attempts` | Signed-in users' first answers | `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `quiz_streaks` | Current streak per user | A `last_day` before yesterday means the streak has ended | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
+| `quiz_reports` | Users' reports that a summary or quiz is wrong | One per user and video (primary key), so reporting again replaces it. `reason` is one of four values, `details` is optional one-line text up to 200 characters. Foreign key to `video_study`, so a rewritten or banned quiz takes its reports with it; deleted with the user | `QuizReportRepository`, `AdminRepository` |
+
+**What deleting a quiz does.** Banning a video or rewriting its quiz from the admin page deletes the
+`video_study` row. Its `quiz_reports` and `missed_question_clears` are deleted with it (`ON DELETE
+CASCADE`). Its `quiz_attempts` stay, with their points, but `youtube_id` becomes null (`ON DELETE
+SET NULL`): the leaderboard still counts them, they leave "Review what you missed" (which joins
+`video_study`), and since nulls never clash in `quiz_attempts_one_per_question`, the new quiz can be
+answered and scored again.
+
+**Leaderboard speed with hidden users.** The leaderboard query is one statement that sums
+`quiz_attempts` (reading only `quiz_attempts_scores_idx` for "this week") and then joins `users`.
+Hidden users are filtered in that join (`show_on_leaderboard OR id = viewer`), after the sum, so it
+adds almost nothing. Measured on 2026-12-01 with `EXPLAIN ANALYZE` on 500,000 answers from 5,000
+users (1 in 10 hidden), medians of 9 runs: all time 30.3 ms before and 29.6 ms after, this week
+3.3 ms and 2.8 ms, with the same plan.
 
 ### AI topics
 
@@ -74,7 +89,10 @@ AI topics themselves live in `topics` (`source = 'ai'`).
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topic_readings` | The opening of each topic's Wikipedia article | One row per looked-up topic. `page_id`, `title` and `extract` are all set (found) or all null (no article fits, retried after 30 days). No URL is stored: the link is built from `page_id`. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. Deleted with the topic | `ReadingRepository` |
+| `topic_readings` | The opening of each topic's Wikipedia article | One row per looked-up topic. `page_id`, `title` and `extract` are all set (found) or all null (no article fits, retried after 30 days). No URL is stored: the link is built from `page_id`. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. `refresh_requested` is an admin's "Refresh": `ReadingRefresher` takes those first and clears it when it saves. Deleted with the topic | `ReadingRepository`, `AdminRepository` |
+
+An admin's "Hide" is `topics.reading_hidden`, not a column here, because this row is replaced by
+every refresh and deleted when a topic's `wikipedia_title` changes; the flag has to outlive both.
 
 `topics.wikipedia_title` sets the article by hand for seeded topics whose name finds the wrong
 one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
@@ -85,6 +103,17 @@ one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
 |---|---|---|---|
 | `learning_progress` | Planned / in progress / completed per notebook video | Foreign key to `saved_videos`, so it goes when the video leaves the notebook. `completed_at` is set exactly when completed, and a review can't come before completion | `LearningProgressRepository` |
 
+### Two-step verification
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `user_mfa` | Each user's authenticator app secret | One row per user. `secret_encrypted` is AES-256-GCM with `MFA_ENCRYPTION_KEY` (49 bytes: version, nonce, secret, tag; `user_mfa_secret_size`); the key is never in the database. `enabled_at` null means setup is waiting for its first code. `last_used_step` is the newest 30-second step a code was accepted for, so a code can't be used twice | `MfaRepository` |
+| `mfa_recovery_codes` | One-time recovery codes | Only an HMAC-SHA-256 of each code (`mfa_recovery_codes_hash_is_hmac`). `used_at` is set when one is used. Replaced as a set | `MfaRepository` |
+| `mfa_pending_logins` | Logins whose password was right, waiting for the code | Only the SHA-256 of the cookie token, 5 minutes, deleted when used, after 5 wrong codes (`failed_attempts`), on a password change or when two-step verification is turned off. Expired rows are cleaned up at logins | `MfaRepository` |
+
+Turning two-step verification off deletes the user's rows in all three tables. Changing the
+password keeps it on.
+
 Everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so deleting an account
 removes its data. The four places that only record who did something (`topics.created_by`,
 `banned_videos.banned_by`, `banned_topic_names.banned_by`, `admin_actions.admin_id`) are set to
@@ -94,6 +123,23 @@ which also blanks what the audit log kept about them: a ban or unban of that use
 `deleted account` instead of `username (#id)`, and a deleted admin's actions lose their IP. The
 last admin can't be deleted. Deleting by hand (`DELETE FROM users WHERE id = ...` in psql) does the
 cascades but not that cleanup.
+
+### IP addresses
+
+Three columns hold IP addresses: `users.signup_ip`, `users.last_login_ip` and `admin_actions.ip`.
+They're personal data, so they're kept for 90 days (`IpRetention.KEEP` in
+`privacy/IpRetention.java`) and then set to null. Each one is aged by its own time: the sign-up IP
+by `users.created_at`, the last-login IP by `users.last_login_at` (a new login writes a fresh IP
+and time) and an admin action's IP by `admin_actions.created_at`. The times and the rows stay, so
+the admin page still shows when someone signed up or last logged in, and the audit log keeps every
+action; a cleared IP shows as blank or "Unknown". An IP written exactly 90 days ago is cleared by
+the next day's run.
+
+The backend runs the cleanup at startup and then once a day on its own thread (`ip-retention`), so
+a laptop that was off catches up the next time it starts. A failed run is logged and tried again
+the next day. A new column that stores an IP needs a line in `IpRetention.clearOld` and a test in
+`IpRetentionTest`. The security log file also has IPs; it rotates by size instead (SECURITY.md,
+gap 19).
 
 ## Migrations
 

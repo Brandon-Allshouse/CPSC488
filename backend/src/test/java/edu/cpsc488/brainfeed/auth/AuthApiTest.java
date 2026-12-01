@@ -34,7 +34,7 @@ class AuthApiTest {
         // breach check off: tests shouldn't call Have I Been Pwned
         return new AuthController(new UserRepository(data),
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), https);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), https);
     }
 
     @BeforeEach
@@ -510,5 +510,5 @@ class AuthApiTest {
         assertEquals(409, taken.statusCode());
         assertTrue(server.json(taken).get("error").asText().contains("already taken"));
         assertEquals("otheruser,testuser", TestDatabase.text("SELECT string_agg(username, ',' ORDER BY username) FROM users"));
-    }    
+    }
 }

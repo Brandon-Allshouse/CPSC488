@@ -42,6 +42,8 @@ vi.mock('../api/admin', () => ({
   searchVideos: vi.fn().mockResolvedValue([]),
   fetchBannedVideos: vi.fn().mockResolvedValue([]),
   fetchAdminActions: vi.fn().mockResolvedValue([]),
+  fetchReportedQuizzes: vi.fn().mockResolvedValue([]),
+  searchReadings: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock('../api/history', () => ({
@@ -79,7 +81,10 @@ vi.mock('../api/leaderboard', () => ({
     weekStart: '2026-11-09T00:00:00Z',
     week: { top: [], you: null },
     allTime: { top: [], you: null },
+    hidden: false,
   }),
+  fetchLeaderboardVisibility: vi.fn().mockResolvedValue(true),
+  setLeaderboardVisibility: vi.fn(),
 }));
 
 // The sidebar has the same buttons as the Profile menu, so pick the menu's copy.
@@ -679,6 +684,27 @@ describe('FeedPage', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Request failed (502)');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Test video 1')).toBeTruthy();
+  });
+
+  it('keeps the videos already loaded when the next page is rate limited, and waits for Try again', async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false })
+      .mockRejectedValueOnce(new ApiError(429, 'Too many requests. Wait a minute and try again.'))
+      .mockResolvedValueOnce({ videos: [makeVideo(2)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed();
+    scrollToBottom();
+    await screen.findByText('Test video 1');
+    scrollToBottom();
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Too many requests. Wait a minute and try again.');
+    expect(screen.getByText('Test video 1')).toBeTruthy();
+    // scrolling again doesn't keep asking while the error shows
+    scrollToBottom();
+    await settle();
+    expect(fetchFeed).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Test video 2')).toBeTruthy();
   });
 
   it('shows the username and sign out action in the profile menu', () => {

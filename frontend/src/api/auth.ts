@@ -13,11 +13,35 @@ export interface User {
   admin: boolean;
 }
 
-/** Logs in. The backend sets the session cookie; this returns who logged in. */
-export async function login(email: string, password: string): Promise<User> {
-  const { user } = await request<{ user: User }>('/api/auth/login', {
+/**
+ * What a right password leads to: signed in, or (with two-step verification on) a code to enter
+ * next. In the second case there's no session yet, only a 5-minute HttpOnly cookie for the code step.
+ */
+export type LoginResult = { user: User } | { mfaRequired: true };
+
+/** Logs in. The backend sets the session cookie, or asks for a two-step code first. */
+export async function login(email: string, password: string): Promise<LoginResult> {
+  const data = await request<{ user?: User; mfaRequired?: boolean }>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
+  });
+  if (data.mfaRequired === true) {
+    return { mfaRequired: true };
+  }
+  if (!data.user) {
+    throw new ApiError(500, 'Something went wrong.');
+  }
+  return { user: data.user };
+}
+
+/**
+ * The second step of logging in: a 6-digit code from the authenticator app or a recovery code.
+ * Only works within 5 minutes of the right password, in the same browser.
+ */
+export async function verifyLoginCode(code: string): Promise<User> {
+  const { user } = await request<{ user: User }>('/api/auth/mfa', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
   });
   return user;
 }

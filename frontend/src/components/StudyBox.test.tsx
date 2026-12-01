@@ -54,6 +54,14 @@ describe('StudyBox', () => {
     expect(screen.getByText(/Written by AI/)).toBeTruthy();
   });
 
+  it('offers a small Report link only once there is something to report', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(ready);
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize and quiz me' }));
+    expect(await screen.findByRole('button', { name: 'Report' })).toBeTruthy();
+  });
+
   it('says the quiz came from the captions when the model read them', async () => {
     vi.mocked(fetchVideoStudy).mockResolvedValue({ ...ready, source: 'transcript' } as VideoStudy);
     render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);

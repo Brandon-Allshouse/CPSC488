@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.feed;
 
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestBodies;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
 import io.javalin.config.RoutesConfig;
@@ -46,6 +47,22 @@ public class FeedController {
     // that is a tampered request. It also keeps the URL well under any server's length limit.
     static final int MAX_GUEST_VOTES = 50;
 
+    // Per-minute request limits (see RequestLimit), worked out from what FeedPage sends. A fast
+    // scroller swipes about one video a second: 6 feed pages a minute, plus at most 20 "still
+    // finding videos" re-checks. A thumbs vote makes the feed re-read the pages already loaded when
+    // the user next reaches the bottom, which deep into a long session is a few dozen at once; the
+    // very worst case (100 pages loaded, a vote on every page) is about 600 a minute. Per IP the
+    // limits are high because a campus or a household can share one address; they still turn a
+    // flood into at most 20 feed queries a second. Topics, interests and the feedback lists load
+    // once per page view. Per account, 120 votes or interest saves a minute is two a second, faster
+    // than anyone taps.
+    static final int FEED_PER_IP_PER_MINUTE = 1_200;
+    public static final int READS_PER_IP_PER_MINUTE = 600;
+    public static final int WRITES_PER_IP_PER_MINUTE = 600;
+    public static final int WRITES_PER_USER_PER_MINUTE = 120;
+    public static final String SLOW_DOWN = "Too many requests. Wait a minute and try again.";
+    public static final String SLOW_DOWN_CHANGES = "You're making changes very fast. Wait a minute and try again.";
+
     record InterestsRequest(List<Integer> topicIds) {
     }
 
@@ -83,6 +100,10 @@ public class FeedController {
 
     private final MissingVideoFetcher fetcher;
     private final StudyPrefetcher prefetcher;
+    private final RequestLimit feedLimit = RequestLimit.perIp("feed_rate_limited", FEED_PER_IP_PER_MINUTE, SLOW_DOWN);
+    private final RequestLimit readLimit = RequestLimit.perIp("feed_reads_rate_limited", READS_PER_IP_PER_MINUTE, SLOW_DOWN);
+    private final RequestLimit writeLimit = RequestLimit.perIpAndUser("feed_writes_rate_limited",
+            WRITES_PER_IP_PER_MINUTE, WRITES_PER_USER_PER_MINUTE, SLOW_DOWN_CHANGES);
 
     /** Without summaries ahead of time, e.g. in tests that don't care about them. */
     public FeedController(TopicRepository topics, VideoRepository videos, AuthController auth,
@@ -110,17 +131,21 @@ public class FeedController {
         routes.get("/api/feed", this::handleFeed);
     }
 
+    // Every handler counts the request first, before the session lookup or any input check, so a
+    // flood of junk is limited too.
     private void handleTopics(Context ctx) {
+        readLimit.checkIp(ctx);
         ctx.json(Map.of("topics", topics.listAll()));
     }
 
     private void handleGetInterests(Context ctx) {
+        readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("topicIds", topics.findInterests(user.id())));
     }
 
     private void handlePutInterests(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         InterestsRequest req = RequestBodies.parse(ctx, InterestsRequest.class);
         Set<Integer> picked = checkTopicIds(req.topicIds(), knownTopicIds(req.topicIds()));
         topics.replaceInterests(user.id(), picked);
@@ -128,6 +153,7 @@ public class FeedController {
     }
 
     private void handleGetFeedback(Context ctx) {
+        readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of(
                 "likedVideos", videos.findFeedback(user.id(), "liked"),
@@ -135,7 +161,7 @@ public class FeedController {
     }
 
     private void handlePutFeedback(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = checkYoutubeId(ctx.pathParam("youtubeId"));
         FeedbackRequest request = RequestBodies.parse(ctx, FeedbackRequest.class);
         String feedback = checkFeedback(request.feedback());
@@ -146,7 +172,7 @@ public class FeedController {
     }
 
     private void handleDeleteFeedback(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = checkYoutubeId(ctx.pathParam("youtubeId"));
         videos.clearFeedback(user.id(), youtubeId);
         ctx.status(204);
@@ -157,6 +183,7 @@ public class FeedController {
      * Videos the viewer disliked are left out and their channels come up less (see VideoRepository.page).
      */
     private void handleFeed(Context ctx) {
+        feedLimit.checkIp(ctx);
         FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"));
         Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds()));
         FeedVotes votes = feedVotes(auth.currentUser(ctx).map(User::id).orElse(null),
@@ -278,6 +305,14 @@ public class FeedController {
 
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+    }
+
+    /** The signed-in user, with the request counted against both their IP and their account. */
+    private User requireWriter(Context ctx) {
+        String ipKey = writeLimit.checkIp(ctx);
+        User user = requireUser(ctx);
+        writeLimit.checkUser(ctx, ipKey, user.id());
+        return user;
     }
 
     /**

@@ -54,7 +54,10 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   Picking an answer sends it to the backend, which says whether it's right and why. Signed-in users
   see "+10 points" for a right first answer and their streak; guests see "Log in to earn points".
   "Retake" clears the answers (retakes are checked but never score again), and "See the
-  leaderboard" opens the leaderboard. Built in `StudyBox.tsx`.
+  leaderboard" opens the leaderboard. A small "Report" link under it opens a short form (what's
+  wrong, plus optional words up to 200 characters) for when the summary or quiz is wrong; it says
+  "Thanks for the report" (or that your earlier report was updated), and asks guests to log in.
+  Built in `StudyBox.tsx` and `ReportQuiz.tsx`.
 - **Your videos → Review** (signed in only): your missed quiz questions by topic. Pick an option
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
@@ -89,16 +92,42 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   note text, filters by videos with or without a note, and downloads all notes as a text file; the
   pencil opens a note (up to 2,000 characters, Ctrl+Enter saves, an unsaved draft asks before
   closing it, switching tabs or leaving the page). The progress rules are in [api.md](api.md#learning-progress).
-- **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
-  videos, AI-added topics, recent admin actions with a CSV download, and the security log.
+- **Admin** (Profile menu, admins only): overview numbers (with a line asking admins to turn on
+  two-step verification), user and video search with bans, banned
+  videos, AI-added topics, reported quizzes, Quick reads, recent admin actions with a CSV download,
+  and the security log. **Reported quizzes** lists videos by report count with the summary, every
+  question with its answer marked, the explanation, the reason counts and what reporters typed;
+  "Rewrite" (a new quiz is written the next time the video is opened; points stay) and "Dismiss"
+  (keeps the quiz, clears the reports) each ask for a reason first. **Quick reads** searches topics
+  by name and shows each one's Wikipedia article, when it was fetched and whether it's hidden;
+  "Refresh" has it looked up again within about 10 minutes, "Hide" (with a reason) stops showing it
+  until "Unhide", even across refreshes. All of it is shown as plain text.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
-  joined, and "Delete account". Deleting needs your password and a ticked "I understand" box; the
+  joined, "Show me on the leaderboard" (on by default, saved as soon as it's clicked;
+  `LeaderboardVisibilityCard.tsx`), "Change username", "Change password", "Two-step verification" (`TwoStepCard.tsx`) and
+  "Delete account". Changing the username or
+  password needs your current password; the new username shows in the header straight away, and a
+  new password signs you out on your other devices but keeps you signed in here
+  (`ChangeUsernameCard.tsx`, `ChangePasswordCard.tsx`). Deleting needs your password and a ticked "I understand" box; the
   button sends one request at a time. After it's done the app goes straight to the login page
   (the backend has already ended every session, so there's no logout call). A wrong password shows
   the backend's message and keeps you signed in. Built in `AccountPage.tsx`.
+- **Two-step verification** (Account page, `TwoStepCard.tsx`): "Set up" asks for the password,
+  then shows a QR code and the key as text for typing in by hand, then needs a 6-digit code from
+  the app to turn it on. The 10 recovery codes are shown once, with "Copy codes". When it's on,
+  the card shows how many recovery codes are left, and "New recovery codes" and "Turn off" both
+  need the password and a code (from the app or a recovery code). The QR code is drawn by
+  `QrCode.tsx` as SVG rectangles from the grid the backend sends (no QR package and no HTML
+  strings); `api/mfa.ts` refuses a grid that isn't a square of `0`s and `1`s.
+- **Logging in with two-step verification** (`LoginPage.tsx`): after the right password the page
+  asks for the 6-digit code (`autocomplete="one-time-code"`, numeric keyboard), or with "Lost your
+  phone? Use a recovery code", a recovery code. The password is cleared from the page at that
+  point. "Start over" goes back to the password form.
 - **Leaderboard:** the top 20 by quiz points, with a "This week" / "All time" toggle, your own
   rank, points, right answers and streak (even outside the top 20), and "Update leaderboard" to
-  reload. Guests see the board and a line asking them to log in. Built in `LeaderboardPage.tsx`.
+  reload. Guests see the board and a line asking them to log in. If you turned "Show me on the
+  leaderboard" off, you still see your place (and yourself in the top 20), with a line saying only
+  you can see it. Built in `LeaderboardPage.tsx`.
 - **Keyboard:** ↓ or J for the next video, ↑ or K for the previous one. The Profile menu closes with
   Escape or a click outside it. With "reduce motion" turned on in the OS, these and the other
   scroll jumps happen at once instead of gliding (`lib/motion.ts`).

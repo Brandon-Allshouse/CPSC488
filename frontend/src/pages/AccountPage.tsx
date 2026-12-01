@@ -4,6 +4,8 @@ import { deleteAccount } from '../api/auth';
 import type { User } from '../api/auth';
 import ChangePasswordCard from '@/components/ChangePasswordCard';
 import ChangeUsernameCard from '@/components/ChangeUsernameCard';
+import LeaderboardVisibilityCard from '@/components/LeaderboardVisibilityCard';
+import TwoStepCard from '@/components/TwoStepCard';
 import { ApiError } from '../api/client';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
@@ -20,7 +22,7 @@ interface Props extends PageNavigation {
   onUserUpdated?: (user: User) => void;
 }
 
-/** Account: who you're signed in as, and deleting the account for good. Signed-in users only. */
+/** Account: who you're signed in as, changing the username or password, and deleting the account. Signed-in users only. */
 export default function AccountPage({ onAccountDeleted, onUserUpdated, ...navigation }: Props) {
   const { user, onLogout } = navigation;
   const [password, setPassword] = useState('');
@@ -70,6 +72,8 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
 
           <ChangeUsernameCard user={user} onUserUpdated={onUserUpdated ?? (() => undefined)} onLogout={onLogout} />
           <ChangePasswordCard onLogout={onLogout} />
+          <LeaderboardVisibilityCard onLogout={onLogout} />
+          <TwoStepCard onLogout={onLogout} />
 
           <Card className="border-destructive/50">
             <CardHeader>

@@ -3,9 +3,12 @@ package edu.cpsc488.brainfeed;
 import edu.cpsc488.brainfeed.admin.AdminController;
 import edu.cpsc488.brainfeed.admin.AdminRepository;
 import edu.cpsc488.brainfeed.auth.AuthController;
+import edu.cpsc488.brainfeed.auth.Mfa;
+import edu.cpsc488.brainfeed.auth.MfaController;
 import edu.cpsc488.brainfeed.auth.PasswordHasher;
 import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SessionRepository;
+import edu.cpsc488.brainfeed.auth.TestMfa;
 import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import edu.cpsc488.brainfeed.export.ExportController;
@@ -27,6 +30,8 @@ import edu.cpsc488.brainfeed.saved.SavedVideoController;
 import edu.cpsc488.brainfeed.saved.SavedVideoRepository;
 import edu.cpsc488.brainfeed.saved.StudyNoteController;
 import edu.cpsc488.brainfeed.saved.StudyNoteRepository;
+import edu.cpsc488.brainfeed.study.QuizReportController;
+import edu.cpsc488.brainfeed.study.QuizReportRepository;
 import edu.cpsc488.brainfeed.topics.AiTopicRepository;
 import edu.cpsc488.brainfeed.topics.TopicFinder;
 import edu.cpsc488.brainfeed.topics.TopicFinderController;
@@ -72,7 +77,18 @@ class AccessControlTest {
             new String[]{"POST", "/api/me/learning-progress/video000001/review", null},
             new String[]{"GET", "/api/me/missed-questions", null},
             new String[]{"POST", "/api/me/missed-questions/video000001/answers", "{\"question\":0,\"choice\":1}"},
+            new String[]{"PUT", "/api/me/quiz-reports/video000001", "{\"reason\":\"other\"}"},
+            new String[]{"GET", "/api/me/leaderboard-visibility", null},
+            new String[]{"PUT", "/api/me/leaderboard-visibility", "{\"showOnLeaderboard\":false}"},
             new String[]{"DELETE", "/api/me/account", "{\"password\":\"quiet lemon river walk\"}"},
+            new String[]{"PUT", "/api/me/password",
+                    "{\"currentPassword\":\"quiet lemon river walk\",\"newPassword\":\"brave otter sings loudly\"}"},
+            new String[]{"PUT", "/api/me/username", "{\"username\":\"newname\",\"password\":\"quiet lemon river walk\"}"},
+            new String[]{"GET", "/api/me/mfa", null},
+            new String[]{"POST", "/api/me/mfa/setup", "{\"password\":\"quiet lemon river walk\"}"},
+            new String[]{"POST", "/api/me/mfa/enable", "{\"code\":\"123456\"}"},
+            new String[]{"POST", "/api/me/mfa/recovery-codes", "{\"password\":\"quiet lemon river walk\",\"code\":\"123456\"}"},
+            new String[]{"DELETE", "/api/me/mfa", "{\"password\":\"quiet lemon river walk\",\"code\":\"123456\"}"},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(
@@ -88,7 +104,14 @@ class AccessControlTest {
             new String[]{"GET", "/api/admin/security-log", null},
             new String[]{"GET", "/api/admin/actions/export", null},
             new String[]{"GET", "/api/admin/topics", null},
-            new String[]{"DELETE", "/api/admin/topics/1", "{\"reason\":\"x\"}"});
+            new String[]{"DELETE", "/api/admin/topics/1", "{\"reason\":\"x\"}"},
+            new String[]{"GET", "/api/admin/quiz-reports", null},
+            new String[]{"POST", "/api/admin/quiz-reports/video000001/rewrite", "{\"reason\":\"x\"}"},
+            new String[]{"DELETE", "/api/admin/quiz-reports/video000001", "{\"reason\":\"x\"}"},
+            new String[]{"GET", "/api/admin/readings", null},
+            new String[]{"POST", "/api/admin/readings/1/refresh", null},
+            new String[]{"PUT", "/api/admin/readings/1/hidden", "{\"reason\":\"x\"}"},
+            new String[]{"DELETE", "/api/admin/readings/1/hidden", null});
 
     ApiServer server;
 
@@ -96,13 +119,15 @@ class AccessControlTest {
     void setUp() {
         TestDatabase.reset();
         var data = TestDatabase.get();
+        Mfa mfa = TestMfa.service(data);
         AuthController auth = new AuthController(new UserRepository(data),
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), mfa, false);
         TopicRepository topics = new TopicRepository(data);
         VideoRepository videos = new VideoRepository(data);
         server = new ApiServer(routes -> {
             auth.register(routes);
+            new MfaController(auth, mfa).register(routes);
             new FeedController(topics, videos, auth, ids -> false).register(routes);
             new SavedVideoController(new SavedVideoRepository(data), auth).register(routes);
             new StudyNoteController(new StudyNoteRepository(data), auth).register(routes);
@@ -115,6 +140,7 @@ class AccessControlTest {
             AiTopicRepository aiTopics = new AiTopicRepository(data);
             new LeaderboardController(new LeaderboardRepository(data), auth).register(routes);
             new MissedQuestionController(new MissedQuestionRepository(data), auth).register(routes);
+            new QuizReportController(new QuizReportRepository(data), auth).register(routes);
             new TopicFinderController(new TopicFinder(aiTopics), new TopicReviewer(aiTopics, null, Runnable::run),
                     ids -> false, auth).register(routes);
         });
@@ -145,6 +171,7 @@ class AccessControlTest {
         }
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM users WHERE banned_at IS NOT NULL"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
     }
 
     @Test

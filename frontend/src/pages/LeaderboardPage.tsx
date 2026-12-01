@@ -100,13 +100,18 @@ export default function LeaderboardPage(navigation: PageNavigation) {
       )}
 
       {state.kind === 'ready' && (
-        <Board board={state.board[period]} period={period} signedIn={navigation.user !== null} />
+        <Board
+          board={state.board[period]}
+          period={period}
+          signedIn={navigation.user !== null}
+          hidden={state.board.hidden === true}
+        />
       )}
     </PageLayout>
   );
 }
 
-function Board({ board, period, signedIn }: { board: LeaderboardBoard; period: Period; signedIn: boolean }) {
+function Board({ board, period, signedIn, hidden }: { board: LeaderboardBoard; period: Period; signedIn: boolean; hidden: boolean }) {
   const you = board.you;
   const when = period === 'week' ? 'this week' : 'yet';
   return (
@@ -117,6 +122,11 @@ function Board({ board, period, signedIn }: { board: LeaderboardBoard; period: P
           <StatTile icon={<Star />} label="Points" value={you.points} />
           <StatTile icon={<Trophy />} label="Right answers" value={you.correct} />
           <StatTile icon={<Flame />} label="Day streak" value={you.streak} hint="days in a row with a right answer" />
+          {hidden && (
+            <p className="leaderboard-hidden text-sm text-muted-foreground sm:col-span-4">
+              You&apos;re hidden from the leaderboard, so only you can see your place. You can change this on your Account page.
+            </p>
+          )}
         </section>
       ) : (
         <Card role="region" aria-label="Your rank" className="leaderboard-guest px-5 py-4 text-sm">

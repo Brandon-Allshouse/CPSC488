@@ -70,7 +70,9 @@ docker compose exec frontend npm run audit:security                    # npm pac
 
 The Java scan needs a free `NVD_API_KEY` in `.env` (see `.env.example`) and fails on anything CVSS
 7 or higher. The first run downloads the vulnerability database and takes a while. Checked false
-positives go in `backend/dependency-check-suppressions.xml` with a reason and an expiry date.
+positives go in `backend/dependency-check-suppressions.xml` with a reason and an expiry date. CI
+also runs it weekly once the key is saved as a GitHub secret (see
+["The weekly vulnerability scan"](#the-weekly-vulnerability-scan)).
 
 ## Backend tests
 
@@ -126,5 +128,25 @@ makes `testuser@sru.edu`.
 | `frontend` | `npm ci`, `npm audit --audit-level=high`, `npm test`, `npm run build` on Node 24 |
 | `codeql` | CodeQL `security-extended` analysis for Java and TypeScript |
 
-The Java vulnerability scan (`-P security-scan`) isn't in CI; run it by hand. Dependabot opens
-weekly update PRs (see "Dependency updates" in the README), and CI runs on those too.
+Dependabot opens weekly update PRs (see "Dependency updates" in the README), and CI runs on those
+too.
+
+### The weekly vulnerability scan
+
+`.github/workflows/security-scan.yml` runs the Java scan (`mvn -B verify -P security-scan`, tests
+skipped) every Monday at 06:17 UTC, and whenever someone starts it from the repo's **Actions** tab
+(**Security scan**, then **Run workflow**). It fails on anything CVSS 7 or higher, like the scan run
+by hand; the failing run's log names each library and CVE. New CVEs are published against libraries
+we already use, which is why it runs on a schedule and not only on pushes.
+
+It needs the NVD API key as a repository secret. Without one the scan is skipped (the run passes
+with a note saying so), so it never fails on a fork or a fresh copy. To add it (repo admins only):
+
+1. Get a free key at https://nvd.nist.gov/developers/request-an-api-key (it arrives by email).
+2. On GitHub, open the repo's **Settings**, then **Secrets and variables**, then **Actions**.
+3. Click **New repository secret**, name it `NVD_API_KEY`, paste the key and save.
+4. On the **Actions** tab, run **Security scan** once to check it works. The first run downloads
+   the whole NVD database (often 15 minutes or more); the data is cached with the Maven files, so later
+   runs only download what changed since.
+
+Only the scan step gets the key, and the workflow's token can only read the repo.

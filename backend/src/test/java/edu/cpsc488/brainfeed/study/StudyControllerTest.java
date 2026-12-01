@@ -39,7 +39,7 @@ class StudyControllerTest {
         StudyGenerator generator = new StudyGenerator(repository, new StudyGeneratorTest.FakeLlm(),
                 id -> Optional.empty(), jobs::add, java.time.Clock.systemUTC(), StudyGeneratorTest.NO_SHUFFLE);
         // No database: guests never touch the user or session tables, and nothing is recorded for them.
-        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, false);
+        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, null, false);
         StudyController controller = new StudyController(generator, repository, auth, null);
         app = Javalin.create(config -> {
             config.jsonMapper(new JavalinJackson(mapper, false));

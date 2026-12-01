@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount } from '../api/auth';
+import { fetchLeaderboardVisibility } from '../api/leaderboard';
 import { ApiError } from '../api/client';
 import AccountPage from './AccountPage';
 
 vi.mock('../api/auth', () => ({ deleteAccount: vi.fn() }));
+// The leaderboard card loads its setting on its own; it's tested in LeaderboardVisibilityCard.test.tsx.
+vi.mock('../api/leaderboard', () => ({ fetchLeaderboardVisibility: vi.fn(), setLeaderboardVisibility: vi.fn() }));
+beforeEach(() => vi.mocked(fetchLeaderboardVisibility).mockResolvedValue(true));
+// The two-step card loads its status; TwoStepCard.test.tsx covers it.
+vi.mock('../api/mfa', () => ({ fetchMfaStatus: () => Promise.resolve({ enabled: false, recoveryCodesLeft: 0 }) }));
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
@@ -28,10 +34,17 @@ function deleteButton() {
 
 function fillIn(password = 'quiet lemon river walk', confirm = true) {
   fireEvent.change(screen.getByLabelText('Your password'), { target: { value: password } });
-  if (confirm) fireEvent.click(screen.getByRole('checkbox'));
+  if (confirm) fireEvent.click(screen.getByRole('checkbox', { name: /deleted for good/ }));
 }
 
 describe('AccountPage', () => {
+  it('has the leaderboard setting', async () => {
+    render(<AccountPage user={testUser} {...handlers} />);
+    const show = screen.getByRole('checkbox', { name: 'Show me on the leaderboard' }) as HTMLInputElement;
+    await waitFor(() => expect(show.disabled).toBe(false));
+    expect(show.checked).toBe(true);
+  });
+
   it('shows who is signed in, as plain text', () => {
     render(<AccountPage user={{ ...testUser, username: '<b>testuser</b>' }} {...handlers} />);
     expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy();
@@ -43,12 +56,18 @@ describe('AccountPage', () => {
     expect(document.querySelector('b')).toBeNull();
   });
 
+  it('has the two-step verification card', async () => {
+    render(<AccountPage user={testUser} {...handlers} />);
+    expect(screen.getByText('Two-step verification')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeTruthy();
+  });
+
   it('needs the password and the checkbox before it can delete', () => {
     render(<AccountPage user={testUser} {...handlers} />);
     expect(deleteButton().disabled).toBe(true);
     fillIn('quiet lemon river walk', false);
     expect(deleteButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /deleted for good/ }));
     expect(deleteButton().disabled).toBe(false);
     expect(screen.getByLabelText('Your password').getAttribute('type')).toBe('password');
   });

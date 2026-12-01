@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fetchTopics } from '../api/feed';
+import { ApiError } from '../api/client';
 import { addTopic } from '../api/topics';
 import InterestsPage, { subjectSections, topicsUnder } from './InterestsPage';
 
@@ -198,6 +199,12 @@ describe('InterestsPage', () => {
     vi.mocked(fetchTopics).mockRejectedValue(new Error('down'));
     render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load topics');
+  });
+
+  it('says to wait instead of refreshing when the topics are rate limited', async () => {
+    vi.mocked(fetchTopics).mockRejectedValue(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
+    render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
+    expect((await screen.findByRole('alert')).textContent).toBe('Too many requests. Wait a minute and try again.');
   });
 
   it('only shows cancel when there is something to go back to', async () => {

@@ -40,7 +40,7 @@ class StudyPrefetchApiTest {
         llm = new StudyGeneratorTest.FakeLlm();
         StudyGenerator generator = new StudyGenerator(repository, llm, id -> Optional.empty(), jobs::add);
         // guests can load the feed, so no user or session tables are needed
-        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, false);
+        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, null, false);
         FeedController feed = new FeedController(new TopicRepository(data), new VideoRepository(data), auth,
                 topicIds -> false, generator::prefetch);
         server = new ApiServer(feed::register);
@@ -110,7 +110,7 @@ class StudyPrefetchApiTest {
     void theFeedStillLoadsWhenPrefetchingFails() {
         server.close();
         var data = TestDatabase.get();
-        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, false);
+        AuthController auth = new AuthController(null, null, new PasswordHasher(new byte[32], 2), null, null, false);
         FeedController feed = new FeedController(new TopicRepository(data), new VideoRepository(data), auth,
                 topicIds -> false, (ids, ip) -> {
                     throw new RuntimeException("database is down");

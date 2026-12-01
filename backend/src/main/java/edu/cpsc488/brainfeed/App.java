@@ -10,6 +10,9 @@ import edu.cpsc488.brainfeed.admin.AdminController;
 import edu.cpsc488.brainfeed.admin.AdminRepository;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.BreachedPasswordChecker;
+import edu.cpsc488.brainfeed.auth.Mfa;
+import edu.cpsc488.brainfeed.auth.MfaController;
+import edu.cpsc488.brainfeed.auth.MfaRepository;
 import edu.cpsc488.brainfeed.auth.PasswordHasher;
 import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
@@ -40,11 +43,14 @@ import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
 import edu.cpsc488.brainfeed.llm.Llm;
 import edu.cpsc488.brainfeed.llm.OllamaClient;
+import edu.cpsc488.brainfeed.privacy.IpRetention;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
 import edu.cpsc488.brainfeed.progress.QuizAttemptRepository;
 import edu.cpsc488.brainfeed.review.MissedQuestionController;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
+import edu.cpsc488.brainfeed.study.QuizReportController;
+import edu.cpsc488.brainfeed.study.QuizReportRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
 import edu.cpsc488.brainfeed.study.StudyGenerator;
 import edu.cpsc488.brainfeed.study.StudyRepository;
@@ -108,6 +114,8 @@ public class App {
         // rather than letting the app quietly run with a password that's published on GitHub.
         String dbPassword = settings.require("DB_PASSWORD");
         byte[] pepper = decodePepper(settings.require("PASSWORD_PEPPER"));
+        // Encrypts authenticator app secrets in the database (two-step verification).
+        byte[] mfaKey = decodeMfaKey(settings.require("MFA_ENCRYPTION_KEY"));
         boolean secureCookies = Boolean.parseBoolean(settings.get("COOKIE_SECURE", "false"));
         boolean breachCheck = Boolean.parseBoolean(settings.get("PASSWORD_BREACH_CHECK", "true"));
         // Where the frontend is served from, exactly as it appears in the browser's address bar
@@ -137,7 +145,9 @@ public class App {
         PasswordHasher hasher = new PasswordHasher(pepper, 4);
         // Turning the breach check off (PASSWORD_BREACH_CHECK=false) is for working offline only.
         PasswordPolicy policy = new PasswordPolicy(breachCheck ? new BreachedPasswordChecker() : password -> false);
-        AuthController auth = new AuthController(users, sessions, hasher, policy, secureCookies);
+        Mfa mfa = new Mfa(new MfaRepository(dataSource), mfaKey, pepper);
+        AuthController auth = new AuthController(users, sessions, hasher, policy, mfa, secureCookies);
+        MfaController mfaController = new MfaController(auth, mfa);
 
         TopicRepository topics = new TopicRepository(dataSource);
         VideoRepository videos = new VideoRepository(dataSource);
@@ -174,6 +184,8 @@ public class App {
         // The repository is a thin wrapper over the pool, so the answer checks get their own copy.
         StudyController study = new StudyController(studyGenerator,
                 new StudyRepository(dataSource), auth, new QuizAttemptRepository(dataSource));
+        // Signed-in users can flag a wrong summary or quiz; admins act on it from the admin page.
+        QuizReportController quizReports = new QuizReportController(new QuizReportRepository(dataSource), auth);
         LeaderboardController leaderboard = new LeaderboardController(new LeaderboardRepository(dataSource), auth);
         // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
         MissedQuestionController missedQuestions = new MissedQuestionController(
@@ -212,6 +224,16 @@ public class App {
             readingWorker.scheduleWithFixedDelay(readingRefresher, 0, 10, TimeUnit.MINUTES);
         }
 
+        // Stored IP addresses are cleared after 90 days (IpRetention.KEEP): once at startup, which
+        // catches up on days the app was off, then daily. It's a few quick UPDATEs, but it gets a
+        // thread of its own so a slow Wikipedia or YouTube run can't hold it up.
+        ScheduledExecutorService retentionWorker = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "ip-retention");
+            thread.setDaemon(true);
+            return thread;
+        });
+        retentionWorker.scheduleWithFixedDelay(new IpRetention(dataSource), 0, 1, TimeUnit.DAYS);
+
         Javalin app = Javalin.create(config -> {
             configure(config, secureCookies, allowedOrigins);
             // ctx.ip() everywhere (rate limits, security log, admin page) gives the real client.
@@ -220,6 +242,7 @@ public class App {
 
             config.routes.get("/api/health", ctx -> ctx.json(Map.of("status", "ok")));
             auth.register(config.routes);
+            mfaController.register(config.routes);
             feed.register(config.routes);
             savedVideoController.register(config.routes);
             studyNotes.register(config.routes);
@@ -229,6 +252,7 @@ public class App {
             history.register(config.routes);
             playlists.register(config.routes);
             study.register(config.routes);
+            quizReports.register(config.routes);
             leaderboard.register(config.routes);
             missedQuestions.register(config.routes);
             topicFinder.register(config.routes);
@@ -239,6 +263,7 @@ public class App {
             scheduler.shutdownNow();
             reviewWorker.shutdownNow();
             readingWorker.shutdownNow();
+            retentionWorker.shutdownNow();
             app.stop();
             dataSource.close();
         }));
@@ -417,6 +442,24 @@ public class App {
         }
         if (bytes.length < 32) {
             throw new IllegalStateException("PASSWORD_PEPPER must be at least 32 bytes." + howTo);
+        }
+        return bytes;
+    }
+
+    /**
+     * Decodes MFA_ENCRYPTION_KEY. Exactly 32 bytes, since it's an AES-256 key: anything else is a
+     * copy-paste mistake, and a shorter key would quietly mean weaker encryption.
+     */
+    static byte[] decodeMfaKey(String value) {
+        String howTo = " See \"Create your .env file\" in the README for how to generate one.";
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(value.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("MFA_ENCRYPTION_KEY must be base64." + howTo);
+        }
+        if (bytes.length != 32) {
+            throw new IllegalStateException("MFA_ENCRYPTION_KEY must be exactly 32 bytes." + howTo);
         }
         return bytes;
     }

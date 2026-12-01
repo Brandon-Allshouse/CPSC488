@@ -16,7 +16,8 @@ import java.util.Optional;
 
 /**
  * Endpoints behind the admin page: ban and unban users and videos, search for them, remove
- * AI-added topics, and read the admin action log and the security log. The request and response
+ * AI-added topics, handle reported quizzes, refresh or hide Quick reads, and read the admin
+ * action log and the security log. The request and response
  * shapes are in the README's "Admin API" table.
  *
  * <p>Every route under /api/admin/ goes through {@link #requireAdmin} first, including any added
@@ -67,6 +68,13 @@ public class AdminController {
         routes.get("/api/admin/security-log", this::handleSecurityLog);
         routes.get("/api/admin/topics", this::handleAiTopics);
         routes.delete("/api/admin/topics/{id}", this::handleRemoveTopic);
+        routes.get("/api/admin/quiz-reports", this::handleQuizReports);
+        routes.post("/api/admin/quiz-reports/{youtubeId}/rewrite", this::handleRewriteQuiz);
+        routes.delete("/api/admin/quiz-reports/{youtubeId}", this::handleDismissQuizReports);
+        routes.get("/api/admin/readings", this::handleReadings);
+        routes.post("/api/admin/readings/{topicId}/refresh", this::handleRefreshReading);
+        routes.put("/api/admin/readings/{topicId}/hidden", this::handleHideReading);
+        routes.delete("/api/admin/readings/{topicId}/hidden", this::handleUnhideReading);
     }
 
     /** 401 if not logged in, 403 if logged in but not an admin. Failed attempts are logged. */
@@ -179,6 +187,82 @@ public class AdminController {
             throw ApiException.notFound("No AI-added topic with that id. Seeded topics can't be removed here.");
         }
         SecurityLog.success("admin_remove_topic", ctx, admin.id(), "target=" + topicId);
+        ctx.status(204);
+    }
+
+    /** GET /api/admin/quiz-reports: reported quizzes, most reported first, with their answers. */
+    private void handleQuizReports(Context ctx) {
+        admin(ctx);
+        ctx.json(Map.of("quizzes", admins.quizReports(SEARCH_LIMIT)));
+    }
+
+    /**
+     * POST /api/admin/quiz-reports/{youtubeId}/rewrite with { reason }: deletes the summary and quiz
+     * (and so its reports), so it's written again the next time someone opens the video. Points
+     * already earned stay (see AdminRepository.rewriteQuiz).
+     */
+    private void handleRewriteQuiz(Context ctx) {
+        User admin = admin(ctx);
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
+        String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
+        if (!admins.rewriteQuiz(admin.id(), ctx.ip(), youtubeId, reason)) {
+            throw ApiException.notFound("That video has no quiz.");
+        }
+        SecurityLog.success("admin_rewrite_quiz", ctx, admin.id(), "target=" + youtubeId);
+        ctx.status(204);
+    }
+
+    /** DELETE /api/admin/quiz-reports/{youtubeId} with { reason }: clears the reports, keeps the quiz. */
+    private void handleDismissQuizReports(Context ctx) {
+        User admin = admin(ctx);
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
+        String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
+        if (!admins.dismissQuizReports(admin.id(), ctx.ip(), youtubeId, reason)) {
+            throw ApiException.notFound("That video has no reports.");
+        }
+        SecurityLog.success("admin_dismiss_quiz_reports", ctx, admin.id(), "target=" + youtubeId);
+        ctx.status(204);
+    }
+
+    /** GET /api/admin/readings?q=name: topics with a Quick read (or a hidden one), by topic name. */
+    private void handleReadings(Context ctx) {
+        admin(ctx);
+        ctx.json(Map.of("readings", admins.readings(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
+    }
+
+    /**
+     * POST /api/admin/readings/{topicId}/refresh: ReadingRefresher looks it up again on its next run.
+     * Never fetched from here, so this can't be used to send Wikipedia a flood of requests.
+     */
+    private void handleRefreshReading(Context ctx) {
+        User admin = admin(ctx);
+        int topicId = parseTopicId(ctx.pathParam("topicId"));
+        if (!admins.refreshReading(admin.id(), ctx.ip(), topicId)) {
+            throw ApiException.notFound("That topic has no Quick read yet. It will be looked up on its own.");
+        }
+        SecurityLog.success("admin_refresh_reading", ctx, admin.id(), "target=" + topicId);
+        ctx.status(204);
+    }
+
+    /** PUT /api/admin/readings/{topicId}/hidden with { reason }: stops showing it until unhidden. */
+    private void handleHideReading(Context ctx) {
+        User admin = admin(ctx);
+        int topicId = parseTopicId(ctx.pathParam("topicId"));
+        String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
+        if (!admins.hideReading(admin.id(), ctx.ip(), topicId, reason)) {
+            throw ApiException.notFound("Topic not found.");
+        }
+        SecurityLog.success("admin_hide_reading", ctx, admin.id(), "target=" + topicId);
+        ctx.status(204);
+    }
+
+    private void handleUnhideReading(Context ctx) {
+        User admin = admin(ctx);
+        int topicId = parseTopicId(ctx.pathParam("topicId"));
+        if (!admins.unhideReading(admin.id(), ctx.ip(), topicId)) {
+            throw ApiException.notFound("That Quick read isn't hidden.");
+        }
+        SecurityLog.success("admin_unhide_reading", ctx, admin.id(), "target=" + topicId);
         ctx.status(204);
     }
 

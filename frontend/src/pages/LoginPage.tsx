@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { login, register, type User } from '../api/auth';
+import { login, register, verifyLoginCode, type User } from '../api/auth';
 import { CircleAlert } from 'lucide-react';
 import AuthLayout from '@/components/layout/AuthLayout';
 import ProductPitch from '@/components/ProductPitch';
@@ -34,6 +34,10 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // After a right password on an account with two-step verification: the code step.
+  const [codeStep, setCodeStep] = useState(false);
+  const [code, setCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
 
   const isRegister = mode === 'register';
 
@@ -66,15 +70,117 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
 
     setSubmitting(true);
     try {
-      const user = isRegister
-        ? await register(email, username, password)
-        : await login(email, password);
-      onAuthenticated(user);
+      if (isRegister) {
+        onAuthenticated(await register(email, username, password));
+        return;
+      }
+      const result = await login(email, password);
+      if ('user' in result) {
+        onAuthenticated(result.user);
+        return;
+      }
+      // The password was right; the backend now wants a code. The password isn't needed again.
+      setPassword('');
+      setShowPassword(false);
+      setCode('');
+      setUseRecoveryCode(false);
+      setCodeStep(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleCode(e: FormEvent) {
+    e.preventDefault();
+    if (submitting) return;
+    const typed = code.replace(/\s/g, '');
+    const problem = useRecoveryCode
+      ? (typed ? null : 'Enter one of your recovery codes.')
+      : (/^\d{6}$/.test(typed) ? null : 'Enter the 6-digit code from your app.');
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      onAuthenticated(await verifyLoginCode(typed));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setCode('');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function startOver() {
+    setCodeStep(false);
+    setCode('');
+    setError(null);
+  }
+
+  if (codeStep) {
+    return (
+      <AuthLayout
+        name="login"
+        aside={<ProductPitch />}
+        title="Two-step verification"
+        description={
+          useRecoveryCode
+            ? 'Enter one of the recovery codes you saved. Each one works once.'
+            : 'Enter the 6-digit code from your authenticator app.'
+        }
+      >
+        <form id="code-form" className="flex flex-col gap-4" onSubmit={handleCode} noValidate>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="login-code">{useRecoveryCode ? 'Recovery code' : 'Code'}</Label>
+            <Input
+              // a fresh input when switching, so the keyboard type and autofill hints update
+              key={useRecoveryCode ? 'recovery' : 'app'}
+              id="login-code"
+              type="text"
+              autoComplete="one-time-code"
+              inputMode={useRecoveryCode ? 'text' : 'numeric'}
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={useRecoveryCode ? 64 : 7}
+              placeholder={useRecoveryCode ? 'abcd-efgh-ijkl-mnop-qrst-uvwx' : '123456'}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              required
+              autoFocus
+            />
+          </div>
+
+          {error && (
+            <Alert variant="destructive" role="alert">
+              <CircleAlert aria-hidden="true" />
+              {error}
+            </Alert>
+          )}
+
+          <Button type="submit" size="lg" disabled={submitting}>
+            {submitting ? 'Please wait…' : 'Verify'}
+          </Button>
+        </form>
+
+        <Button
+          variant="link"
+          onClick={() => {
+            setUseRecoveryCode((r) => !r);
+            setCode('');
+            setError(null);
+          }}
+        >
+          {useRecoveryCode ? 'Use the code from your app' : 'Lost your phone? Use a recovery code'}
+        </Button>
+        <Button variant="outline" onClick={startOver}>
+          Start over
+        </Button>
+      </AuthLayout>
+    );
   }
 
   return (

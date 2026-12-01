@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.reading;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.feed.FeedController;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
@@ -26,6 +27,10 @@ public class ReadingController {
     }
 
     private final ReadingRepository readings;
+    // The feed asks once per visit, so this is the same generous per-IP number as its other reads
+    // (see FeedController); it only stops a flood. Counted before the query is even parsed.
+    private final RequestLimit limit = RequestLimit.perIp("readings_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
     public ReadingController(ReadingRepository readings) {
         this.readings = readings;
@@ -36,6 +41,7 @@ public class ReadingController {
     }
 
     private void handleReadings(Context ctx) {
+        limit.checkIp(ctx);
         ReadingsQuery query = parseQuery(ctx.queryParam("topics"), ctx.queryParam("seed"));
         ctx.json(new ReadingsResponse(readings.forTopics(query.topicIds(), query.seed(), MAX_READINGS)));
     }

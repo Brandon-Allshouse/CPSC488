@@ -47,7 +47,17 @@ export interface BannedVideo {
 export interface AdminAction {
   id: number;
   admin: string | null;
-  action: 'ban_user' | 'unban_user' | 'ban_video' | 'unban_video' | 'remove_topic';
+  action:
+    | 'ban_user'
+    | 'unban_user'
+    | 'ban_video'
+    | 'unban_video'
+    | 'remove_topic'
+    | 'rewrite_quiz'
+    | 'dismiss_quiz_reports'
+    | 'refresh_reading'
+    | 'hide_reading'
+    | 'unhide_reading';
   target: string;
   reason: string | null;
   // where the admin did it from
@@ -161,4 +171,80 @@ export async function fetchAiTopics(): Promise<AiTopic[]> {
 /** Removes an AI-added topic (and its topics, if it's a subject) and blocks the name. */
 export async function removeAiTopic(topicId: number, reason: string): Promise<void> {
   await request<void>(`/api/admin/topics/${topicId}`, { method: 'DELETE', body: JSON.stringify({ reason }) });
+}
+
+// A video whose AI summary or quiz users reported (GET /api/admin/quiz-reports), most reported
+// first. Unlike the public study endpoint, the questions include the answer and explanation, so
+// admins can judge them. summary, questions and details were written by the LLM or by users:
+// show them as plain text only.
+export interface ReportedQuiz {
+  youtubeId: string;
+  title: string;
+  reports: number;
+  lastReportedAt: string;
+  reasons: { wrongAnswer: number; confusing: number; notAboutVideo: number; other: number };
+  /** The newest few things reporters typed, newest first. */
+  details: string[];
+  summary: string;
+  questions: { question: string; options: string[]; answerIndex: number; explanation: string }[];
+  source: 'transcript' | 'description' | null;
+  writtenAt: string;
+}
+
+// A topic's Quick read as admins see it (GET /api/admin/readings). title, extract and url are null
+// when no article fits the topic; fetchedAt is null for a hidden topic never looked up. The text is
+// from Wikipedia: plain text only.
+export interface AdminReading {
+  topicId: number;
+  topic: string;
+  /** null for a subject */
+  subject: string | null;
+  title: string | null;
+  extract: string | null;
+  url: string | null;
+  fetchedAt: string | null;
+  hidden: boolean;
+  /** waiting for ReadingRefresher's next run */
+  refreshRequested: boolean;
+}
+
+export async function fetchReportedQuizzes(): Promise<ReportedQuiz[]> {
+  const { quizzes } = await request<{ quizzes: ReportedQuiz[] }>('/api/admin/quiz-reports');
+  return quizzes;
+}
+
+/** Deletes the summary and quiz (and its reports); it's written again the next time it's opened. */
+export async function rewriteQuiz(youtubeId: string, reason: string): Promise<void> {
+  await request<void>(`/api/admin/quiz-reports/${encodeURIComponent(youtubeId)}/rewrite`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Clears the reports and keeps the quiz. */
+export async function dismissQuizReports(youtubeId: string, reason: string): Promise<void> {
+  await request<void>(`/api/admin/quiz-reports/${encodeURIComponent(youtubeId)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function searchReadings(search: string): Promise<AdminReading[]> {
+  const { readings } = await request<{ readings: AdminReading[] }>(
+    `/api/admin/readings?${new URLSearchParams({ q: search })}`,
+  );
+  return readings;
+}
+
+/** Has the reading looked up again on the refresher's next run (within about 10 minutes). */
+export async function refreshReading(topicId: number): Promise<void> {
+  await request<void>(`/api/admin/readings/${topicId}/refresh`, { method: 'POST' });
+}
+
+export async function hideReading(topicId: number, reason: string): Promise<void> {
+  await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'PUT', body: JSON.stringify({ reason }) });
+}
+
+export async function unhideReading(topicId: number): Promise<void> {
+  await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'DELETE' });
 }

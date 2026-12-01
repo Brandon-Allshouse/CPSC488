@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   banUser,
   banVideo,
+  dismissQuizReports,
   downloadAuditLog,
+  fetchReportedQuizzes,
+  hideReading,
+  refreshReading,
+  rewriteQuiz,
+  searchReadings,
+  unhideReading,
   fetchAdminActions,
   fetchAdminStats,
   fetchAiTopics,
@@ -90,6 +97,40 @@ describe('admin api', () => {
     expect(removeMock.mock.calls[0][0]).toBe('/api/admin/topics/121');
     expect(removeMock.mock.calls[0][1].method).toBe('DELETE');
     expect(JSON.parse(removeMock.mock.calls[0][1].body)).toEqual({ reason: 'Not educational' });
+  });
+
+  it('lists reported quizzes, and rewrites or dismisses one with a reason', async () => {
+    const listMock = fakeFetch({ quizzes: [] });
+    expect(await fetchReportedQuizzes()).toEqual([]);
+    expect(listMock.mock.calls[0][0]).toBe('/api/admin/quiz-reports');
+
+    const fetchMock = fakeFetch(null, 204);
+    await rewriteQuiz('dQw4w9WgXcQ', 'Answer key is wrong');
+    await dismissQuizReports('../users/1', 'Checked, it is right');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/quiz-reports/dQw4w9WgXcQ/rewrite');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ reason: 'Answer key is wrong' });
+    // encoded, so an odd id can't reach another route
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/quiz-reports/..%2Fusers%2F1');
+    expect(fetchMock.mock.calls[1][1].method).toBe('DELETE');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Checked, it is right' });
+  });
+
+  it('searches Quick reads, and refreshes, hides and unhides one', async () => {
+    const listMock = fakeFetch({ readings: [] });
+    expect(await searchReadings('alg&x=1')).toEqual([]);
+    expect(listMock.mock.calls[0][0]).toBe('/api/admin/readings?q=alg%26x%3D1');
+
+    const fetchMock = fakeFetch(null, 204);
+    await refreshReading(25);
+    await hideReading(25, 'Vandalized');
+    await unhideReading(25);
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1].method])).toEqual([
+      ['/api/admin/readings/25/refresh', 'POST'],
+      ['/api/admin/readings/25/hidden', 'PUT'],
+      ['/api/admin/readings/25/hidden', 'DELETE'],
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Vandalized' });
   });
 
   it('reads the security log, 100 events unless asked for another number', async () => {

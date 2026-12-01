@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount, fetchCurrentUser, logout } from './api/auth';
+import { ApiError } from './api/client';
 import {
   fetchFeed,
   fetchMyInterests,
@@ -94,6 +95,21 @@ describe('App', () => {
     expect(saveMyInterests).toHaveBeenCalledWith([2]);
   });
 
+  it('says why the picker is empty when saved interests fail to load', async () => {
+    vi.mocked(fetchCurrentUser).mockResolvedValue(testUser);
+    vi.mocked(fetchMyInterests).mockRejectedValue(new ApiError(500, 'Something went wrong on our end.'));
+    render(<App />);
+    expect(await screen.findByText(/Couldn't load your saved interests/)).toBeTruthy();
+  });
+
+  it('says to wait, not to pick again, when loading saved interests is rate limited', async () => {
+    vi.mocked(fetchCurrentUser).mockResolvedValue(testUser);
+    vi.mocked(fetchMyInterests).mockRejectedValue(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
+    render(<App />);
+    expect(await screen.findByText(/Wait a minute, then refresh the page/)).toBeTruthy();
+    expect(screen.queryByText(/Pick them again/)).toBeNull();
+  });
+
   it('lets a guest pick interests without saving them to the server', async () => {
     vi.mocked(fetchCurrentUser).mockResolvedValue(null);
     render(<App />);
@@ -136,7 +152,7 @@ describe('App', () => {
     fireEvent.click(await screen.findByText('Profile'));
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Account' }));
     fireEvent.change(await screen.findByLabelText('Your password'), { target: { value: 'quiet lemon river walk' } });
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: /deleted for good/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
 
     expect(await screen.findByText('Welcome back')).toBeTruthy();

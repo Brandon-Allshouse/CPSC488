@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, OFFLINE_MESSAGE, request } from './client';
+import { ApiError, OFFLINE_MESSAGE, RATE_LIMITED_MESSAGE, request } from './client';
 
 // replaces the browser's fetch with one that always returns `response`
 function fakeFetch(response: Response) {
@@ -55,6 +55,20 @@ describe('request', () => {
     fakeFetch(new Response('<html>Bad Gateway</html>', { status: 502 }));
     const error = await request<never>('/api/feed').catch((e: ApiError) => e);
     expect(error.message).toBe('Request failed (502)');
+  });
+
+  it("shows the backend's own message for a rate limit", async () => {
+    fakeFetch(json({ error: "You're making changes very fast. Wait a minute and try again." }, 429));
+    const error = await request<never>('/api/me/interests', { method: 'PUT', body: '{}' }).catch((e: ApiError) => e);
+    expect(error.status).toBe(429);
+    expect(error.message).toBe("You're making changes very fast. Wait a minute and try again.");
+  });
+
+  it('says to wait a minute when a 429 comes without one of our messages', async () => {
+    fakeFetch(new Response('Too Many Requests', { status: 429 }));
+    const error = await request<never>('/api/feed').catch((e: ApiError) => e);
+    expect(error.status).toBe(429);
+    expect(error.message).toBe(RATE_LIMITED_MESSAGE);
   });
 
   it('shows a plain message instead of "Failed to fetch" when the server cannot be reached', async () => {

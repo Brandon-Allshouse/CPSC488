@@ -214,4 +214,37 @@ class ReadingRepositoryTest {
         // paragraph breaks are fine
         TestDatabase.exec("INSERT INTO topic_readings (topic_id, page_id, title, extract) VALUES (?, 1, 'Math', ?)", math, "one\n\ntwo");
     }
+
+    @Test
+    void anAdminsRefreshRequestComesFirstAndSavingClearsIt() {
+        readings.save(math, article(1, "Mathematics"));
+        // fresh, so not due
+        assertFalse(dueIds(1000).contains(math));
+        TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?", math);
+        // ahead even of topics never looked up
+        assertEquals(List.of(math), dueIds(1));
+
+        readings.save(math, article(1, "Mathematics"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested"));
+        assertFalse(dueIds(1000).contains(math));
+    }
+
+    @Test
+    void aHiddenReadingIsLeftOutAndStaysHiddenAfterARefresh() {
+        readings.save(math, article(1, "Mathematics"));
+        readings.save(algebra, article(2, "Algebra"));
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", math);
+        assertEquals(List.of(algebra), readings.forTopics(Set.of(math), 1, 30).stream()
+                .map(ReadingRepository.Reading::topicId).toList());
+
+        // the refresher still updates it (so an admin can check the new copy), but it stays hidden
+        TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?", math);
+        assertTrue(dueIds(1000).contains(math));
+        readings.save(math, article(1, "Mathematics"));
+        assertEquals(List.of(algebra), readings.forTopics(Set.of(math), 1, 30).stream()
+                .map(ReadingRepository.Reading::topicId).toList());
+
+        TestDatabase.exec("UPDATE topics SET reading_hidden = false WHERE id = ?", math);
+        assertEquals(2, readings.forTopics(Set.of(math), 1, 30).size());
+    }
 }

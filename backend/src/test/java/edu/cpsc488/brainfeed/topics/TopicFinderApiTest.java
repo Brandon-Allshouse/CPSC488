@@ -6,6 +6,7 @@ import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.PasswordHasher;
 import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SessionRepository;
+import edu.cpsc488.brainfeed.auth.TestMfa;
 import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.AfterEach;
@@ -41,7 +42,7 @@ class TopicFinderApiTest {
         var data = TestDatabase.get();
         AuthController auth = new AuthController(new UserRepository(data),
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         AiTopicRepository repository = new AiTopicRepository(data);
         // Reviews would run on the request thread with Runnable::run; a no-op keeps them out of the way.
         TopicReviewer reviewer = new TopicReviewer(repository, llm, task -> { });

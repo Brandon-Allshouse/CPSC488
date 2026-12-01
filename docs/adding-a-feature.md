@@ -36,6 +36,11 @@ this order, since each layer builds on the one below.
       `RequestBodies.parse` into a record, so unknown fields are a 400.
 - [ ] Throw `ApiException` for expected errors (`badRequest`, `notFound`, `conflict`). Use the same
       404 for "someone else's" and "doesn't exist".
+- [ ] Give the endpoint a rate limit: a `RequestLimit` field (per IP, plus per account for
+      signed-in writes), checked first thing in the handler. Pick a number well above what the
+      frontend sends in a minute of heavy use and say why in a comment (see `FeedController`).
+- [ ] If the endpoint stores an IP address, add its column to `IpRetention.clearOld` and
+      `IpRetentionTest`, so it's cleared after 90 days.
 - [ ] Write an API test with `ApiServer` for status codes and bad input (bad input is a 400, never
       a 500).
 - [ ] Add every new `/api/me` or `/api/admin` route to `AccessControlTest`.

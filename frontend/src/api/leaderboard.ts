@@ -26,9 +26,29 @@ export interface Leaderboard {
   weekStart: string;
   week: LeaderboardBoard;
   allTime: LeaderboardBoard;
+  /**
+   * True when you turned off "Show me on the leaderboard": you still see your own place (and
+   * yourself in the top list), but nobody else does. Always false for guests.
+   */
+  hidden: boolean;
 }
 
 /** This week's and the all-time leaderboard in one request. */
 export async function fetchLeaderboard(): Promise<Leaderboard> {
   return request<Leaderboard>('/api/leaderboard');
+}
+
+/** Whether others can see you on the leaderboard ("Show me on the leaderboard" on the Account page). */
+export async function fetchLeaderboardVisibility(): Promise<boolean> {
+  const { showOnLeaderboard } = await request<{ showOnLeaderboard: boolean }>('/api/me/leaderboard-visibility');
+  return showOnLeaderboard;
+}
+
+/** Turns "Show me on the leaderboard" on or off. Returns the saved value. */
+export async function setLeaderboardVisibility(show: boolean): Promise<boolean> {
+  const { showOnLeaderboard } = await request<{ showOnLeaderboard: boolean }>('/api/me/leaderboard-visibility', {
+    method: 'PUT',
+    body: JSON.stringify({ showOnLeaderboard: show }),
+  });
+  return showOnLeaderboard;
 }

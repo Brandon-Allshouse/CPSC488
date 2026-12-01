@@ -13,8 +13,10 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Account and login endpoints: register, login, logout, and "who am I" ({@code /api/auth/me}).
- * The request/response shapes are listed in the README's "Auth API" table.
+ * Account and login endpoints: register, login (and its two-step code step when the account has
+ * an authenticator app, see {@link Mfa}), logout, "who am I" ({@code /api/auth/me}), and deleting
+ * the account or changing its password or username. Request and response shapes are in
+ * docs/api.md ("Auth API").
  *
  * <p>Other controllers should call {@link #currentUser(Context)} to find the logged-in user, and
  * not read the session cookie themselves.
@@ -50,16 +52,26 @@ public class AuthController {
     }
 
     record ChangeUsernameRequest(String username, String password) {
-    }    
+    }
+
+    record MfaLoginRequest(String code) {
+    }
+
+    private static final String MFA_LOGIN_EXPIRED = "Your sign-in timed out. Enter your email and password again.";
 
     private final UserRepository users;
     private final SessionRepository sessions;
     private final PasswordHasher hasher;
     private final PasswordPolicy policy;
+    private final Mfa mfa;
     private final boolean secureCookies;
     // With HTTPS, the __Host- prefix makes the browser refuse the cookie unless it's Secure,
     // host-only and Path=/, so a subdomain can't overwrite it (OWASP Session Management).
     private final String cookieName;
+    // Holds the pending-login token between a right password and the two-step code. Same
+    // hardening as the session cookie, and it's useless on its own: it can only be swapped for a
+    // session together with a right code.
+    private final String mfaCookieName;
     // Verified when the email doesn't exist, so a failed login takes the same time whether or not
     // the account exists (prevents account enumeration by timing).
     private final String dummyHash;
@@ -71,13 +83,15 @@ public class AuthController {
     private final LoginRateLimiter registrations = new LoginRateLimiter(20, Duration.ofHours(1));
 
     public AuthController(UserRepository users, SessionRepository sessions, PasswordHasher hasher,
-                          PasswordPolicy policy, boolean secureCookies) {
+                          PasswordPolicy policy, Mfa mfa, boolean secureCookies) {
         this.users = users;
         this.sessions = sessions;
         this.hasher = hasher;
         this.policy = policy;
+        this.mfa = mfa;
         this.secureCookies = secureCookies;
         this.cookieName = secureCookies ? "__Host-brainfeed_session" : "brainfeed_session";
+        this.mfaCookieName = secureCookies ? "__Host-brainfeed_mfa" : "brainfeed_mfa";
         this.dummyHash = hasher.hash("dummy password used only for timing equalization");
     }
 
@@ -85,6 +99,7 @@ public class AuthController {
     public void register(RoutesConfig routes) {
         routes.post("/api/auth/register", this::handleRegister);
         routes.post("/api/auth/login", this::handleLogin);
+        routes.post("/api/auth/mfa", this::handleMfaLogin);
         routes.post("/api/auth/logout", this::handleLogout);
         routes.get("/api/auth/me", this::handleMe);
         routes.delete("/api/me/account", this::handleDeleteAccount);
@@ -175,10 +190,61 @@ public class AuthController {
         sessions.deleteExpired();
 
         User user = found.get().user();
+        // Asked only now, after the right password, so the code step reveals nothing to someone
+        // guessing passwords. No session yet: the browser gets a 5-minute pending-login cookie
+        // that POST /api/auth/mfa swaps for one together with a right code.
+        if (mfa.isEnabled(user.id())) {
+            String pending = mfa.startLogin(user.id());
+            setCookie(ctx, mfaCookieName, pending, Mfa.PENDING_LOGIN.toSeconds());
+            SecurityLog.success("login_password", ctx, user.id(), "waiting for two-step code");
+            ctx.json(Map.of("mfaRequired", true));
+            return;
+        }
         users.recordLogin(user.id(), ctx.ip());
         SecurityLog.success("login", ctx, user.id());
         startSession(ctx, user);
         ctx.json(Map.of("user", user));
+    }
+
+    /**
+     * The second step of logging in with two-step verification on: an authenticator app code or a
+     * recovery code, plus the pending-login cookie from a right password. A right code ends the
+     * pending login (single use) and starts a real session. Five wrong codes end it too, so each
+     * right password buys only a few guesses; Mfa also limits guesses per account and IP.
+     */
+    private void handleMfaLogin(Context ctx) {
+        MfaLoginRequest req = RequestBodies.parse(ctx, MfaLoginRequest.class);
+        String token = ctx.cookie(mfaCookieName);
+        if (token == null || !SESSION_TOKEN.matcher(token).matches()) {
+            throw ApiException.unauthorized(MFA_LOGIN_EXPIRED);
+        }
+        Optional<Long> userId = mfa.pendingLoginUser(token);
+        // Banned (findById hides banned users) or deleted since the password step.
+        Optional<User> user = userId.flatMap(users::findById);
+        if (user.isEmpty()) {
+            userId.ifPresent(id -> mfa.cancelLogin(token));
+            setCookie(ctx, mfaCookieName, "", 0);
+            throw ApiException.unauthorized(MFA_LOGIN_EXPIRED);
+        }
+        long id = user.get().id();
+
+        if (mfa.checkCode(ctx, id, req.code(), "login_mfa") == Mfa.CodeCheck.WRONG) {
+            if (!mfa.failLogin(token)) {
+                setCookie(ctx, mfaCookieName, "", 0);
+                throw ApiException.unauthorized("Too many wrong codes. Enter your email and password again.");
+            }
+            throw ApiException.unauthorized("That code isn't right.");
+        }
+        if (!mfa.finishLogin(token)) {
+            // another request with this pending login got there first, or it just expired
+            setCookie(ctx, mfaCookieName, "", 0);
+            throw ApiException.unauthorized(MFA_LOGIN_EXPIRED);
+        }
+        setCookie(ctx, mfaCookieName, "", 0);
+        users.recordLogin(id, ctx.ip());
+        SecurityLog.success("login", ctx, id, "with two-step code");
+        startSession(ctx, user.get());
+        ctx.json(Map.of("user", user.get()));
     }
 
     private ApiException loginThrottled(Context ctx) {
@@ -194,7 +260,7 @@ public class AuthController {
             sessions.delete(token);
         }
         user.ifPresent(u -> SecurityLog.success("logout", ctx, u.id()));
-        setSessionCookie(ctx, "", 0);
+        setCookie(ctx, cookieName, "", 0);
         ctx.status(204);
     }
 
@@ -213,26 +279,7 @@ public class AuthController {
             throw ApiException.badRequest("Enter your password to delete your account.");
         }
 
-        String ip = ctx.ip();
-        String email = user.email();
-        // 403 rather than 401 for a wrong password, so the page doesn't mistake it for a lost session.
-        if (PasswordPolicy.length(password) > PasswordPolicy.MAX_LENGTH) {
-            loginFailures.recordJunk(ip);
-            SecurityLog.failure("account_delete", ctx, user.id(), "oversized input");
-            throw ApiException.forbidden(WRONG_PASSWORD);
-        }
-        if (!loginFailures.tryStart(ip, email)) {
-            SecurityLog.failure("account_delete", ctx, user.id(), "rate limited");
-            throw ApiException.tooManyRequests("Too many wrong passwords. Please try again in "
-                    + loginFailures.window().toMinutes() + " minutes.");
-        }
-        Optional<UserRepository.Credentials> found = users.findByEmail(email);
-        if (found.isEmpty() || found.get().user().id() != user.id()
-                || !hasher.verify(password, found.get().passwordHash())) {
-            SecurityLog.failure("account_delete", ctx, user.id(), "wrong password");
-            throw ApiException.forbidden(WRONG_PASSWORD);
-        }
-        loginFailures.succeeded(ip, email);
+        requireCurrentPassword(ctx, user, password, "account_delete");
 
         switch (users.delete(user.id())) {
             case LAST_ADMIN -> {
@@ -245,7 +292,7 @@ public class AuthController {
             case DELETED -> SecurityLog.success("account_deleted", ctx, user.id());
         }
         // The sessions went with the account (ON DELETE CASCADE); this clears the browser's copy.
-        setSessionCookie(ctx, "", 0);
+        setCookie(ctx, cookieName, "", 0);
         ctx.status(204);
     }
 
@@ -277,10 +324,10 @@ public class AuthController {
             throw ApiException.badRequest(passwordProblem.get());
         }
 
-        users.updatePassword(user.id(), hasher.hash(newPassword));
-        // Sign out everywhere else (someone may have known the old password), then start a fresh
-        // session here so this browser stays logged in.
-        sessions.deleteAllForUser(user.id());
+        // Ends every session and any login waiting for its two-step code in the same statement
+        // (someone may have known the old password), then starts a fresh session here so this
+        // browser stays logged in. Two-step verification stays on.
+        users.changePassword(user.id(), hasher.hash(newPassword));
         startSession(ctx, user);
         SecurityLog.success("password_change", ctx, user.id());
         ctx.status(204);
@@ -313,12 +360,12 @@ public class AuthController {
     }
 
     /**
-     * Re-checks the signed-in user's password before an account change. Wrong passwords count
-     * against the same limits as failed logins (like deleting the account), so a stolen session
-     * gives no extra guesses. Wrong passwords are 403, not 401, so the page doesn't think the
-     * session ended.
+     * Re-checks the signed-in user's password before deleting the account or changing the password
+     * or username (re-authentication). Wrong passwords count against the same limits as failed
+     * logins, so a stolen session gives no extra guesses. Wrong passwords are 403, not 401, so the
+     * page doesn't think the session ended.
      */
-    private void requireCurrentPassword(Context ctx, User user, String password, String event) {
+    void requireCurrentPassword(Context ctx, User user, String password, String event) {
         if (password.isEmpty()) {
             throw ApiException.badRequest("Enter your current password.");
         }
@@ -342,7 +389,7 @@ public class AuthController {
         }
         loginFailures.succeeded(ip, email);
     }
-        
+
     private void handleMe(Context ctx) {
         User user = currentUser(ctx)
                 .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
@@ -370,7 +417,7 @@ public class AuthController {
             sessions.delete(oldToken);
         }
         String token = sessions.create(user.id());
-        setSessionCookie(ctx, token, sessions.lifetime().toSeconds());
+        setCookie(ctx, cookieName, token, sessions.lifetime().toSeconds());
     }
 
     /**
@@ -381,11 +428,12 @@ public class AuthController {
      *   <li>Secure (production only): only sent over HTTPS. Local dev is plain HTTP, where a
      *       Secure cookie would never be sent back.</li>
      * </ul>
-     * A Max-Age of 0 deletes the cookie (used by logout).
+     * A Max-Age of 0 deletes the cookie (used by logout). Added rather than set, since finishing
+     * a two-step login clears the pending-login cookie and sets the session in one response.
      */
-    private void setSessionCookie(Context ctx, String value, long maxAgeSeconds) {
+    private void setCookie(Context ctx, String name, String value, long maxAgeSeconds) {
         StringBuilder cookie = new StringBuilder()
-                .append(cookieName).append('=').append(value)
+                .append(name).append('=').append(value)
                 .append("; Path=/")
                 .append("; Max-Age=").append(maxAgeSeconds)
                 .append("; HttpOnly")
@@ -393,7 +441,7 @@ public class AuthController {
         if (secureCookies) {
             cookie.append("; Secure");
         }
-        ctx.header("Set-Cookie", cookie.toString());
+        ctx.res().addHeader("Set-Cookie", cookie.toString());
     }
 
     // Emails are compared and stored lowercase so "Alice@X.com" and "alice@x.com" are one account.

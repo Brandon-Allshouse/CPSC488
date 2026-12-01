@@ -8,6 +8,7 @@ import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.SecurityLogFile;
 import edu.cpsc488.brainfeed.auth.SessionRepository;
+import edu.cpsc488.brainfeed.auth.TestMfa;
 import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.AfterEach;
@@ -43,7 +44,7 @@ class SecurityLogApiTest {
         users = new UserRepository(data);
         AuthController auth = new AuthController(users,
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         SecurityLogFile file = new SecurityLogFile(folder.resolve("security.log"), 1_000_000);
         // SecurityLog is static, like in App; undone in stop() so other tests don't write here
         SecurityLog.writeTo(file);
@@ -162,7 +163,7 @@ class SecurityLogApiTest {
         var data = TestDatabase.get();
         AuthController auth = new AuthController(users,
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         server = new ApiServer(routes -> {
             auth.register(routes);
             new AdminController(new AdminRepository(data), auth).register(routes);

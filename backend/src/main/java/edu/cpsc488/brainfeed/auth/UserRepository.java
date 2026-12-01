@@ -101,15 +101,21 @@ public class UserRepository {
     }
 
     /**
-     * Saves a new password hash (Change password on the Account page). The caller checks the
-     * current password and the password rules first, and hashes the new one.
+     * Saves a new password hash and ends every session of the account, and any login still waiting
+     * for its two-step code (Change password on the Account page). One statement, so the old
+     * sessions can't outlive the old password if part of it fails. The caller checks the current
+     * password and the rules, and hashes the new one.
      */
-    void updatePassword(long userId, String passwordHash) {
-        String sql = "UPDATE users SET password_hash = ? WHERE id = ?";
+    void changePassword(long userId, String passwordHash) {
+        String sql = "WITH ended AS (DELETE FROM sessions WHERE user_id = ?), "
+                + "pending AS (DELETE FROM mfa_pending_logins WHERE user_id = ?) "
+                + "UPDATE users SET password_hash = ? WHERE id = ?";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, passwordHash);
+            ps.setLong(1, userId);
             ps.setLong(2, userId);
+            ps.setString(3, passwordHash);
+            ps.setLong(4, userId);
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -143,7 +149,7 @@ public class UserRepository {
             throw new RuntimeException(e);
         }
     }
-        
+
     /** What {@link #delete} did. */
     enum Deleted { DELETED, LAST_ADMIN, NOT_FOUND }
 
