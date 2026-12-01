@@ -14,7 +14,8 @@ import java.util.Map;
  *
  * <p>Everything here needs a session. Starting setup needs the current password; turning it off
  * and new recovery codes need the password and a current code, so a stolen session alone can't
- * remove the second factor or read fresh recovery codes (OWASP ASVS 3.7.1).
+ * remove the second factor or read fresh recovery codes (OWASP ASVS 3.7.1). Turning it on signs
+ * out every other device.
  */
 public class MfaController {
 
@@ -74,13 +75,17 @@ public class MfaController {
                 "qr", Map.of("size", setup.qr().size(), "rows", setup.qr())));
     }
 
-    /** The first code from the app turns it on. The recovery codes are in this response only. */
+    /**
+     * The first code from the app turns it on. The recovery codes are in this response only. Every
+     * other device is signed out, and this browser gets a new session cookie so it stays signed in.
+     */
     private void handleEnable(Context ctx) {
         User user = requireUser(ctx);
         CodeRequest req = RequestBodies.parse(ctx, CodeRequest.class);
         List<String> codes = mfa.confirmSetup(ctx, user, req.code())
                 .orElseThrow(() -> ApiException.forbidden(WRONG_CODE));
-        SecurityLog.success("mfa_enabled", ctx, user.id());
+        auth.startNewSession(ctx, user);
+        SecurityLog.success("mfa_enabled", ctx, user.id(), "other sessions ended");
         ctx.json(Map.of("recoveryCodes", codes));
     }
 

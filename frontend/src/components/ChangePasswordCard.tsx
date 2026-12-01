@@ -8,20 +8,25 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import TwoStepCodeField from '@/components/TwoStepCodeField';
 
 interface Props {
   /** The session ended some other way (401): show the login page. */
   onLogout: () => void;
+  /** Two-step verification is on, so the backend also wants a code from the app or a recovery code. */
+  needsCode?: boolean;
 }
 
 /**
  * Account page card: change your password. Asks for the current one (the backend checks it again)
- * and the new one twice. Afterwards you stay signed in here and are signed out everywhere else.
+ * and the new one twice, plus a two-step code when that's on. Afterwards you stay signed in here
+ * and are signed out everywhere else.
  */
-export default function ChangePasswordCard({ onLogout }: Props) {
+export default function ChangePasswordCard({ onLogout, needsCode = false }: Props) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [code, setCode] = useState('');
   const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,19 +56,27 @@ export default function ChangePasswordCard({ onLogout }: Props) {
       setError('Your new password must be different from your current one.');
       return;
     }
+    if (needsCode && code.trim() === '') {
+      setError('Enter the code from your authenticator app.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await changePassword(current, next);
+      if (needsCode) await changePassword(current, next, code);
+      else await changePassword(current, next);
       setCurrent('');
       setNext('');
       setConfirm('');
+      setCode('');
       setSaved(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onLogout();
         return;
       }
+      // An app code can't be used twice and a recovery code may be used up, so start the code fresh.
+      setCode('');
       setError(err instanceof Error ? err.message : "Couldn't change your password. Try again.");
     } finally {
       setSaving(false);
@@ -97,6 +110,9 @@ export default function ChangePasswordCard({ onLogout }: Props) {
             <Input id="confirm-password" type={type} autoComplete="new-password" value={confirm}
               onChange={(e) => setConfirm(e.target.value)} required />
           </div>
+          {needsCode && (
+            <TwoStepCodeField id="change-password-code" value={code} onChange={setCode} />
+          )}
           <div>
             <Button type="button" variant="ghost" size="sm" aria-pressed={showPasswords}
               onClick={() => setShowPasswords((s) => !s)}>
@@ -117,7 +133,7 @@ export default function ChangePasswordCard({ onLogout }: Props) {
             </Alert>
           )}
           <div>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || (needsCode && code.trim() === '')}>
               {saving ? <Loader2 aria-hidden="true" className="animate-spin" /> : <KeyRound aria-hidden="true" />}
               {saving ? 'Saving…' : 'Change password'}
             </Button>

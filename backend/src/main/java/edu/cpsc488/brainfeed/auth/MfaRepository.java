@@ -99,6 +99,10 @@ public class MfaRepository {
      * waiting any more (turned on in another tab), the code was already used, or the stored secret
      * isn't {@code checkedSecret} any more: setup was started again in another tab after the code
      * was checked, and turning on a secret the code wasn't checked against could lock the user out.
+     *
+     * <p>Also ends every session of the account and any login waiting for a code, in the same
+     * transaction: a device that got in with only the password (maybe someone else's) mustn't stay
+     * signed in without ever giving a code. The caller starts a new session for this browser.
      */
     boolean enable(long userId, byte[] checkedSecret, long step, List<String> recoveryCodeHashes) {
         return Database.inTransaction(dataSource, conn -> {
@@ -116,6 +120,13 @@ public class MfaRepository {
                 }
             }
             insertRecoveryCodes(conn, userId, recoveryCodeHashes);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "WITH pending AS (DELETE FROM mfa_pending_logins WHERE user_id = ?) "
+                            + "DELETE FROM sessions WHERE user_id = ?")) {
+                ps.setLong(1, userId);
+                ps.setLong(2, userId);
+                ps.executeUpdate();
+            }
             return true;
         });
     }

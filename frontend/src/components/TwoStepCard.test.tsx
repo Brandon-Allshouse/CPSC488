@@ -61,7 +61,10 @@ describe('TwoStepCard', () => {
     type('6-digit code from the app', '123456');
     click('Turn on');
 
-    expect((await screen.findByRole('status')).textContent).toContain("won't see them again");
+    const saved = await screen.findByRole('status');
+    expect(saved.textContent).toContain("won't see them again");
+    // turning it on ends every other session, and the card says so
+    expect(saved.textContent).toContain('Your other devices were signed out.');
     expect(enableMfa).toHaveBeenCalledWith('123456');
     const list = screen.getByRole('list', { name: 'Recovery codes' });
     expect(list.querySelectorAll('li')).toHaveLength(10);
@@ -70,6 +73,35 @@ describe('TwoStepCard', () => {
     click('I saved them');
     expect(screen.getByText('On. 10 of 10 recovery codes left.')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Recovery codes' })).toBeNull();
+  });
+
+  it('tells the page whether it is on: after loading, turning on and turning off', async () => {
+    vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: false, recoveryCodesLeft: 0 });
+    vi.mocked(startMfaSetup).mockResolvedValue({ secret: SECRET, uri: 'otpauth://totp/x', qr: { size: 1, rows: ['1'] } });
+    vi.mocked(enableMfa).mockResolvedValue(CODES);
+    vi.mocked(disableMfa).mockResolvedValue(undefined);
+    const onEnabledChange = vi.fn();
+    render(<TwoStepCard onLogout={vi.fn()} onEnabledChange={onEnabledChange} />);
+    await screen.findByText(/^Off\./);
+    // reported from an effect, which can run just after the text shows
+    await vi.waitFor(() => expect(onEnabledChange.mock.calls).toEqual([[false]]));
+
+    click('Set up');
+    type('Current password', PASSWORD);
+    click('Continue');
+    await screen.findByLabelText('6-digit code from the app');
+    type('6-digit code from the app', '123456');
+    click('Turn on');
+    await screen.findByRole('list', { name: 'Recovery codes' });
+    await vi.waitFor(() => expect(onEnabledChange).toHaveBeenLastCalledWith(true));
+
+    click('I saved them');
+    click('Turn off');
+    type('Current password', PASSWORD);
+    type('Code from your app, or a recovery code', '654321');
+    click('Turn off');
+    await screen.findByRole('button', { name: 'Set up' });
+    await vi.waitFor(() => expect(onEnabledChange.mock.calls).toEqual([[false], [true], [false]]));
   });
 
   it('checks the setup code is 6 digits before sending it', async () => {
@@ -140,6 +172,8 @@ describe('TwoStepCard', () => {
     click('Get new codes');
     expect(await screen.findByRole('list', { name: 'Recovery codes' })).toBeTruthy();
     expect(regenerateRecoveryCodes).toHaveBeenCalledWith(PASSWORD, '123456');
+    // new codes don't sign anyone out, so that line is only for turning it on
+    expect(screen.getByRole('status').textContent).not.toContain('signed out');
     click('I saved them');
     expect(screen.getByText('On. 10 of 10 recovery codes left.')).toBeTruthy();
   });

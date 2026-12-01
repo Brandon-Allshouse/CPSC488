@@ -117,10 +117,16 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   (`ChangeUsernameCard.tsx`, `ChangePasswordCard.tsx`). Deleting needs your password and a ticked "I understand" box; the
   button sends one request at a time. After it's done the app goes straight to the login page
   (the backend has already ended every session, so there's no logout call). A wrong password shows
-  the backend's message and keeps you signed in. Built in `AccountPage.tsx`.
+  the backend's message and keeps you signed in. With two-step verification on, changing the
+  password and deleting the account also show a "Two-step code" field (`TwoStepCodeField.tsx`: an
+  app code or a recovery code) and the button stays off until it's filled in; the code is only sent
+  then. After a failed try the code field is emptied (a used code can't be used again) but the
+  passwords stay. The page learns whether two-step is on from `TwoStepCard`'s `onEnabledChange`.
+  Built in `AccountPage.tsx`.
 - **Two-step verification** (Account page, `TwoStepCard.tsx`): "Set up" asks for the password,
   then shows a QR code and the key as text for typing in by hand, then needs a 6-digit code from
-  the app to turn it on. The 10 recovery codes are shown once, with "Copy codes". When it's on,
+  the app to turn it on. Turning it on signs you out on your other devices (this browser stays
+  signed in), and the card says so. The 10 recovery codes are shown once, with "Copy codes". When it's on,
   the card shows how many recovery codes are left, and "New recovery codes" and "Turn off" both
   need the password and a code (from the app or a recovery code). The QR code is drawn by
   `QrCode.tsx` as SVG rectangles from the grid the backend sends (no QR package and no HTML

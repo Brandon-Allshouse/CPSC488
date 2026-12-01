@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount } from '../api/auth';
 import { fetchLeaderboardVisibility } from '../api/leaderboard';
+import { fetchMfaStatus } from '../api/mfa';
 import { ApiError } from '../api/client';
 import AccountPage from './AccountPage';
 
@@ -10,8 +11,18 @@ vi.mock('../api/auth', () => ({ deleteAccount: vi.fn() }));
 // The leaderboard card loads its setting on its own; it's tested in LeaderboardVisibilityCard.test.tsx.
 vi.mock('../api/leaderboard', () => ({ fetchLeaderboardVisibility: vi.fn(), setLeaderboardVisibility: vi.fn() }));
 beforeEach(() => vi.mocked(fetchLeaderboardVisibility).mockResolvedValue(true));
-// The two-step card loads its status; TwoStepCard.test.tsx covers it.
-vi.mock('../api/mfa', () => ({ fetchMfaStatus: () => Promise.resolve({ enabled: false, recoveryCodesLeft: 0 }) }));
+// The two-step card loads its status; TwoStepCard.test.tsx covers it. Off unless a test says otherwise.
+vi.mock('../api/mfa', () => ({ fetchMfaStatus: vi.fn() }));
+beforeEach(() => vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: false, recoveryCodesLeft: 0 }));
+
+// Two-step on: waits for the card to load so the page knows to ask for a code.
+async function renderWithTwoStep() {
+  vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: true, recoveryCodesLeft: 10 });
+  render(<AccountPage user={testUser} {...handlers} />);
+  await screen.findByText(/^On\./);
+  // the card tells the page in an effect just after it draws, so wait for the fields it adds
+  await screen.findAllByLabelText('Two-step code');
+}
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
@@ -105,6 +116,53 @@ describe('AccountPage', () => {
     fireEvent.click(deleteButton());
 
     await vi.waitFor(() => expect(handlers.onLogout).toHaveBeenCalledTimes(1));
+    expect(handlers.onAccountDeleted).not.toHaveBeenCalled();
+  });
+
+  it('asks for no two-step code when two-step is off', async () => {
+    vi.mocked(deleteAccount).mockResolvedValue(undefined);
+    render(<AccountPage user={testUser} {...handlers} />);
+    await screen.findByRole('button', { name: 'Set up' });
+    expect(screen.queryByLabelText('Two-step code')).toBeNull();
+    fillIn();
+    fireEvent.click(deleteButton());
+    await vi.waitFor(() => expect(handlers.onAccountDeleted).toHaveBeenCalledTimes(1));
+    expect(deleteAccount).toHaveBeenCalledWith('quiet lemon river walk');
+  });
+
+  it('needs a two-step code to delete when two-step is on, and sends it', async () => {
+    vi.mocked(deleteAccount).mockResolvedValue(undefined);
+    await renderWithTwoStep();
+    // both the password card and the delete form ask for one
+    expect(screen.getAllByLabelText('Two-step code')).toHaveLength(2);
+    const codeInput = document.getElementById('delete-code') as HTMLInputElement;
+    expect(codeInput.getAttribute('autocomplete')).toBe('one-time-code');
+    // no number pad: recovery codes have letters
+    expect(codeInput.getAttribute('inputmode')).toBeNull();
+    expect(codeInput.getAttribute('aria-describedby')).toBe('delete-code-help');
+
+    fillIn();
+    expect(deleteButton().disabled).toBe(true);
+    fireEvent.change(codeInput, { target: { value: '123456' } });
+    expect(deleteButton().disabled).toBe(false);
+    fireEvent.click(deleteButton());
+
+    await vi.waitFor(() => expect(handlers.onAccountDeleted).toHaveBeenCalledTimes(1));
+    expect(deleteAccount).toHaveBeenCalledWith('quiet lemon river walk', '123456');
+  });
+
+  it('shows the message for a wrong two-step code and clears just the code', async () => {
+    vi.mocked(deleteAccount).mockRejectedValue(new ApiError(403, "That code isn't right."));
+    await renderWithTwoStep();
+    fillIn();
+    const codeInput = document.getElementById('delete-code') as HTMLInputElement;
+    fireEvent.change(codeInput, { target: { value: '000000' } });
+    fireEvent.click(deleteButton());
+
+    expect((await screen.findByRole('alert')).textContent).toContain("That code isn't right.");
+    expect(codeInput.value).toBe('');
+    expect((screen.getByLabelText('Your password') as HTMLInputElement).value).toBe('quiet lemon river walk');
+    expect(deleteButton().disabled).toBe(true);
     expect(handlers.onAccountDeleted).not.toHaveBeenCalled();
   });
 

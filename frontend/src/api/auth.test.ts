@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deleteAccount, fetchCurrentUser, login, logout, register, verifyLoginCode } from './auth';
+import { changePassword, deleteAccount, fetchCurrentUser, login, logout, register, verifyLoginCode } from './auth';
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 
@@ -76,6 +76,29 @@ describe('auth api', () => {
     // the CSRF rules need JSON on every write
     expect(init.headers['Content-Type']).toBe('application/json');
     expect(JSON.parse(init.body)).toEqual({ password: 'quiet lemon river walk' });
+  });
+
+  it('deleteAccount adds the two-step code only when there is one', async () => {
+    const fetchMock = fakeFetch(null, 204);
+    await deleteAccount('quiet lemon river walk', ' 123456 ');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ password: 'quiet lemon river walk', code: '123456' });
+    await deleteAccount('quiet lemon river walk', '  ');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ password: 'quiet lemon river walk' });
+  });
+
+  it('changePassword sends both passwords, plus the code only when given', async () => {
+    const fetchMock = fakeFetch(null, 204);
+    await changePassword('quiet lemon river walk', 'brave otter sings loudly');
+    const [path, init] = fetchMock.mock.calls[0];
+    expect(path).toBe('/api/me/password');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body)).toEqual({ currentPassword: 'quiet lemon river walk', newPassword: 'brave otter sings loudly' });
+    await changePassword('quiet lemon river walk', 'brave otter sings loudly', 'abcd-efgh');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      currentPassword: 'quiet lemon river walk',
+      newPassword: 'brave otter sings loudly',
+      code: 'abcd-efgh',
+    });
   });
 
   it('deleteAccount passes on the backend message for a wrong password', async () => {

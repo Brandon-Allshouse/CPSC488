@@ -37,6 +37,7 @@ public class AuthController {
     // has an account.
     private static final String BAD_CREDENTIALS = "Incorrect email or password.";
     private static final String WRONG_PASSWORD = "That password isn't right.";
+    private static final String WRONG_CODE = "That code isn't right.";
 
     // JSON request bodies. Jackson rejects bodies with any other fields (see App.java).
     record LoginRequest(String email, String password) {
@@ -46,12 +47,12 @@ public class AuthController {
     record RegisterRequest(String email, String username, String password) {
     }
 
-    /** JSON body of DELETE /api/me/account. */
-    record DeleteAccountRequest(String password) {
+    /** JSON body of DELETE /api/me/account. {@code code} is only needed with two-step verification on. */
+    record DeleteAccountRequest(String password, String code) {
     }
 
-    /** JSON body of PUT /api/me/password. */
-    record ChangePasswordRequest(String currentPassword, String newPassword) {
+    /** JSON body of PUT /api/me/password. {@code code} is only needed with two-step verification on. */
+    record ChangePasswordRequest(String currentPassword, String newPassword, String code) {
     }
 
     /** JSON body of PUT /api/me/username. */
@@ -288,7 +289,8 @@ public class AuthController {
      * Deletes the signed-in user's account for good. The current password is required even with a
      * valid session (re-authentication, ASVS V3/V6), so someone who finds a logged-in laptop or
      * steals a cookie can't erase the account. Wrong passwords count against the same limits as
-     * failed logins for this account and IP, so this endpoint gives no extra guesses.
+     * failed logins for this account and IP, so this endpoint gives no extra guesses. With two-step
+     * verification on, a current code is needed too, so a known password alone isn't enough.
      */
     private void handleDeleteAccount(Context ctx) {
         User user = currentUser(ctx)
@@ -300,6 +302,7 @@ public class AuthController {
         }
 
         requireCurrentPassword(ctx, user, password, "account_delete");
+        requireCodeIfOn(ctx, user, req.code(), "account_delete");
 
         switch (users.delete(user.id())) {
             case LAST_ADMIN -> {
@@ -319,8 +322,10 @@ public class AuthController {
     /**
      * Changes the signed-in user's password. Needs the current password (re-authentication, like
      * deleting the account), and the new one must pass the same rules as at sign-up (length,
-     * not the email or username, not in a known breach). Afterwards every session of the account
-     * is ended, on every device, and this browser gets a brand-new one so it stays signed in.
+     * not the email or username, not in a known breach). With two-step verification on, a current
+     * code is needed too, checked last so a rejected new password doesn't use up the code.
+     * Afterwards every session of the account is ended, on every device, and this browser gets a
+     * brand-new one so it stays signed in.
      */
     private void handleChangePassword(Context ctx) {
         User user = currentUser(ctx)
@@ -343,6 +348,7 @@ public class AuthController {
             SecurityLog.failure("password_change", ctx, user.id(), "password rejected by policy");
             throw ApiException.badRequest(passwordProblem.get());
         }
+        requireCodeIfOn(ctx, user, req.code(), "password_change");
 
         // Ends every session and any login waiting for its two-step code in the same statement
         // (someone may have known the old password), then starts a fresh session here so this
@@ -408,6 +414,27 @@ public class AuthController {
             throw ApiException.forbidden(WRONG_PASSWORD);
         }
         loginFailures.succeeded(ip, email);
+    }
+
+    /**
+     * With two-step verification on, also needs a current app code or an unused recovery code
+     * (NIST SP 800-63B rev. 4 §2.2.3 asks for re-authentication at the same assurance level as the
+     * login; OWASP ASVS 4.0 V2.8 and V3.7.1). Does nothing when it's off. Called after the password
+     * check, with the same limits on guesses as the login's code step. A wrong code is 403, like a
+     * wrong password, so the page doesn't think the session ended.
+     */
+    void requireCodeIfOn(Context ctx, User user, String code, String event) {
+        if (mfa.isEnabled(user.id()) && mfa.checkCode(ctx, user.id(), code, event) == Mfa.CodeCheck.WRONG) {
+            throw ApiException.forbidden(WRONG_CODE);
+        }
+    }
+
+    /**
+     * Gives this browser a new session after turning two-step verification on, which ended all of
+     * the account's sessions (see MfaRepository.enable).
+     */
+    void startNewSession(Context ctx, User user) {
+        startSession(ctx, user);
     }
 
     /** GET /api/auth/me: the logged-in user, or 401. The page calls it on load to restore a login. */

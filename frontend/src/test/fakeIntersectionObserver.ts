@@ -50,3 +50,18 @@ export function scrollInto(target: Element, ratio = 1) {
     }
   });
 }
+
+/**
+ * Keeps the observers watching `target` right now. Real observers can still fire after the page
+ * has decided to stop watching (the callback is queued before the cleanup runs); calling the
+ * returned function later replays that.
+ */
+export function keepObserversOf(target: Element) {
+  const kept = observers.filter((observer) => observer.targets.includes(target));
+  return () =>
+    act(() => {
+      for (const observer of kept) {
+        observer.callback([{ target, isIntersecting: true, intersectionRatio: 1 }]);
+      }
+    });
+}

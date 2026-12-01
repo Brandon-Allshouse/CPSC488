@@ -62,24 +62,32 @@ export async function logout(): Promise<void> {
 
 /**
  * Deletes the signed-in account and everything in it, for good. The backend asks for the password
- * again even though there's a session, and ends every session of the account.
+ * again even though there's a session, and ends every session of the account. With two-step
+ * verification on it also needs `code`: one from the authenticator app or a recovery code.
  */
-export async function deleteAccount(password: string): Promise<void> {
+export async function deleteAccount(password: string, code?: string): Promise<void> {
   await request<void>('/api/me/account', {
     method: 'DELETE',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ password, ...withCode(code) }),
   });
 }
 
 /**
  * Changes the signed-in user's password. The backend checks the current password again, applies
  * the sign-up password rules to the new one, and signs the account out on every other device.
+ * With two-step verification on it also needs `code` (from the app, or a recovery code).
  */
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+export async function changePassword(currentPassword: string, newPassword: string, code?: string): Promise<void> {
   await request<void>('/api/me/password', {
     method: 'PUT',
-    body: JSON.stringify({ currentPassword, newPassword }),
+    body: JSON.stringify({ currentPassword, newPassword, ...withCode(code) }),
   });
+}
+
+/** `{ code }` only when there is one, so accounts without two-step send just the passwords. */
+function withCode(code?: string): { code?: string } {
+  const trimmed = code?.trim();
+  return trimmed ? { code: trimmed } : {};
 }
 
 /** Changes the signed-in user's username (needs their password). Returns the updated user. */

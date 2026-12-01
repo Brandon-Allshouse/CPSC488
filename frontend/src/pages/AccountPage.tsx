@@ -6,6 +6,7 @@ import ChangePasswordCard from '@/components/ChangePasswordCard';
 import ChangeUsernameCard from '@/components/ChangeUsernameCard';
 import LeaderboardVisibilityCard from '@/components/LeaderboardVisibilityCard';
 import TwoStepCard from '@/components/TwoStepCard';
+import TwoStepCodeField from '@/components/TwoStepCodeField';
 import { ApiError } from '../api/client';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
@@ -27,25 +28,33 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
   const { user, onLogout } = navigation;
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [code, setCode] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set by the two-step card once it knows; until then nothing asks for a code.
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const codeMissing = mfaEnabled && code.trim() === '';
 
-  // Deletes the account after the password check. Only runs with the box ticked and a password typed.
+  // Deletes the account after the password check. Only runs with the box ticked, a password typed
+  // and, with two-step on, a code.
   async function handleDelete(event: FormEvent) {
     event.preventDefault();
-    if (deleting || !confirmed || password === '') return;
+    if (deleting || !confirmed || password === '' || codeMissing) return;
     setDeleting(true);
     setError(null);
     try {
-      await deleteAccount(password);
+      if (mfaEnabled) await deleteAccount(password, code);
+      else await deleteAccount(password);
       onAccountDeleted();
     } catch (err) {
-      // 401 means the session ended some other way; a wrong password is a 403 with a message.
+      // 401 means the session ended some other way; a wrong password or code is a 403 with a message.
       if (err instanceof ApiError && err.status === 401) {
         onLogout();
         return;
       }
+      // An app code can't be used twice and a recovery code may be used up, so start the code fresh.
+      setCode('');
       setError(err instanceof Error ? err.message : "Couldn't delete your account. Try again.");
       setDeleting(false);
     }
@@ -72,9 +81,9 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
           </Card>
 
           <ChangeUsernameCard user={user} onUserUpdated={onUserUpdated ?? (() => undefined)} onLogout={onLogout} />
-          <ChangePasswordCard onLogout={onLogout} />
+          <ChangePasswordCard onLogout={onLogout} needsCode={mfaEnabled} />
           <LeaderboardVisibilityCard onLogout={onLogout} />
-          <TwoStepCard onLogout={onLogout} />
+          <TwoStepCard onLogout={onLogout} onEnabledChange={setMfaEnabled} />
 
           <Card className="border-destructive/50">
             <CardHeader>
@@ -110,6 +119,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
                     </button>
                   </div>
                 </div>
+                {mfaEnabled && <TwoStepCodeField id="delete-code" value={code} onChange={setCode} />}
                 <label className="flex cursor-pointer items-start gap-2 text-sm">
                   <input
                     id="delete-confirm"
@@ -127,7 +137,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
                   </Alert>
                 )}
                 <div>
-                  <Button type="submit" variant="destructive" disabled={deleting || !confirmed || password === ''}>
+                  <Button type="submit" variant="destructive" disabled={deleting || !confirmed || password === '' || codeMissing}>
                     {deleting ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Trash2 aria-hidden="true" />}
                     {deleting ? 'Deleting…' : 'Delete my account'}
                   </Button>
