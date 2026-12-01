@@ -25,6 +25,7 @@ export default function ChangeUsernameCard({ user, onUserUpdated, onLogout }: Pr
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // Checks the new name, then saves it and passes the updated user up so the header shows it.
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (saving) return;

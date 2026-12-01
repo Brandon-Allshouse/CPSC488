@@ -65,16 +65,18 @@ public class WikipediaClient {
     public record Article(long pageId, String title, String extract) {
     }
 
-    /** Wikipedia said to slow down (HTTP 429, or "maxlag"). retryAfter is how long it asked us to wait. */
+    /** Wikipedia said to slow down (HTTP 429 or 503, or a maxlag or ratelimited error). */
     public static class RateLimitedException extends IOException {
         private static final long serialVersionUID = 1L;
         private final Duration retryAfter;
 
+        /** Built by get() from the reply's Retry-After header. */
         RateLimitedException(Duration retryAfter) {
             super("Wikipedia asked us to slow down");
             this.retryAfter = retryAfter;
         }
 
+        /** How long Wikipedia asked us to wait, kept between a minute and an hour. */
         public Duration retryAfter() {
             return retryAfter;
         }
@@ -85,6 +87,7 @@ public class WikipediaClient {
         Reply get(URI uri) throws IOException, InterruptedException;
     }
 
+    /** One HTTP reply: the status code, the Retry-After header (null if none) and the body text. */
     record Reply(int status, String retryAfter, String body) {
     }
 
@@ -106,6 +109,7 @@ public class WikipediaClient {
     // ~150 topics takes about an hour and a half; after that only a few topics a day are due.
     static final Duration MIN_GAP = Duration.ofSeconds(7);
 
+    /** Thread::sleep in production, so tests can check the pacing without waiting. */
     interface Sleeper {
         void sleep(long millis) throws InterruptedException;
     }
@@ -129,6 +133,7 @@ public class WikipediaClient {
         };
     }
 
+    /** Tests pass a fake transport, so nothing reaches the real Wikipedia. */
     WikipediaClient(Transport transport) {
         this.transport = transport;
     }
@@ -166,6 +171,7 @@ public class WikipediaClient {
         return exactTitle(get(titleUri(title)), title);
     }
 
+    /** Sends a request and checks the reply. 429, 503, maxlag and ratelimited all mean "wait". */
     private JsonNode get(URI uri) throws IOException, InterruptedException {
         Reply reply = transport.get(uri);
         if (reply.status() == 429 || reply.status() == 503) {
@@ -211,6 +217,7 @@ public class WikipediaClient {
         return uri(params);
     }
 
+    /** A full-text search for the query: the top SEARCH_RESULTS articles with their openings. */
     static URI searchUri(String query) {
         Map<String, String> params = baseParams();
         params.put("generator", "search");
@@ -238,6 +245,7 @@ public class WikipediaClient {
         return params;
     }
 
+    /** The api.php URL with every value URL-encoded, so a topic name can't add parameters. */
     private static URI uri(Map<String, String> params) {
         StringBuilder url = new StringBuilder(API_URL).append('?');
         params.forEach((key, value) -> url.append(key).append('=')
@@ -290,6 +298,7 @@ public class WikipediaClient {
         return pages;
     }
 
+    /** The page as an Article, or empty for a missing or disambiguation page, a non-article or a stub. */
     private static Optional<Article> usable(JsonNode page) {
         if (page.path("missing").asBoolean(false) || page.path("invalid").asBoolean(false)
                 || page.path("pageprops").has("disambiguation") || page.path("ns").asInt(-1) != 0) {
@@ -313,6 +322,7 @@ public class WikipediaClient {
         return key.length() > 3 && key.endsWith("s") ? key.substring(0, key.length() - 1) : key;
     }
 
+    /** Lower-cases all but the first character (a whole code point, so emoji aren't split). */
     static String sentenceCase(String name) {
         if (name.isEmpty()) {
             return name;
@@ -365,6 +375,7 @@ public class WikipediaClient {
         }
     }
 
+    /** The real HTTP transport: no redirects, gzip asked for, and a watchdog for stalled bodies. */
     private static Transport httpTransport(String userAgent) {
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))

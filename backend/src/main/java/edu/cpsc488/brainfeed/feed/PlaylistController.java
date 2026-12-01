@@ -22,6 +22,7 @@ public class PlaylistController {
 
     static final int MAX_NAME = 50;
 
+    /** JSON body of POST /api/me/playlists. Unknown fields are refused (see App). */
     record CreatePlaylistRequest(String name) {
     }
 
@@ -36,6 +37,7 @@ public class PlaylistController {
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
 
+    /** Wired up in App. */
     public PlaylistController(PlaylistRepository playlists, AuthController auth) {
         this.playlists = playlists;
         this.auth = auth;
@@ -50,12 +52,14 @@ public class PlaylistController {
         routes.delete("/api/me/playlists/{id}/videos/{youtubeId}", this::handleRemoveVideo);
     }
 
+    /** GET /api/me/playlists: all the user's playlists with their videos, Watch later first. */
     private void handleList(Context ctx) {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("playlists", playlists.list(user.id())));
     }
 
+    /** POST /api/me/playlists: makes an empty playlist (201). 409 if the name is taken or they have 50. */
     private void handleCreate(Context ctx) {
         User user = requireWriter(ctx);
         CreatePlaylistRequest request = RequestBodies.parse(ctx, CreatePlaylistRequest.class);
@@ -63,6 +67,7 @@ public class PlaylistController {
         ctx.status(201).json(Map.of("playlist", playlists.create(user.id(), name)));
     }
 
+    /** DELETE /api/me/playlists/{id}: deletes it. 404 if it isn't theirs, or it's Watch later. */
     private void handleDelete(Context ctx) {
         User user = requireWriter(ctx);
         long id = parsePlaylistId(ctx.pathParam("id"));
@@ -72,6 +77,10 @@ public class PlaylistController {
         ctx.status(204);
     }
 
+    /**
+     * PUT /api/me/playlists/{id}/videos/{youtubeId}: adds the video; already there is fine. 400 if
+     * the video isn't in our database, 404 if the playlist isn't theirs, 409 if it's full.
+     */
     private void handleAddVideo(Context ctx) {
         User user = requireWriter(ctx);
         long id = parsePlaylistId(ctx.pathParam("id"));
@@ -80,6 +89,7 @@ public class PlaylistController {
         ctx.status(204);
     }
 
+    /** DELETE /api/me/playlists/{id}/videos/{youtubeId}: removes it. 404 if the playlist isn't theirs. */
     private void handleRemoveVideo(Context ctx) {
         User user = requireWriter(ctx);
         long id = parsePlaylistId(ctx.pathParam("id"));
@@ -90,6 +100,7 @@ public class PlaylistController {
         ctx.status(204);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
@@ -114,6 +125,7 @@ public class PlaylistController {
         return trimmed;
     }
 
+    /** A playlist id from the URL: a positive whole number, or a 400. */
     static long parsePlaylistId(String id) {
         try {
             long value = Long.parseLong(id);

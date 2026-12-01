@@ -17,6 +17,7 @@ interface Props {
 
 type Attempt = { choice: number; result: RetryResult };
 
+// A question's key: its video plus its number in that video's quiz.
 function keyOf(question: MissedQuestion) {
   return `${question.youtubeId}:${question.questionIndex}`;
 }
@@ -37,11 +38,13 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
   const cards = useRef(new Map<string, HTMLElement>());
   const listTop = useRef<HTMLParagraphElement>(null);
 
+  // Tracks whether the panel is still shown, so answers that arrive after it closes are dropped.
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  // Loads the list, and again each time Retry bumps `retry`. `cancelled` drops a replaced load.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -69,6 +72,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
     setFocusKey(null);
   }, [focusKey, data]);
 
+  // Takes one question off the screen and lowers the total, without asking the server again.
   function remove(key: string) {
     setData((current) => {
       if (!current) return current;
@@ -86,6 +90,8 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
     });
   }
 
+  // "Next" after a cleared question: removes it and moves focus to the question after it (or before
+  // it, if it was the last).
   function next(key: string) {
     const order = data?.topics.flatMap((topic) => topic.questions.map(keyOf)) ?? [];
     const at = order.indexOf(key);
@@ -93,6 +99,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
     remove(key);
   }
 
+  // Reloads the list quietly (no loading spinner), e.g. after finding a question was already cleared.
   async function refresh() {
     try {
       const loaded = await fetchMissedQuestions();
@@ -108,6 +115,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
     }
   }
 
+  // Sends one retry. One at a time: the ref catches a second click before the buttons re-render disabled.
   async function answer(question: MissedQuestion, choice: number) {
     if (pending.current) return;
     pending.current = true;
@@ -139,6 +147,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
   const clearedOnScreen = Object.values(attempts).filter((attempt) => attempt.result.cleared).length;
   const remaining = data ? Math.max(0, data.total - clearedOnScreen) : 0;
 
+  // One question card: its video link, the options (marked once answered) and the result.
   function renderQuestion(question: MissedQuestion) {
     const key = keyOf(question);
     const attempt = attempts[key];

@@ -93,6 +93,7 @@ const VERBS = {
   hide: ['hiding the Quick read for', 'Confirm hide'],
 } as const;
 
+// A date in the admin's own locale, without the time.
 function formatDate(value: string) {
   return new Date(value).toLocaleDateString();
 }
@@ -110,6 +111,7 @@ function BanReasonForm({ label, onConfirm, onCancel, verb = 'ban' }: {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Sends the reason. onConfirm (runAction) shows any error itself, so this only tracks busy.
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -159,8 +161,26 @@ const SECURITY_EVENT_LABELS: Record<string, string> = {
   admin_refresh_reading: 'Refresh Quick read',
   admin_hide_reading: 'Hide Quick read',
   admin_unhide_reading: 'Unhide Quick read',
+  login_password: 'Password OK, code next',
+  account_delete: 'Delete account',
+  account_deleted: 'Account deleted',
+  password_change: 'Change password',
+  username_change: 'Change username',
+  mfa_setup_started: 'Two-step setup started',
+  mfa_enable: 'Turn on two-step',
+  mfa_enabled: 'Two-step turned on',
+  mfa_disabled: 'Two-step turned off',
+  mfa_recovery_code_used: 'Recovery code used',
+  mfa_recovery_codes_replaced: 'New recovery codes',
+  leaderboard_visibility: 'Leaderboard setting changed',
+  audit_log_export: 'Audit log downloaded',
+  topic_add: 'Add topic',
   topic_added: 'AI topic added',
   quiz_report: 'Quiz reported',
+  quiz_answer_rate_limited: 'Too many quiz answers',
+  quiz_report_rate_limited: 'Too many quiz reports',
+  missed_question_retry_rate_limited: 'Too many retries',
+  leaderboard_rate_limited: 'Too many leaderboard requests',
 };
 
 // One boxed section of the page with a heading. role="region" + the heading make it a landmark
@@ -186,6 +206,7 @@ function AdminSection({ id, title, description, icon, children }: {
   );
 }
 
+/** A search box with a Search button, used above the users, videos and Quick reads tables. */
 function SearchForm({ label, placeholder, value, onChange, onSubmit }: {
   label: string;
   placeholder: string;
@@ -224,6 +245,7 @@ function DateAndIp({ date, ip }: { date: string | null; ip: string | null }) {
   );
 }
 
+/** A full-width row for an empty table ("No users found." or "Loading…"). */
 function EmptyRow({ columns, children }: { columns: number; children: ReactNode }) {
   return (
     <TableRow>
@@ -258,6 +280,7 @@ export default function AdminPage(navigation: PageNavigation) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [reloadingLog, setReloadingLog] = useState(false);
   const userSearchRun = useRef(0);
   const videoSearchRun = useRef(0);
   const readingSearchRun = useRef(0);
@@ -265,6 +288,7 @@ export default function AdminPage(navigation: PageNavigation) {
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
 
+  // 401: the session is gone, so back to login. 403: not an admin (anymore). Anything else: its message.
   function handleError(err: unknown) {
     if (err instanceof ApiError && err.status === 401) {
       onLogout();
@@ -293,17 +317,23 @@ export default function AdminPage(navigation: PageNavigation) {
     setReportedQuizzes(newReports);
   }
 
+  // The security log's Refresh button: loads the newest events again.
   async function reloadSecurityLog() {
     setError(null);
+    setReloadingLog(true);
     try {
       setSecurityEvents(await fetchSecurityLog());
     } catch (err) {
       handleError(err);
+    } finally {
+      setReloadingLog(false);
     }
   }
 
   const shownEvents = failuresOnly ? securityEvents.filter((e) => e.outcome === 'failure') : securityEvents;
 
+  // Loads every table at once when the page opens. One failure shows an error but doesn't stop
+  // the other tables from filling in.
   useEffect(() => {
     if (!user?.admin) return;
     void Promise.allSettled([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).then((results) => {
@@ -338,6 +368,7 @@ export default function AdminPage(navigation: PageNavigation) {
     }
   }
 
+  // Downloads the full admin log as CSV (the table only shows the newest entries).
   async function exportAuditLog() {
     setError(null);
     setNotice(null);
@@ -359,6 +390,7 @@ export default function AdminPage(navigation: PageNavigation) {
       if (run === userSearchRun.current) setUsers(found);
     });
   };
+  // Same as reloadUsers, for the videos table.
   const reloadVideos = () => {
     const run = ++videoSearchRun.current;
     return searchVideos(videoSearch).then((found) => {
@@ -366,6 +398,7 @@ export default function AdminPage(navigation: PageNavigation) {
     });
   };
 
+  // Same as reloadUsers, for the Quick reads table.
   const reloadReadings = () => {
     const run = ++readingSearchRun.current;
     return searchReadings(readingSearch).then((found) => {
@@ -373,6 +406,7 @@ export default function AdminPage(navigation: PageNavigation) {
     });
   };
 
+  // The search forms run their search and show any error at the top of the page.
   function submitReadingSearch(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -391,6 +425,7 @@ export default function AdminPage(navigation: PageNavigation) {
     reloadVideos().catch(handleError);
   }
 
+  // Bans a video from a pasted link or id, which works even for videos not in the feed yet.
   async function submitVideoLink(e: FormEvent) {
     e.preventDefault();
     const youtubeId = parseYoutubeId(videoLink);
@@ -557,7 +592,7 @@ export default function AdminPage(navigation: PageNavigation) {
             maxLength={MAX_REASON}
             onChange={(e) => setVideoLinkReason(e.target.value)}
           />
-          <Button type="submit" variant="destructive" disabled={videoLink.trim() === '' || videoLinkReason.trim() === ''}>
+          <Button type="submit" variant="destructive" disabled={acting || videoLink.trim() === '' || videoLinkReason.trim() === ''}>
             <Ban aria-hidden="true" />
             Ban video
           </Button>
@@ -976,9 +1011,9 @@ export default function AdminPage(navigation: PageNavigation) {
             />
             Failures only
           </label>
-          <Button variant="outline" size="sm" className="ml-auto" onClick={() => void reloadSecurityLog()}>
-            <RefreshCw aria-hidden="true" />
-            Refresh
+          <Button variant="outline" size="sm" className="ml-auto" disabled={reloadingLog} onClick={() => void reloadSecurityLog()}>
+            <RefreshCw aria-hidden="true" className={reloadingLog ? 'animate-spin' : undefined} />
+            {reloadingLog ? 'Refreshing…' : 'Refresh'}
           </Button>
         </div>
         <div className="max-h-[28rem] overflow-y-auto rounded-md border">

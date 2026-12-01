@@ -109,6 +109,7 @@ final class SubjectGuesser {
             "introduction", "advanced", "how", "what", "learn", "learning", "beginner", "101", "exam",
             "certification", "certificate", "course", "fundamental");
 
+    /** Static helpers only. */
     private SubjectGuesser() {
     }
 
@@ -170,6 +171,7 @@ final class SubjectGuesser {
         return Optional.ofNullable(subjects.get(FALLBACK));
     }
 
+    /** The place whose keywords include this word, if that place is in the catalog. */
     private static Optional<Topic> lookUp(String word, Map<String, Set<String>> keywords, Map<String, Topic> places) {
         for (Map.Entry<String, Set<String>> entry : keywords.entrySet()) {
             if (entry.getValue().contains(word) && places.containsKey(entry.getKey())) {
@@ -206,6 +208,7 @@ final class SubjectGuesser {
         return subject;
     }
 
+    /** At least 3 characters and not a stop word, so "and" or "intro" can't place a topic. */
     private static boolean meaningful(String word) {
         return word.length() >= 3 && !STOP_WORDS.contains(word);
     }

@@ -33,6 +33,7 @@ public class LoginThrottle {
         this(10, 10, 100, Duration.ofMinutes(15));
     }
 
+    /** For tests, with small limits. */
     LoginThrottle(int perIp, int perAccountFromIp, int perAccount, Duration window) {
         this.perIp = new LoginRateLimiter(perIp, window);
         this.perAccountFromIp = new LoginRateLimiter(perAccountFromIp, window);

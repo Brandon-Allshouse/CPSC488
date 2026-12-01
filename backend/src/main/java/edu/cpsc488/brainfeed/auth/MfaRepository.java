@@ -29,10 +29,12 @@ public class MfaRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public MfaRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
 
+    /** The user's stored secret, confirmed or still waiting for setup, or empty if there's none. */
     Optional<Secret> findSecret(long userId) {
         String sql = "SELECT secret_encrypted, enabled_at IS NOT NULL AS enabled FROM user_mfa WHERE user_id = ?";
         try (Connection conn = dataSource.getConnection();
@@ -48,6 +50,7 @@ public class MfaRepository {
         }
     }
 
+    /** Whether setup has been confirmed. */
     boolean isEnabled(long userId) {
         return findSecret(userId).map(Secret::enabled).orElse(false);
     }
@@ -134,6 +137,7 @@ public class MfaRepository {
         }) == 1;
     }
 
+    /** How many of the user's recovery codes are still unused. */
     int recoveryCodesLeft(long userId) {
         String sql = "SELECT count(*) FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL";
         try (Connection conn = dataSource.getConnection();
@@ -196,6 +200,7 @@ public class MfaRepository {
         return token;
     }
 
+    /** The pending login for this raw token, if it exists and hasn't expired. Only the hash is looked up. */
     Optional<PendingLogin> findPendingLogin(String token) {
         String sql = "SELECT user_id FROM mfa_pending_logins WHERE token_hash = ? AND expires_at > now()";
         try (Connection conn = dataSource.getConnection();
@@ -234,6 +239,8 @@ public class MfaRepository {
                 ps.setString(1, hash);
                 ps.setInt(2, maxAttempts);
                 try (ResultSet rs = ps.executeQuery()) {
+                    // No row updated means it expired, was already ended, or is at the limit:
+                    // treat it as gone.
                     attempts = rs.next() ? rs.getInt(1) : maxAttempts;
                 }
             }
@@ -248,6 +255,7 @@ public class MfaRepository {
         });
     }
 
+    /** Ends a pending login, expired or not. */
     void deletePendingLogin(String token) {
         update("DELETE FROM mfa_pending_logins WHERE token_hash = ?", ps -> ps.setString(1, SessionRepository.hash(token)));
     }
@@ -257,6 +265,7 @@ public class MfaRepository {
         update("DELETE FROM mfa_pending_logins WHERE expires_at <= now()", ps -> { });
     }
 
+    /** Replaces all of the user's recovery codes with these, on the caller's transaction. */
     private static void insertRecoveryCodes(Connection conn, long userId, List<String> codeHashes) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("DELETE FROM mfa_recovery_codes WHERE user_id = ?")) {
             ps.setLong(1, userId);
@@ -275,9 +284,11 @@ public class MfaRepository {
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */
     private interface Binder {
+        /** Sets the parameters on {@code ps}. */
         void bind(PreparedStatement ps) throws SQLException;
     }
 
+    /** Runs one INSERT, UPDATE or DELETE on its own connection. Returns how many rows changed. */
     private int update(String sql, Binder binder) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {

@@ -20,9 +20,11 @@ public class ReadingController {
     // The feed shows one after every few videos, so 30 covers 150+ videos of scrolling.
     static final int MAX_READINGS = 30;
 
+    /** JSON body of GET /api/readings. */
     record ReadingsResponse(List<ReadingRepository.Reading> readings) {
     }
 
+    /** The parsed ?topics= ids and ?seed= (0 when left out). */
     record ReadingsQuery(Set<Integer> topicIds, long seed) {
     }
 
@@ -32,14 +34,17 @@ public class ReadingController {
     private final RequestLimit limit = RequestLimit.perIp("readings_rate_limited",
             FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
+    /** Wired up in App. */
     public ReadingController(ReadingRepository readings) {
         this.readings = readings;
     }
 
+    /** Adds GET /api/readings. */
     public void register(RoutesConfig routes) {
         routes.get("/api/readings", this::handleReadings);
     }
 
+    /** GET /api/readings: up to 30 stored Quick reads for the topics, shuffled by the seed. */
     private void handleReadings(Context ctx) {
         limit.checkIp(ctx);
         ReadingsQuery query = parseQuery(ctx.queryParam("topics"), ctx.queryParam("seed"));

@@ -71,10 +71,12 @@ public class Mfa {
         this.clock = clock;
     }
 
+    /** Whether two-step verification is on (setup confirmed, not just started). */
     boolean isEnabled(long userId) {
         return repository.isEnabled(userId);
     }
 
+    /** How many unused recovery codes the user has, for the Account page. */
     int recoveryCodesLeft(long userId) {
         return repository.recoveryCodesLeft(userId);
     }
@@ -171,6 +173,7 @@ public class Mfa {
         return repository.replaceRecoveryCodes(userId, hashes(codes)) ? Optional.of(codes) : Optional.empty();
     }
 
+    /** Turns it off. The caller checks password and code first (MfaController). */
     void disable(long userId) {
         repository.disable(userId);
     }
@@ -183,6 +186,7 @@ public class Mfa {
         return repository.createPendingLogin(userId, PENDING_LOGIN);
     }
 
+    /** Whose pending login this cookie token is, or empty if it's unknown or expired. */
     Optional<Long> pendingLoginUser(String token) {
         return repository.findPendingLogin(token).map(MfaRepository.PendingLogin::userId);
     }
@@ -197,12 +201,14 @@ public class Mfa {
         return repository.failPendingLogin(token, PENDING_LOGIN_ATTEMPTS);
     }
 
+    /** Ends a pending login early, e.g. when the account was banned or deleted meanwhile. */
     void cancelLogin(String token) {
         repository.deletePendingLogin(token);
     }
 
     // --- Helpers ---
 
+    /** The current 30-second TOTP step, from the injectable clock. */
     private long now() {
         return Totp.stepAt(clock.instant());
     }
@@ -223,6 +229,7 @@ public class Mfa {
         return Totp.matchingStep(secret, code, now());
     }
 
+    /** The stored form of each recovery code; the codes themselves are never saved. */
     private List<String> hashes(List<String> codes) {
         List<String> hashes = new ArrayList<>(codes.size());
         for (String code : codes) {
@@ -279,15 +286,18 @@ public class Mfa {
         perAccountDaily.undoLast(accountKey(userId));
     }
 
+    /** The 429 for too many codes, logged as a security event. Returned so callers can {@code throw} it. */
     private ApiException tooMany(Context ctx, long userId, String event, String when) {
         SecurityLog.failure(event, ctx, userId, "rate limited");
         return ApiException.tooManyRequests("Too many codes tried. " + when);
     }
 
+    /** Rate limit key for the caller's IP (IPv6 by its /64). */
     private static String ipKey(Context ctx) {
         return "ip:" + ClientIp.limitKey(ctx.ip());
     }
 
+    /** Rate limit key for the account. */
     private static String accountKey(long userId) {
         return "user:" + userId;
     }

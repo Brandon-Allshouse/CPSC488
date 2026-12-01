@@ -42,11 +42,13 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
     moveFocus.current = false;
   }, [state.kind]);
 
+  // Changes step and asks the focus effect above to move focus to the new step.
   function go(next: State) {
     moveFocus.current = true;
     setState(next);
   }
 
+  // Sends the report. A 401 means a guest (or an expired session), who is asked to log in instead.
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (reason === null || state.kind === 'sending') return;

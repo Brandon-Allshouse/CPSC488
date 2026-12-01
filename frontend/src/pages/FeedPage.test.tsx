@@ -994,7 +994,21 @@ describe('FeedPage', () => {
     fireEvent.click(screen.getByText('Profile'));
     fireEvent.click(menuItem('Your videos'));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Server error');
+    expect((await screen.findByRole('alert')).textContent).toContain('Server error');
+  });
+
+  it('loads the playlists again from Try again on Your videos', async () => {
+    const watchLater: Playlist = { id: 1, name: 'Watch later', watchLater: true, videos: [] };
+    vi.mocked(fetchMyPlaylists).mockRejectedValueOnce(new Error('Server error')).mockResolvedValue([watchLater]);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    renderFeed();
+
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(menuItem('Your videos'));
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('region', { name: 'Watch later' })).toBeTruthy();
+    expect(fetchMyPlaylists).toHaveBeenCalledTimes(2);
   });
 
   it('sends the user to log in again if their session expired while loading playlists', async () => {

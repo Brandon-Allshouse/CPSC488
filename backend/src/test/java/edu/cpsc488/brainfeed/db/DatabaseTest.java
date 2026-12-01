@@ -7,13 +7,16 @@ import javax.sql.DataSource;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DatabaseTest {
 
@@ -92,5 +95,33 @@ class DatabaseTest {
         assertEquals(1, thrown.getSuppressed().length);
         assertEquals("connection is broken", thrown.getSuppressed()[0].getMessage());
         assertEquals(List.of("setAutoCommit(false)", "rollback", "setAutoCommit(true)", "close"), calls);
+    }
+
+    @Test
+    void knowsWhenTheDatabaseIsUnreachable() {
+        // the pool timing out, wrapped the way repositories wrap SQLExceptions
+        assertTrue(Database.isUnreachable(new RuntimeException(new SQLTransientConnectionException("timed out"))));
+        // Postgres: connection refused or broken (class 08), and the server shutting down
+        assertTrue(Database.isUnreachable(new SQLException("refused", "08001")));
+        assertTrue(Database.isUnreachable(new RuntimeException(new SQLException("gone", "08006"))));
+        assertTrue(Database.isUnreachable(new SQLException("shutting down", "57P01")));
+    }
+
+    @Test
+    void ordinaryErrorsAreNotOutages() {
+        assertFalse(Database.isUnreachable(null));
+        assertFalse(Database.isUnreachable(new IllegalStateException("bug")));
+        // a bad query or a constraint violation is our problem, not the database being down
+        assertFalse(Database.isUnreachable(new RuntimeException(new SQLException("syntax error", "42601"))));
+        assertFalse(Database.isUnreachable(new SQLException("duplicate key", "23505")));
+        assertFalse(Database.isUnreachable(new SQLException("no state")));
+    }
+
+    @Test
+    void aCauseChainThatLoopsDoesntHang() {
+        RuntimeException a = new RuntimeException("a");
+        RuntimeException b = new RuntimeException("b", a);
+        a.initCause(b);
+        assertFalse(Database.isUnreachable(a));
     }
 }

@@ -108,6 +108,21 @@ describe('WatchHistoryPage', () => {
     expect(screen.queryByRole('button', { name: 'Clear history' })).toBeNull();
   });
 
+  it('sends one remove on a double click and turns the buttons off while it is sending', async () => {
+    let finish: () => void = () => {};
+    vi.mocked(removeFromWatchHistory).mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    renderPage();
+    const remove = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remove Test video 1 from your history' });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+    expect(remove.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove Test video 2 from your history' }).disabled).toBe(true);
+    finish();
+    await vi.waitFor(() => expect(screen.queryByText('Test video 1')).toBeNull());
+    expect(removeFromWatchHistory).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove Test video 2 from your history' }).disabled).toBe(false);
+  });
+
   it('shows an error if clearing fails, and keeps the videos', async () => {
     vi.mocked(clearWatchHistory).mockRejectedValue(new ApiError(500, 'Something went wrong on our end.'));
     renderPage();

@@ -26,6 +26,7 @@ final class ReadingText {
     // a sentence ends with . ! or ? followed by a space, or at the end of the paragraph
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+");
 
+    /** Static helpers only. */
     private ReadingText() {
     }
 

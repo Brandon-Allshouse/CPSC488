@@ -308,6 +308,21 @@ describe('AdminPage', () => {
     await vi.waitFor(() => expect(banVideo).toHaveBeenCalledWith('dQw4w9WgXcQ', 'Not educational'));
   });
 
+  it('turns Ban video off while the ban is being sent', async () => {
+    let finish: () => void = () => {};
+    vi.mocked(banVideo).mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    renderPage();
+    await screen.findByText('testuser');
+    fireEvent.change(screen.getByLabelText('YouTube link or video id'), { target: { value: 'dQw4w9WgXcQ' } });
+    fireEvent.change(screen.getByLabelText('Reason for banning this link'), { target: { value: 'Not educational' } });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Ban video' });
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(button.disabled).toBe(true));
+    finish();
+    await screen.findByText('Banned video dQw4w9WgXcQ.');
+    expect(banVideo).toHaveBeenCalledTimes(1);
+  });
+
   it("doesn't send a link that isn't a YouTube video", async () => {
     renderPage();
     await screen.findByText('testuser');
@@ -525,6 +540,30 @@ describe('AdminPage', () => {
       fireEvent.click(within(section).getByRole('button', { name: 'Refresh' }));
       expect(await within(section).findByText('wrong password')).toBeTruthy();
       expect(fetchSecurityLog).toHaveBeenCalledTimes(2);
+    });
+
+    it('turns Refresh off while the log is loading, so it sends one request at a time', async () => {
+      renderPage();
+      const section = await screen.findByRole('region', { name: 'Security log' });
+      await within(section).findByText('Nothing logged yet.');
+      let finish: (events: never[]) => void = () => {};
+      vi.mocked(fetchSecurityLog).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+      fireEvent.click(within(section).getByRole('button', { name: 'Refresh' }));
+      const busy = within(section).getByRole<HTMLButtonElement>('button', { name: 'Refreshing…' });
+      expect(busy.disabled).toBe(true);
+      finish([]);
+      expect(await within(section).findByRole('button', { name: 'Refresh' })).toBeTruthy();
+    });
+
+    it('gives account and two-step events friendly names', async () => {
+      vi.mocked(fetchSecurityLog).mockResolvedValue([
+        { ...signUp, event: 'password_change' },
+        { ...signUp, time: '2026-11-28T11:00:00Z', event: 'mfa_enabled' },
+      ]);
+      renderPage();
+      const section = await screen.findByRole('region', { name: 'Security log' });
+      expect(await within(section).findByText('Change password')).toBeTruthy();
+      expect(within(section).getByText('Two-step turned on')).toBeTruthy();
     });
 
     it('shows the error when Refresh fails', async () => {

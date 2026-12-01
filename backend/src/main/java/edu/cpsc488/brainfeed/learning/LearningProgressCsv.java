@@ -14,9 +14,11 @@ public final class LearningProgressCsv {
             "Completed at (UTC offset)", "Last reviewed at (UTC offset)",
             "Review due at (UTC offset)", "Due for review", "Watch URL");
 
+    /** Static helpers only. */
     private LearningProgressCsv() {
     }
 
+    /** The CSV download as bytes. The export is small, so it's built in memory. */
     public static byte[] encode(LearningProgressService.Snapshot snapshot) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (Writer writer = new OutputStreamWriter(bytes, StandardCharsets.UTF_8)) {
@@ -41,6 +43,7 @@ public final class LearningProgressCsv {
         }
     }
 
+    /** One CSV line, ending in CRLF as RFC 4180 asks. */
     private static void writeRow(Writer writer, List<String> cells) throws IOException {
         for (int index = 0; index < cells.size(); index++) {
             if (index != 0) {

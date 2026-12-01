@@ -41,11 +41,13 @@ final class TopicNames {
 
     /** A name that passed, or why it didn't (a message for the user). */
     record Checked(String name, String problem) {
+        /** Whether the name passed. */
         boolean ok() {
             return problem == null;
         }
     }
 
+    /** Static helpers only. */
     private TopicNames() {
     }
 

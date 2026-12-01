@@ -63,9 +63,11 @@ public class FeedController {
     public static final String SLOW_DOWN = "Too many requests. Wait a minute and try again.";
     public static final String SLOW_DOWN_CHANGES = "You're making changes very fast. Wait a minute and try again.";
 
+    /** JSON body of PUT /api/me/interests. Unknown fields are refused (see App). */
     record InterestsRequest(List<Integer> topicIds) {
     }
 
+    /** JSON body of PUT /api/me/video-feedback/{youtubeId}: "liked" or "disliked". */
     record FeedbackRequest(String feedback) {
     }
 
@@ -95,6 +97,7 @@ public class FeedController {
      * its own limits; the feed just says what it served and to whom.
      */
     public interface StudyPrefetcher {
+        /** Lines up summaries for these videos, in the order shown. {@code ip} counts toward a per-IP cap. */
         void prefetch(List<String> youtubeIds, String ip);
     }
 
@@ -111,6 +114,7 @@ public class FeedController {
         this(topics, videos, auth, fetcher, (ids, ip) -> { });
     }
 
+    /** Wired up in App: {@code fetcher} is the FeedRefresher (or a no-op without a YouTube key). */
     public FeedController(TopicRepository topics, VideoRepository videos, AuthController auth,
                           MissingVideoFetcher fetcher, StudyPrefetcher prefetcher) {
         this.topics = topics;
@@ -138,12 +142,14 @@ public class FeedController {
         ctx.json(Map.of("topics", topics.listAll()));
     }
 
+    /** GET /api/me/interests: the topic ids the user picked, empty if none yet. */
     private void handleGetInterests(Context ctx) {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("topicIds", topics.findInterests(user.id())));
     }
 
+    /** PUT /api/me/interests: replaces the user's picked topics (all must exist) and echoes them back. */
     private void handlePutInterests(Context ctx) {
         User user = requireWriter(ctx);
         InterestsRequest req = RequestBodies.parse(ctx, InterestsRequest.class);
@@ -152,6 +158,7 @@ public class FeedController {
         ctx.json(Map.of("topicIds", List.copyOf(picked)));
     }
 
+    /** GET /api/me/video-feedback: the user's liked and disliked videos, A to Z by title. */
     private void handleGetFeedback(Context ctx) {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
@@ -160,6 +167,10 @@ public class FeedController {
                 "dislikedVideos", videos.findFeedback(user.id(), "disliked")));
     }
 
+    /**
+     * PUT /api/me/video-feedback/{youtubeId}: saves a like or dislike. 400 if the video isn't in our
+     * database, 409 for a new vote past VideoRepository.MAX_VOTES.
+     */
     private void handlePutFeedback(Context ctx) {
         User user = requireWriter(ctx);
         String youtubeId = checkYoutubeId(ctx.pathParam("youtubeId"));
@@ -171,6 +182,7 @@ public class FeedController {
         ctx.status(204);
     }
 
+    /** DELETE /api/me/video-feedback/{youtubeId}: clears the user's vote; clearing none is fine too. */
     private void handleDeleteFeedback(Context ctx) {
         User user = requireWriter(ctx);
         String youtubeId = checkYoutubeId(ctx.pathParam("youtubeId"));
@@ -303,6 +315,7 @@ public class FeedController {
         return topics.existingIds(ids);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
@@ -326,6 +339,7 @@ public class FeedController {
         return youtubeId;
     }
 
+    /** "liked" or "disliked", exactly; anything else is a 400. */
     static String checkFeedback(String feedback) {
         if (!"liked".equals(feedback) && !"disliked".equals(feedback)) {
             throw ApiException.badRequest("Feedback must be liked or disliked.");
@@ -333,6 +347,7 @@ public class FeedController {
         return feedback;
     }
 
+    /** The trimmed value, or {@code fallback} when it's missing or blank. */
     private static String orDefault(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value.trim();
     }

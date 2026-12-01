@@ -31,6 +31,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Deletes the account after the password check. Only runs with the box ticked and a password typed.
   async function handleDelete(event: FormEvent) {
     event.preventDefault();
     if (deleting || !confirmed || password === '') return;

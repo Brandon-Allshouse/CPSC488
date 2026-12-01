@@ -6,6 +6,7 @@ import io.javalin.http.HttpResponseException;
 /** Shared helper for reading JSON request bodies in controllers. */
 public final class RequestBodies {
 
+    /** Static helpers only. */
     private RequestBodies() {
     }
 

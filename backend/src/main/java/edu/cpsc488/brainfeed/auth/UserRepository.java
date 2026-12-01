@@ -38,6 +38,7 @@ public class UserRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public UserRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -231,9 +232,14 @@ public class UserRepository {
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */
     private interface Binder {
+        /** Sets the parameters on {@code ps}. */
         void bind(PreparedStatement ps) throws SQLException;
     }
 
+    /**
+     * Runs a query built on {@link #SELECT_CREDENTIALS} and maps the first row, with the password
+     * hash and the ban and two-step flags.
+     */
     private Optional<Credentials> findCredentials(String sql, Binder binder) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {

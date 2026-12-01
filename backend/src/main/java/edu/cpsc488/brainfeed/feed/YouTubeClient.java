@@ -58,6 +58,7 @@ public class YouTubeClient {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
+    /** @param apiKey YOUTUBE_API_KEY; kept server-side and never logged */
     public YouTubeClient(String apiKey) {
         this.apiKey = apiKey;
     }
@@ -88,6 +89,7 @@ public class YouTubeClient {
         return withLengths;
     }
 
+    /** GETs a YouTube API URL and parses the JSON reply, with the size and time limits of {@link #send}. */
     private JsonNode get(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(10))
@@ -156,6 +158,7 @@ public class YouTubeClient {
         return body;
     }
 
+    /** videos.list for one video's description only. */
     static String videosUrl(String videoId, String apiKey) {
         return VIDEOS_URL
                 + "?part=snippet&id=" + URLEncoder.encode(videoId, StandardCharsets.UTF_8)
@@ -267,6 +270,7 @@ public class YouTubeClient {
                 .replace("&amp;", "&");
     }
 
+    /** Control characters become spaces, then it's trimmed and cut to {@code maxLength} characters. */
     static String clean(String s, int maxLength) {
         return cut(s.replaceAll("\\p{Cntrl}", " ").strip(), maxLength);
     }

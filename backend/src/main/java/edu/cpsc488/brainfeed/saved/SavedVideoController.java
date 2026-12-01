@@ -31,6 +31,7 @@ public class SavedVideoController {
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
 
+    /** Wired up in App; the user comes from the session cookie. */
     public SavedVideoController(SavedVideoRepository savedVideos, AuthController auth) {
         this(savedVideos, auth::currentUser);
     }
@@ -41,12 +42,14 @@ public class SavedVideoController {
         this.currentUser = currentUser;
     }
 
+    /** Adds the list, save and remove routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/me/saved-videos", this::handleList);
         routes.post("/api/me/saved-videos/{youtubeId}", this::handleSave);
         routes.delete("/api/me/saved-videos/{youtubeId}", this::handleRemove);
     }
 
+    /** GET /api/me/saved-videos: {videos}, newest saved first. */
     private void handleList(Context ctx) {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
@@ -57,6 +60,7 @@ public class SavedVideoController {
         ));
     }
 
+    /** POST /api/me/saved-videos/{youtubeId}: saves it (again is fine). 404 for an unknown video. */
     private void handleSave(Context ctx) {
         User user = requireWriter(ctx);
         String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
@@ -70,6 +74,7 @@ public class SavedVideoController {
         ctx.status(204);
     }
 
+    /** DELETE /api/me/saved-videos/{youtubeId}: removes it, even if it wasn't saved. 204. */
     private void handleRemove(Context ctx) {
         User user = requireWriter(ctx);
         String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
@@ -79,6 +84,7 @@ public class SavedVideoController {
         ctx.status(204);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return currentUser.apply(ctx)
                 .orElseThrow(() ->
@@ -93,6 +99,7 @@ public class SavedVideoController {
         return user;
     }
 
+    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400 before any query runs. */
     static String validateYoutubeId(String youtubeId) {
         if (youtubeId == null || !YOUTUBE_ID.matcher(youtubeId).matches()) {
             throw ApiException.badRequest("Invalid video id.");

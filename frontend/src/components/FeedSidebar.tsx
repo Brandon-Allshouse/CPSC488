@@ -31,6 +31,7 @@ interface Props {
   };
 }
 
+/** One sidebar link. `active` marks the page you're on (aria-current) and colors it. */
 function NavItem({ icon, active, onClick, children }: {
   icon: ReactNode;
   active?: boolean;

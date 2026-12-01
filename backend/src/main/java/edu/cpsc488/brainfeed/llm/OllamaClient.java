@@ -73,11 +73,13 @@ public class OllamaClient implements Llm {
         this.model = model;
     }
 
+    /** The configured model name (OLLAMA_MODEL), e.g. gemma4:e4b. */
     @Override
     public String model() {
         return model;
     }
 
+    /** Uses the overall reply cap, {@link #MAX_REPLY_TOKENS}. */
     @Override
     public String chat(String system, String user, JsonNode schema) throws IOException, InterruptedException {
         return chat(system, user, schema, MAX_REPLY_TOKENS);
@@ -114,6 +116,7 @@ public class OllamaClient implements Llm {
                 String.format(Locale.ROOT, "%.1f", (System.nanoTime() - start) / 1e9));
     }
 
+    /** POSTs to /api/chat and parses the reply. Error messages give the status, never the prompt. */
     private JsonNode send(String requestBody) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(chatUrl)
                 .timeout(TIMEOUT)
@@ -141,10 +144,12 @@ public class OllamaClient implements Llm {
         return body;
     }
 
+    /** The request JSON with the default reply cap. */
     static String requestBody(String model, String system, String user, JsonNode schema) {
         return requestBody(model, system, user, schema, MAX_REPLY_TOKENS);
     }
 
+    /** The /api/chat request JSON: no thinking, output held to the schema, low temperature, capped reply. */
     static String requestBody(String model, String system, String user, JsonNode schema, int maxReplyTokens) {
         ObjectNode body = baseBody(model);
         // Thinking models (Qwen 3) would spend a minute reasoning first. We don't need it here.
@@ -191,6 +196,7 @@ public class OllamaClient implements Llm {
                 body.path("done_reason").asText(""));
     }
 
+    /** The reply text, or an IOException if Ollama sent no message content. */
     static String content(JsonNode body) throws IOException {
         JsonNode content = body.path("message").path("content");
         if (!content.isTextual()) {
@@ -199,6 +205,7 @@ public class OllamaClient implements Llm {
         return content.textValue();
     }
 
+    /** Ollama's error text on one line, at most 200 characters, so it's safe to put in a log. */
     static String errorMessage(JsonNode body) {
         String message = body.path("error").asText("unknown error").replaceAll("\\p{Cntrl}", " ").strip();
         return message.length() > 200 ? message.substring(0, 200) : message;

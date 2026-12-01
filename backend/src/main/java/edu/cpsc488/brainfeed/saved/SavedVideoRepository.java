@@ -18,6 +18,7 @@ public class SavedVideoRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public SavedVideoRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -66,6 +67,7 @@ public class SavedVideoRepository {
         });
     }
 
+    /** Row-locks the user until commit, so their saves take turns against the notebook limit. */
     private static void lockUser(Connection conn, long userId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM users WHERE id = ? FOR NO KEY UPDATE")) {
             ps.setLong(1, userId);
@@ -73,6 +75,7 @@ public class SavedVideoRepository {
         }
     }
 
+    /** Whether the video is already in the user's notebook. */
     private static boolean isSaved(Connection conn, long userId, String youtubeId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT 1 FROM saved_videos WHERE user_id = ? AND youtube_id = ?")) {
@@ -84,6 +87,7 @@ public class SavedVideoRepository {
         }
     }
 
+    /** Whether the video is in the videos table at all. */
     private static boolean videoExists(Connection conn, String youtubeId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM videos WHERE youtube_id = ?")) {
             ps.setString(1, youtubeId);
@@ -93,6 +97,10 @@ public class SavedVideoRepository {
         }
     }
 
+    /**
+     * Removes a video from the user's notebook. Its note and learning progress go with it
+     * (ON DELETE CASCADE). Removing one that isn't saved does nothing.
+     */
     public void remove(long userId, String youtubeId) {
         String sql = """
                 DELETE FROM saved_videos

@@ -31,20 +31,24 @@ public class StudyNoteController {
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
 
+    /** Wired up in App; the user comes from the session cookie. */
     public StudyNoteController(StudyNoteRepository notes, AuthController auth) {
         this(notes, auth::currentUser);
     }
 
+    /** Lets tests stand in for the session lookup. */
     StudyNoteController(StudyNoteRepository notes, Function<Context, Optional<User>> currentUser) {
         this.notes = notes;
         this.currentUser = currentUser;
     }
 
+    /** Adds the list and save routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/me/study-notes", this::handleList);
         routes.put("/api/me/study-notes/{youtubeId}", this::handleSave);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context context) {
         return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
@@ -57,12 +61,14 @@ public class StudyNoteController {
         return user;
     }
 
+    /** GET /api/me/study-notes: {notes}, every note the user wrote, newest edit first. */
     private void handleList(Context context) {
         readLimit.checkIp(context);
         User user = requireUser(context);
         context.json(Map.of("notes", notes.list(user.id())));
     }
 
+    /** PUT /api/me/study-notes/{youtubeId}: body must be exactly {"note": "..."}. Returns the saved note. */
     private void handleSave(Context context) {
         User user = requireWriter(context);
         String youtubeId = SavedVideoController.validateYoutubeId(context.pathParam("youtubeId"));
@@ -76,6 +82,7 @@ public class StudyNoteController {
         context.json(Map.of("note", saved));
     }
 
+    /** Up to 2,000 characters with no NUL (Postgres text can't hold it). Blank becomes empty. */
     static String checkNote(String note) {
         if (note == null || note.length() > MAX_NOTE_LENGTH || note.indexOf('\0') >= 0) {
             throw ApiException.badRequest("Notes must be text of at most " + MAX_NOTE_LENGTH + " characters.");

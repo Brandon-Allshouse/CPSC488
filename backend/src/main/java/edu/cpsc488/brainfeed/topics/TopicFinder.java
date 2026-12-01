@@ -51,6 +51,7 @@ public class TopicFinder {
     private final LoginRateLimiter newOverall = new LoginRateLimiter(LIMITS.perDay(), Duration.ofDays(1));
     private static final String OVERALL = "all";
 
+    /** Wired up in App. */
     public TopicFinder(AiTopicRepository repository) {
         this.repository = repository;
     }
@@ -97,6 +98,7 @@ public class TopicFinder {
         return found;
     }
 
+    /** Adds a new topic within the daily limits, giving the counts back if nothing was added. */
     private Found create(long userId, String name, boolean allowTypos) {
         String userKey = "user:" + userId;
         // Taken up front so parallel adds can't all pass, and given back below if nothing was added.
@@ -132,11 +134,13 @@ public class TopicFinder {
         };
     }
 
+    /** 429 for a user who already added their new topics for the day. */
     private static ApiException userLimit() {
         return ApiException.tooManyRequests(
                 "You've added " + LIMITS.perUserPerDay() + " new topics today. Try again tomorrow.");
     }
 
+    /** 429 once everyone together has added the day's new topics. */
     private static ApiException dailyLimit() {
         return ApiException.tooManyRequests("We've hit today's limit for new topics. Try again tomorrow.");
     }

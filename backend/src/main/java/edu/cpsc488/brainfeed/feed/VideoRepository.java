@@ -19,6 +19,7 @@ public class VideoRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public VideoRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -177,6 +178,7 @@ public class VideoRepository {
         }
     }
 
+    /** Runs a feed query and reads its rows into videos, in order. */
     private static List<Video> readVideos(PreparedStatement ps) throws SQLException {
         List<Video> videos = new ArrayList<>();
         try (ResultSet rs = ps.executeQuery()) {

@@ -30,6 +30,7 @@ public class PlaylistRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public PlaylistRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -62,6 +63,8 @@ public class PlaylistRepository {
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, userId);
             try (ResultSet rs = ps.executeQuery()) {
+                // One row per video (an empty playlist gets one row with no video), already in display order,
+                // so the rows are grouped into playlists as they come.
                 while (rs.next()) {
                     long id = rs.getLong("id");
                     Playlist playlist = playlists.get(id);
@@ -213,6 +216,7 @@ public class PlaylistRepository {
         }
     }
 
+    /** Whether the playlist exists and belongs to the user. */
     private boolean owns(long userId, long playlistId) {
         String sql = "SELECT 1 FROM playlists WHERE id = ? AND user_id = ?";
         try (Connection conn = dataSource.getConnection();
@@ -243,6 +247,7 @@ public class PlaylistRepository {
         }
     }
 
+    /** Whether the video is already in the playlist. */
     private static boolean contains(Connection conn, long playlistId, String youtubeId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT 1 FROM playlist_videos WHERE playlist_id = ? AND youtube_id = ?")) {
@@ -254,6 +259,7 @@ public class PlaylistRepository {
         }
     }
 
+    /** Whether the video is in our videos table. */
     private static boolean videoExists(Connection conn, String youtubeId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM videos WHERE youtube_id = ?")) {
             ps.setString(1, youtubeId);

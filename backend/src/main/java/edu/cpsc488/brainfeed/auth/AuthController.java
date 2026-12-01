@@ -42,18 +42,23 @@ public class AuthController {
     record LoginRequest(String email, String password) {
     }
 
+    /** JSON body of POST /api/auth/register. */
     record RegisterRequest(String email, String username, String password) {
     }
 
+    /** JSON body of DELETE /api/me/account. */
     record DeleteAccountRequest(String password) {
     }
 
+    /** JSON body of PUT /api/me/password. */
     record ChangePasswordRequest(String currentPassword, String newPassword) {
     }
 
+    /** JSON body of PUT /api/me/username. */
     record ChangeUsernameRequest(String username, String password) {
     }
 
+    /** JSON body of POST /api/auth/mfa: an authenticator app code or a recovery code. */
     record MfaLoginRequest(String code) {
     }
 
@@ -82,6 +87,10 @@ public class AuthController {
     // 20 signup attempts per hour per IP.
     private final LoginRateLimiter registrations = new LoginRateLimiter(20, Duration.ofHours(1));
 
+    /**
+     * Wired up in App. {@code secureCookies} (COOKIE_SECURE) adds the Secure flag and the __Host-
+     * cookie names, for when the site is served over HTTPS.
+     */
     public AuthController(UserRepository users, SessionRepository sessions, PasswordHasher hasher,
                           PasswordPolicy policy, Mfa mfa, boolean secureCookies) {
         this.users = users;
@@ -107,6 +116,10 @@ public class AuthController {
         routes.put("/api/me/username", this::handleChangeUsername);
     }
 
+    /**
+     * POST /api/auth/register: creates the account and logs it in (201 with the user). The password
+     * must pass {@link PasswordPolicy}; a taken email or username is a 409 from UserRepository.
+     */
     private void handleRegister(Context ctx) {
         // Counted before validation on purpose: invalid attempts still cost us work (breach check,
         // hashing) and can still be used to probe which emails are taken. Checked and counted in
@@ -140,6 +153,11 @@ public class AuthController {
         ctx.status(201).json(Map.of("user", user));
     }
 
+    /**
+     * POST /api/auth/login: checks email and password and starts a session, or, with two-step
+     * verification on, answers {@code {mfaRequired: true}} and sets the pending-login cookie instead.
+     * Unknown emails and wrong passwords get the same message and take the same time.
+     */
     private void handleLogin(Context ctx) {
         LoginRequest req = RequestBodies.parse(ctx, LoginRequest.class);
         String email = normalizeEmail(req.email());
@@ -247,12 +265,14 @@ public class AuthController {
         ctx.json(Map.of("user", user.get()));
     }
 
+    /** The 429 for a blocked login, logged as a security event. Returned so callers can {@code throw} it. */
     private ApiException loginThrottled(Context ctx) {
         SecurityLog.failure("login", ctx, null, "rate limited");
         return ApiException.tooManyRequests("Too many failed login attempts. Please try again in "
                 + loginFailures.window().toMinutes() + " minutes.");
     }
 
+    /** POST /api/auth/logout: ends this browser's session and clears the cookie. 204 even if logged out. */
     private void handleLogout(Context ctx) {
         Optional<User> user = currentUser(ctx);
         String token = ctx.cookie(cookieName);
@@ -390,6 +410,7 @@ public class AuthController {
         loginFailures.succeeded(ip, email);
     }
 
+    /** GET /api/auth/me: the logged-in user, or 401. The page calls it on load to restore a login. */
     private void handleMe(Context ctx) {
         User user = currentUser(ctx)
                 .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
@@ -454,6 +475,7 @@ public class AuthController {
         return email.length() <= MAX_EMAIL && EMAIL.matcher(email).matches();
     }
 
+    /** 3-30 letters, numbers or underscores. Same rule as the database CHECK and validation.ts. */
     static boolean isValidUsername(String username) {
         return USERNAME.matcher(username).matches();
     }

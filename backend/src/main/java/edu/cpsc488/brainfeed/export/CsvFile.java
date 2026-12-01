@@ -17,6 +17,7 @@ import java.util.List;
  */
 public final class CsvFile {
 
+    /** Static helpers only. */
     private CsvFile() {
     }
 

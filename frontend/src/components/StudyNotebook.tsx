@@ -45,6 +45,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
   const matches = filterStudyVideos(videos, notes, query, filter);
   const noteCount = videos.filter((video) => hasStudyNote(notes[video.youtubeId]?.note)).length;
 
+  // Loads the notes, and again when "Retry notes" bumps `reload`. `cancelled` drops a replaced load.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -62,9 +63,11 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     return () => { cancelled = true; };
   }, [reload]);
 
+  // Tell the parent about unsaved edits, and that there are none once the notebook goes away.
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
+  // While there are unsaved edits, the browser asks before closing or reloading the tab.
   useEffect(() => {
     if (!dirty) return;
     function warnBeforeLeaving(event: BeforeUnloadEvent) {
@@ -75,6 +78,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
   }, [dirty]);
 
+  // If the video being edited is taken out of the notebook, close its editor.
   useEffect(() => {
     if (selectedId && !videos.some((video) => video.youtubeId === selectedId)) {
       setSelectedId(null);
@@ -85,10 +89,12 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
 
   useEffect(() => { if (selectedId) textareaRef.current?.focus(); }, [selectedId]);
 
+  // True if there's nothing unsaved, or the user agrees to throw it away.
   function mayDiscardDraft() {
     return !dirty || window.confirm('Discard your unsaved note changes?');
   }
 
+  // Opens the editor for a video's note (asking first if another note has unsaved edits).
   function editNote(video: SavedVideo) {
     if (savingRef.current || (selectedId !== video.youtubeId && !mayDiscardDraft())) return;
     if (selectedId === video.youtubeId) { textareaRef.current?.focus(); return; }
@@ -98,6 +104,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     setMessage(null);
   }
 
+  // Closes the editor, asking first if there are unsaved edits. Not while a save is running.
   function closeEditor() {
     if (savingRef.current || !mayDiscardDraft()) return;
     setSelectedId(null);
@@ -106,6 +113,8 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     setMessage(null);
   }
 
+  // Saves the note to the server. Checked here first so an over-long note gets a clear message.
+  // On failure the draft stays in the editor so nothing typed is lost.
   async function persistNote(text: string) {
     if (!selected || savingRef.current) return;
     if (text.length > MAX_STUDY_NOTE_LENGTH || text.includes('\0')) {
@@ -131,10 +140,12 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     }
   }
 
+  // Saves an empty note after asking. The video stays in the notebook.
   function clearNote() {
     if (window.confirm('Clear this note? The video will stay in your notebook.')) void persistNote('');
   }
 
+  // Takes a video out of the notebook, asking first if that would throw away a note or a draft.
   async function removeVideo(video: SavedVideo) {
     const hasDraft = selectedId === video.youtubeId && dirty;
     if ((hasDraft || hasStudyNote(notes[video.youtubeId]?.note)) &&
@@ -146,6 +157,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
     }
   }
 
+  // Downloads the saved notes as a text file, made in the browser.
   function exportNotes() {
     if (!noteCount) return;
     try {

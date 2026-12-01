@@ -50,6 +50,7 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
   const suggestions = useMemo(() => suggestTopics(text, topics), [text, topics]);
   const byId = useMemo(() => new Map(topics.map((topic) => [topic.id, topic])), [topics]);
 
+  // New text in the box: reset the highlighted suggestion and any error, and tell the page.
   function change(value: string) {
     setText(value);
     setActive(-1);
@@ -57,6 +58,7 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
     onQueryChange?.(value);
   }
 
+  // Empties the box (after a topic was picked or added).
   function clear() {
     change('');
   }
@@ -81,6 +83,8 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
     clear();
   }
 
+  // Follows what was typed: a topic we already have is picked in the browser; anything else is sent
+  // to the backend, which finds a close match or adds it. Guests can't add new topics.
   async function submit(typed: string, asTyped = false) {
     setError(null);
     setFeedback(null);
@@ -125,6 +129,7 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
     void submit(instead.typed, true);
   }
 
+  // Enter picks the highlighted suggestion if there is one, otherwise submits the typed text.
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -135,6 +140,7 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
     }
   }
 
+  // Up and Down move through the suggestions (wrapping around); Escape un-highlights.
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (suggestions.length === 0) return;
     if (e.key === 'ArrowDown') {

@@ -18,6 +18,7 @@ import java.util.List;
 public class LearningProgressRepository {
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public LearningProgressRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -98,6 +99,7 @@ public class LearningProgressRepository {
         });
     }
 
+    /** Row-locks the user's saved_videos entry until commit; false if it isn't in their notebook. */
     private static boolean lockNotebookEntry(Connection connection, long userId, String youtubeId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT 1 FROM saved_videos WHERE user_id = ? AND youtube_id = ? FOR UPDATE")) {
@@ -109,6 +111,7 @@ public class LearningProgressRepository {
         }
     }
 
+    /** One row of the list query. */
     private static LearningProgress read(ResultSet result) throws SQLException {
         return new LearningProgress(result.getString("youtube_id"), result.getString("title"),
                 result.getString("channel_title"), result.getString("status"),

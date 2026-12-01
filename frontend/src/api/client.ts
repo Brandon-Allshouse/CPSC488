@@ -59,6 +59,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+/** The fetch behind request(): same-origin cookies and the JSON headers the backend expects. */
 function fetchWith(path: string, method: string, init?: RequestInit) {
   return fetch(path, {
     ...init,

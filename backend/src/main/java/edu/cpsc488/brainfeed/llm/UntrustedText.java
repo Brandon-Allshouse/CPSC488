@@ -18,6 +18,7 @@ public final class UntrustedText {
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
+    /** Static helpers only. */
     private UntrustedText() {
     }
 

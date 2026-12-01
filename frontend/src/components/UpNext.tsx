@@ -27,6 +27,7 @@ export default function UpNext({ videos, currentIndex, loading, onSelect, sugges
   const [adding, setAdding] = useState<number | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
 
+  // Adds a suggested subject. One at a time; errors show under the list.
   async function addTopic(topicId: number) {
     if (!onAddTopic || adding !== null) return;
     setAdding(topicId);

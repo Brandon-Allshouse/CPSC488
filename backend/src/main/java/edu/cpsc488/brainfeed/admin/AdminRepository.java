@@ -19,9 +19,9 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Database side of the admin page: user and video bans, the counts on the overview, and the
- * admin_actions log. Each ban or unban is written in one transaction together with its log entry,
- * so there's never a ban without a record of who did it.
+ * Database side of the admin page: user and video bans, AI topic removals, quiz reports, Quick
+ * reads, the counts on the overview, and the admin_actions log. Each change is written in one
+ * transaction together with its log entry, so there's never a ban without a record of who did it.
  *
  * <p>Only AdminController should use this. It doesn't check who is asking.
  */
@@ -67,6 +67,7 @@ public class AdminRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public AdminRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -249,6 +250,8 @@ public class AdminRepository {
     public boolean removeAiTopic(long adminId, String adminIp, int topicId, String reason) {
         return inTransaction(conn -> {
             List<String> names = new ArrayList<>();
+            // FOR UPDATE: if two admins remove the same topic at once, the second waits, then finds the row
+            // gone and returns false, so the removal is logged only once.
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT name FROM topics WHERE id = ? AND source = 'ai' FOR UPDATE")) {
                 ps.setInt(1, topicId);
@@ -450,6 +453,10 @@ public class AdminRepository {
     private static final String ADMIN_LABEL = "CASE WHEN a.admin_id IS NULL AND a.ip IS NULL AND NOT a.admin_deleted"
             + " AND a.action = 'remove_topic' THEN '" + AI_REVIEW + "' ELSE u.username END";
 
+    /**
+     * The newest admin actions, newest first, for the admin page and the CSV export. Removals by the
+     * background AI review show {@link #AI_REVIEW} as the admin.
+     */
     public List<AdminAction> recentActions(int limit) {
         String sql = """
                 SELECT a.id, %s AS admin, a.action, a.target, a.reason, host(a.ip) AS ip, a.created_at
@@ -462,6 +469,11 @@ public class AdminRepository {
                 rs.getString("reason"), rs.getString("ip"), rs.getObject("created_at", OffsetDateTime.class)));
     }
 
+    /**
+     * Adds a row to admin_actions inside the caller's transaction, so the change and its log entry
+     * are saved together or not at all. A malformed IP is stored as null rather than making the
+     * insert fail.
+     */
     private static void logAction(Connection conn, long adminId, String adminIp, String action, String target,
                                   String reason) throws SQLException {
         update(conn, """
@@ -491,6 +503,7 @@ public class AdminRepository {
         });
     }
 
+    /** Reads a JSON column we wrote ourselves; bad JSON there is a bug, so it isn't turned into a 4xx. */
     private static <T> T json(String text, TypeReference<T> type) {
         try {
             return MAPPER.readValue(text, type);
@@ -514,6 +527,7 @@ public class AdminRepository {
         });
     }
 
+    /** One row selected with {@link #USER_COLUMNS}. */
     private static AdminUser mapUser(ResultSet rs) throws SQLException {
         return new AdminUser(rs.getLong("id"), rs.getString("username"), rs.getString("email"),
                 rs.getObject("created_at", OffsetDateTime.class), rs.getBoolean("is_admin"),
@@ -524,13 +538,17 @@ public class AdminRepository {
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */
     private interface Binder {
+        /** Sets the parameters on {@code ps}. */
         void bind(PreparedStatement ps) throws SQLException;
     }
 
+    /** Turns the current result row into an object. Like a lambda, but allowed to throw SQLException. */
     private interface RowMapper<T> {
+        /** Reads the row the result set is on; doesn't move it. */
         T map(ResultSet rs) throws SQLException;
     }
 
+    /** Runs a SELECT on its own pooled connection and maps every row. SQL errors become a 500. */
     private <T> List<T> query(String sql, Binder binder, RowMapper<T> mapper) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -547,6 +565,7 @@ public class AdminRepository {
         }
     }
 
+    /** Runs an INSERT, UPDATE or DELETE on the caller's connection. Returns how many rows changed. */
     private static int update(Connection conn, String sql, Binder binder) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             binder.bind(ps);
@@ -554,6 +573,7 @@ public class AdminRepository {
         }
     }
 
+    /** Runs {@code work} as one transaction (see {@link Database#inTransaction}). */
     private boolean inTransaction(Database.TransactionWork<Boolean> work) {
         return Database.inTransaction(dataSource, work);
     }

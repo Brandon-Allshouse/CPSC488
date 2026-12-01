@@ -96,6 +96,9 @@ public class App {
 
     private static final Logger log = LoggerFactory.getLogger(App.class);
 
+    /** What users see while the database can't be reached (503). */
+    static final String DATABASE_DOWN = "We can't reach the database right now. Try again in a moment.";
+
     private static final Set<HandlerType> STATE_CHANGING =
             Set.of(HandlerType.POST, HandlerType.PUT, HandlerType.PATCH, HandlerType.DELETE);
 
@@ -103,6 +106,10 @@ public class App {
     // database, so anything else in .env is a typo we stop on.
     private static final Pattern OLLAMA_MODEL = Pattern.compile("^[A-Za-z0-9._/-]{1,80}(:[A-Za-z0-9._-]{1,19})?$");
 
+    /**
+     * Starts the backend: reads settings (failing fast on missing secrets), migrates the database,
+     * builds the repositories and controllers, starts the background workers and serves the API.
+     */
     public static void main(String[] args) {
         Map<String, String> dotEnv = DotEnv.load();
         Config settings = new Config(dotEnv);
@@ -134,8 +141,23 @@ public class App {
         SecurityLogFile securityLogFile = new SecurityLogFile(
                 Path.of(settings.get("SECURITY_LOG_FILE", "logs/security.log")), 5_000_000);
         SecurityLog.writeTo(securityLogFile);
-        HikariDataSource dataSource = Database.connect(dbUrl, dbUser, dbPassword);
-        Database.migrate(dataSource);
+        HikariDataSource dataSource;
+        try {
+            dataSource = Database.connect(dbUrl, dbUser, dbPassword);
+            Database.migrate(dataSource);
+        } catch (RuntimeException e) {
+            // A mistake in the schema file is a real error: let it stop startup with the full trace.
+            if (!Database.isUnreachable(e)) {
+                throw e;
+            }
+            // Without the database there's nothing to serve, so stop with one plain line instead of
+            // a stack trace. Under docker compose the backend is started again until the database
+            // is up (restart: unless-stopped). The URL has no password in it.
+            log.error("Can't reach the database at {} ({}). Is it running? Stopping; docker compose "
+                    + "will try again.", dbUrl, e.getClass().getSimpleName());
+            System.exit(1);
+            return;
+        }
 
         UserRepository users = new UserRepository(dataSource);
         // Users must log in again after 7 days no matter what (NIST SP 800-63B allows up to 30),
@@ -260,6 +282,8 @@ public class App {
             readings.register(config.routes);
         });
 
+        // On shutdown (docker compose stop, Ctrl+C): interrupt the background workers, stop taking
+        // requests, then close the connection pool last since everything above uses it.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             scheduler.shutdownNow();
             reviewWorker.shutdownNow();
@@ -374,14 +398,23 @@ public class App {
         // Expected errors (bad input, not logged in, ...) become {"error": "..."} with their status.
         config.routes.exception(ApiException.class, (e, ctx) ->
                 ctx.status(e.status()).json(Map.of("error", e.getMessage())));
-        // Anything else is a bug. Log the details here, but only send the client a generic message,
-        // since stack traces and SQL errors reveal internals an attacker could use.
+        // Anything else is a bug, or the database being down. Log the details here, but only send
+        // the client a generic message, since stack traces and SQL errors reveal internals an
+        // attacker could use. A database outage is a 503 with its own message, so the page can say
+        // "try again" rather than suggest something is broken; the pool reconnects on its own once
+        // the database is back, so nothing needs restarting.
         config.routes.exception(Exception.class, (e, ctx) -> {
+            if (Database.isUnreachable(e)) {
+                log.warn("Database unreachable on {} {}: {}", ctx.method(), ctx.path(), e.toString());
+                ctx.status(503).json(Map.of("error", DATABASE_DOWN));
+                return;
+            }
             log.error("Unhandled error on {} {}", ctx.method(), ctx.path(), e);
             ctx.status(500).json(Map.of("error", "Something went wrong on our end."));
         });
     }
 
+    /** Adds the security headers every API response gets. {@code https} turns on HSTS. */
     private static void setSecurityHeaders(Context ctx, boolean https) {
         // The API only returns JSON. Even if someone tricks a browser into opening an API URL
         // directly, these make sure the response can't run scripts, be framed by another site
@@ -472,10 +505,12 @@ public class App {
      */
     record Config(Map<String, String> dotEnv, UnaryOperator<String> environment) {
 
+        /** Reads the real environment; the two-argument form lets tests pass in a fake one. */
         Config(Map<String, String> dotEnv) {
             this(dotEnv, System::getenv);
         }
 
+        /** The setting's value, or {@code fallback} when it's unset or blank in both places. */
         String get(String name, String fallback) {
             String value = environment.apply(name);
             if (value == null || value.isBlank()) {
@@ -501,6 +536,7 @@ public class App {
             throw new IllegalStateException(name + " must be a port number from 1 to 65535, but .env has \"" + value + "\".");
         }
 
+        /** A setting with no safe default (secrets): stops startup with a how-to message if it's missing. */
         String require(String name) {
             String value = get(name, null);
             if (value == null) {

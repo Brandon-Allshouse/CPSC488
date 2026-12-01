@@ -46,6 +46,11 @@ public final class PasswordHasher {
     // Each hash uses ~19 MiB of memory; cap concurrent hashes so a login flood can't exhaust RAM.
     private final Semaphore permits;
 
+    /**
+     * @param pepper              PASSWORD_PEPPER from .env, at least 32 bytes; mixed into every hash
+     *                            so a stolen database alone can't be cracked
+     * @param maxConcurrentHashes how many hashes may run at once (each needs ~19 MiB of memory)
+     */
     public PasswordHasher(byte[] pepper, int maxConcurrentHashes) {
         if (pepper == null || pepper.length < 32) {
             throw new IllegalArgumentException("Password pepper must be at least 32 bytes.");
@@ -99,6 +104,10 @@ public final class PasswordHasher {
         return Normalizer.normalize(password, Normalizer.Form.NFKC);
     }
 
+    /**
+     * Argon2id of the peppered, NFKC-normalized password. Waits for a permit first, so only a few
+     * hashes use memory at once, and wipes the peppered input afterwards.
+     */
     private byte[] argon2(String password, byte[] salt, int memoryKb, int iterations, int parallelism, int length) {
         byte[] input = pepper(normalize(password).getBytes(StandardCharsets.UTF_8));
         Argon2Parameters params = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
@@ -122,6 +131,10 @@ public final class PasswordHasher {
         }
     }
 
+    /**
+     * HMAC-SHA-256 of the password with the pepper as key, which also turns a password of any length
+     * into 32 bytes. Wipes the input bytes when done.
+     */
     private byte[] pepper(byte[] normalizedPassword) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
@@ -134,6 +147,10 @@ public final class PasswordHasher {
         }
     }
 
+    /**
+     * Waits up to 10 seconds for a hashing permit. Under a flood the caller gets a 503 instead of
+     * queueing forever and holding a request thread.
+     */
     private void acquire() {
         try {
             if (!permits.tryAcquire(10, TimeUnit.SECONDS)) {

@@ -33,6 +33,10 @@ public final class ClientIp {
     /** An IP address or CIDR range like 172.16.0.0/12. */
     record Range(byte[] network, int prefixLength) {
 
+        /**
+         * Whether the address falls in this range. An IPv4 address is never in an IPv6 range or the
+         * other way round; whole bytes of the prefix are compared first, then the leftover bits by mask.
+         */
         boolean contains(InetAddress address) {
             byte[] bytes = address.getAddress();
             if (bytes.length != network.length) {
@@ -107,6 +111,8 @@ public final class ClientIp {
         }
         String[] hops = forwardedFor.split(",");
         int stop = Math.max(0, hops.length - MAX_HOPS);
+        // Walk from the right: each trusted proxy appended the address it saw, so the first untrusted
+        // hop is the client. Only the last MAX_HOPS entries are looked at.
         for (int i = hops.length - 1; i >= stop; i--) {
             InetAddress hop = parseIp(hops[i].trim());
             if (hop == null) {
@@ -149,6 +155,7 @@ public final class ClientIp {
                 (b[4] & 0xFF) << 8 | b[5] & 0xFF, (b[6] & 0xFF) << 8 | b[7] & 0xFF);
     }
 
+    /** Whether the address is one of our proxies: in a configured range, or a configured host's IP. */
     private boolean isTrusted(InetAddress address) {
         for (Range range : ranges) {
             if (range.contains(address)) {
@@ -163,6 +170,11 @@ public final class ClientIp {
         return false;
     }
 
+    /**
+     * The current addresses of the configured proxy hostnames, looked up again at most every
+     * {@link #HOSTNAME_CACHE_MS} so DNS isn't hit on every request. Two threads may both look up when
+     * the cache runs out; that's harmless, since both store the same answer.
+     */
     private InetAddress[] resolvedHosts() {
         if (hostnames.isEmpty()) {
             return resolvedHosts;
@@ -217,6 +229,10 @@ public final class ClientIp {
         return address == null ? null : address.getHostAddress();
     }
 
+    /**
+     * Parses "10.0.0.1" or "172.16.0.0/12" (a bare address is a range of one). Returns null for
+     * anything else, so the caller can try it as a hostname instead.
+     */
     static Range parseRange(String value) {
         int slash = value.indexOf('/');
         InetAddress address = parseIp(slash < 0 ? value : value.substring(0, slash));

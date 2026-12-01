@@ -10,14 +10,17 @@ function Table({ className, ...props }: ComponentProps<'table'>) {
   );
 }
 
+/** The table's thead. */
 function TableHeader({ className, ...props }: ComponentProps<'thead'>) {
   return <thead data-slot="table-header" className={cn('[&_tr]:border-b', className)} {...props} />;
 }
 
+/** The table's tbody; the last row has no bottom border. */
 function TableBody({ className, ...props }: ComponentProps<'tbody'>) {
   return <tbody data-slot="table-body" className={cn('[&_tr:last-child]:border-0', className)} {...props} />;
 }
 
+/** A table row that highlights on hover. */
 function TableRow({ className, ...props }: ComponentProps<'tr'>) {
   return (
     <tr
@@ -28,6 +31,7 @@ function TableRow({ className, ...props }: ComponentProps<'tr'>) {
   );
 }
 
+/** A header cell (th). Pass scope="col" for column headers. */
 function TableHead({ className, ...props }: ComponentProps<'th'>) {
   return (
     <th
@@ -38,6 +42,7 @@ function TableHead({ className, ...props }: ComponentProps<'th'>) {
   );
 }
 
+/** A body cell (td). */
 function TableCell({ className, ...props }: ComponentProps<'td'>) {
   return <td data-slot="table-cell" className={cn('p-3 align-middle', className)} {...props} />;
 }

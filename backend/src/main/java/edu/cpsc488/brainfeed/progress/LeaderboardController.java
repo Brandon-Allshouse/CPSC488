@@ -50,17 +50,19 @@ public class LeaderboardController {
     private final RequestLimit visibilityReadLimit = RequestLimit.perIp("leaderboard_visibility_reads_rate_limited",
             FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
+    /** Wired up in App. */
     public LeaderboardController(LeaderboardRepository repository, AuthController auth) {
         this(repository, auth, Clock.systemUTC());
     }
 
+    /** Tests pass a fixed clock to pin down "this week". */
     LeaderboardController(LeaderboardRepository repository, AuthController auth, Clock clock) {
         this.repository = repository;
         this.auth = auth;
         this.clock = clock;
     }
 
-    /** Adds the leaderboard route. */
+    /** Adds the leaderboard and leaderboard-visibility routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/leaderboard", this::handleGet);
         routes.get("/api/me/leaderboard-visibility", this::handleGetVisibility);
@@ -71,16 +73,19 @@ public class LeaderboardController {
     record VisibilityRequest(JsonNode showOnLeaderboard) {
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
 
+    /** GET /api/me/leaderboard-visibility: {showOnLeaderboard} for the signed-in user. */
     private void handleGetVisibility(Context ctx) {
         visibilityReadLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("showOnLeaderboard", repository.shownOnLeaderboard(user.id())));
     }
 
+    /** PUT /api/me/leaderboard-visibility: saves the setting and writes a security log line. */
     private void handlePutVisibility(Context ctx) {
         String ipKey = visibilityLimit.checkIp(ctx);
         User user = requireUser(ctx);
@@ -96,6 +101,7 @@ public class LeaderboardController {
         ctx.json(Map.of("showOnLeaderboard", show.booleanValue()));
     }
 
+    /** GET /api/leaderboard: this week's and the all-time board and the hidden flag. Open to guests. */
     private void handleGet(Context ctx) {
         if (!perIp.tryRecord("ip:" + ClientIp.limitKey(ctx.ip()))) {
             SecurityLog.failure("leaderboard_rate_limited", ctx, null, "too many leaderboard requests");
@@ -117,6 +123,7 @@ public class LeaderboardController {
         ctx.json(body);
     }
 
+    /** One period's board as JSON: the top list and the caller's own row ("you"). */
     private Map<String, Object> board(Instant since, LocalDate today, Optional<User> user) {
         LeaderboardRepository.Board found = repository.board(since, today, user.map(User::id).orElse(null));
         Map<String, Object> board = new LinkedHashMap<>();

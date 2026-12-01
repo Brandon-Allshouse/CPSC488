@@ -50,9 +50,13 @@ export default function TwoStepCard({ onLogout }: Props) {
   const [done, setDone] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const loggedOut = useStableCallback(onLogout);
+  // Bumped by "Try again" after a failed load, which runs the load below again.
+  const [loadTries, setLoadTries] = useState(0);
 
+  // Loads whether two-step verification is on. `cancelled` drops the answer if the card is gone.
   useEffect(() => {
     let cancelled = false;
+    setLoadError(null);
     fetchMfaStatus()
       .then((s) => {
         if (!cancelled) setStatus(s);
@@ -68,8 +72,9 @@ export default function TwoStepCard({ onLogout }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [loggedOut]);
+  }, [loggedOut, loadTries]);
 
+  // Switches view and clears every field and message, so a password or code never carries over.
   function show(next: View) {
     setView(next);
     setPassword('');
@@ -99,6 +104,7 @@ export default function TwoStepCard({ onLogout }: Props) {
     }
   }
 
+  // Setup step 1: check the password and get the secret and QR code.
   function handleStart(event: FormEvent) {
     event.preventDefault();
     if (password === '') {
@@ -113,6 +119,7 @@ export default function TwoStepCard({ onLogout }: Props) {
     }, "Couldn't start setup. Try again.");
   }
 
+  // Setup step 2: the first code from the app turns it on and returns the recovery codes.
   function handleEnable(event: FormEvent) {
     event.preventDefault();
     if (!/^\d{6}$/.test(code.replace(/\s/g, ''))) {
@@ -129,6 +136,7 @@ export default function TwoStepCard({ onLogout }: Props) {
     }, "Couldn't turn on two-step verification. Try again.");
   }
 
+  // The shared form for turning it off and for new recovery codes; `view` says which one.
   function handlePasswordAndCode(event: FormEvent) {
     event.preventDefault();
     if (password === '' || code.trim() === '') {
@@ -154,6 +162,7 @@ export default function TwoStepCard({ onLogout }: Props) {
     }
   }
 
+  // Copies the recovery codes. The clipboard can be blocked, so failing says to copy by hand.
   async function copyCodes() {
     try {
       await navigator.clipboard.writeText(recoveryCodes.join('\n'));
@@ -176,7 +185,10 @@ export default function TwoStepCard({ onLogout }: Props) {
     body = (
       <Alert variant="destructive" role="alert">
         <CircleAlert aria-hidden="true" />
-        {loadError}
+        <span>{loadError}</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => setLoadTries((n) => n + 1)}>
+          Try again
+        </Button>
       </Alert>
     );
   } else if (!status) {

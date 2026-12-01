@@ -140,6 +140,13 @@ describe('YourVideosPage', () => {
     expect(screen.queryByText('Loading playlists…')).toBeNull();
   });
 
+  it('asks FeedPage to load the playlists again from Try again', () => {
+    const onRetryPlaylists = vi.fn();
+    render(<YourVideosPage user={testUser} {...handlers} playlists={null} playlistsError="Server error" onRetryPlaylists={onRetryPlaylists} />);
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(onRetryPlaylists).toHaveBeenCalledTimes(1);
+  });
+
   it('creates a playlist from the name box', async () => {
     vi.mocked(fetchMyVideoFeedback).mockResolvedValue({ likedVideos: [], dislikedVideos: [] });
     renderPage();
@@ -282,6 +289,18 @@ describe('YourVideosPage', () => {
     expect(handlers.onLogout).not.toHaveBeenCalled();
   });
 
+  it('loads the liked and disliked lists again from Try again', async () => {
+    vi.mocked(fetchMyVideoFeedback)
+      .mockRejectedValueOnce(new ApiError(500, 'Something went wrong on our end.'))
+      .mockResolvedValueOnce({ likedVideos: [savedVideo], dislikedVideos: [] });
+    renderPage();
+    openTab(/^Liked/);
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Saved title' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetchMyVideoFeedback).toHaveBeenCalledTimes(2);
+  });
+
   it('sends the user to log in again when their session has expired', async () => {
     vi.mocked(fetchMyVideoFeedback).mockRejectedValue(new ApiError(401, 'Not logged in.'));
     renderPage();
@@ -416,8 +435,20 @@ describe('YourVideosPage', () => {
   it('keeps playlists visible when loading the notebook fails', async () => {
     vi.mocked(fetchSavedVideos).mockRejectedValue(new Error('Study collection unavailable.'));
     renderPage();
-    expect((await screen.findByRole('alert')).textContent).toBe('Study collection unavailable.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Study collection unavailable.');
     expect(within(screen.getByRole('region', { name: 'Watch later' })).getByRole('button', { name: 'Saved title' })).toBeTruthy();
+  });
+
+  it('loads the notebook again from Try again', async () => {
+    vi.mocked(fetchSavedVideos)
+      .mockRejectedValueOnce(new Error('Study collection unavailable.'))
+      .mockResolvedValueOnce([
+        { youtubeId: 'video000004', title: 'Notebook lesson', channelTitle: 'Study channel', topicId: 1, publishedAt: '2026-10-01T00:00:00Z' },
+      ]);
+    renderPage();
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Notebook lesson' })).toBeTruthy();
+    expect(fetchSavedVideos).toHaveBeenCalledTimes(2);
   });
 
   it('counts a saved video once when it is in both the notebook and a playlist', async () => {

@@ -28,6 +28,11 @@ class AppSecurityTest {
             routes.get("/api/boom", ctx -> {
                 throw new IllegalStateException("SELECT secret FROM internals");
             });
+            // what a repository throws when the pool can't get a connection
+            routes.get("/api/db-down", ctx -> {
+                throw new RuntimeException(new java.sql.SQLTransientConnectionException(
+                        "brainfeed - Connection is not available, request timed out after 5000ms (db:5432)"));
+            });
         });
         return server;
     }
@@ -153,5 +158,15 @@ class AppSecurityTest {
         assertEquals("Something went wrong on our end.", server.json(response).get("error").asText());
         assertFalse(response.body().contains("SELECT"));
         assertFalse(response.body().contains("IllegalStateException"));
+    }
+
+    @Test
+    void aDatabaseOutageIsA503WithAPlainMessage() {
+        HttpResponse<String> response = start(false).get("/api/db-down");
+        assertEquals(503, response.statusCode());
+        assertEquals(App.DATABASE_DOWN, server.json(response).get("error").asText());
+        // no host, port or pool details
+        assertFalse(response.body().contains("5432"));
+        assertFalse(response.body().contains("Connection"));
     }
 }

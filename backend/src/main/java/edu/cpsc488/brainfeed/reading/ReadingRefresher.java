@@ -42,18 +42,21 @@ public class ReadingRefresher implements Runnable {
     private final Clock clock;
     private volatile Instant pausedUntil = Instant.MIN;
 
+    /** Topics with an article title set by hand are looked up by it, the rest by name and subject. */
     public ReadingRefresher(ReadingRepository readings, WikipediaClient wikipedia) {
         this(readings, topic -> topic.wikipediaTitle() != null
                 ? wikipedia.findTitle(topic.wikipediaTitle())
                 : wikipedia.find(topic.name(), topic.subjectName()), Clock.systemUTC());
     }
 
+    /** Tests pass a fake finder and clock. */
     ReadingRefresher(ReadingRepository readings, Finder finder, Clock clock) {
         this.readings = readings;
         this.finder = finder;
         this.clock = clock;
     }
 
+    /** One run: looks up to TOPICS_PER_RUN due topics, one at a time, unless paused after an error. */
     @Override
     public void run() {
         // Catch everything: a scheduled task that throws is quietly never run again.
@@ -97,6 +100,7 @@ public class ReadingRefresher implements Runnable {
         }
     }
 
+    /** Records a failed lookup so the topic waits its turn. A failure here is only logged. */
     private void markTried(int topicId) {
         try {
             readings.markTried(topicId);
@@ -105,6 +109,7 @@ public class ReadingRefresher implements Runnable {
         }
     }
 
+    /** When lookups may start again after a 429 or an error. For tests. */
     Instant pausedUntil() {
         return pausedUntil;
     }

@@ -31,6 +31,7 @@ const buttonVariants = cva(
   },
 );
 
+/** The app's button. Defaults to type="button" so it never submits a form by accident. */
 function Button({
   className,
   variant,

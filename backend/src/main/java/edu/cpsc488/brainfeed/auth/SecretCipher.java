@@ -28,6 +28,7 @@ final class SecretCipher {
 
     private final SecretKeySpec key;
 
+    /** @param key MFA_ENCRYPTION_KEY, exactly 32 bytes (AES-256) */
     SecretCipher(byte[] key) {
         if (key == null || key.length != KEY_BYTES) {
             throw new IllegalArgumentException("The MFA encryption key must be exactly 32 bytes.");
@@ -77,6 +78,7 @@ final class SecretCipher {
         }
     }
 
+    /** Ties a ciphertext to one user: a fixed label plus the user id, authenticated but not encrypted. */
     private static byte[] associatedData(long userId) {
         return ByteBuffer.allocate(16).put("bf-totp\0".getBytes(StandardCharsets.US_ASCII))
                 .putLong(userId).array();

@@ -21,6 +21,7 @@ const badgeVariants = cva(
   },
 );
 
+/** A small inline label, e.g. "Admin" or "Banned". */
 function Badge({ className, variant, ...props }: ComponentProps<'span'> & VariantProps<typeof badgeVariants>) {
   return <span data-slot="badge" className={cn(badgeVariants({ variant }), className)} {...props} />;
 }

@@ -23,6 +23,7 @@ public class TopicRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public TopicRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -187,6 +188,7 @@ public class TopicRepository {
         }
     }
 
+    /** Records that the topic was just searched, so it isn't due again for a week. */
     void markFetched(int topicId) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement("UPDATE topics SET videos_fetched_at = now() WHERE id = ?")) {

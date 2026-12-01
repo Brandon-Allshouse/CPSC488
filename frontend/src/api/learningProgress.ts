@@ -41,6 +41,7 @@ export function setLearningStatus(youtubeId: string, status: LearningStatus): Pr
   });
 }
 
+/** Records a review of a completed video, which pushes its next review date out again. */
 export function markLearningReviewed(youtubeId: string): Promise<void> {
   return request<void>(`/api/me/learning-progress/${encodeURIComponent(youtubeId)}/review`, { method: 'POST' });
 }

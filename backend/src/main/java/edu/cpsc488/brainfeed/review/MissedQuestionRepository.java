@@ -61,6 +61,7 @@ public class MissedQuestionRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public MissedQuestionRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -134,6 +135,7 @@ public class MissedQuestionRepository {
         });
     }
 
+    /** The stored question if the user missed it and hasn't cleared it yet, otherwise empty. */
     private static Optional<StoredQuestion> missedQuestion(Connection conn, long userId, String youtubeId,
                                                            int questionIndex) throws SQLException {
         String sql = """

@@ -20,6 +20,7 @@ interface Props {
   notice?: string;
 }
 
+// Topic ids mapped to the topics directly under them, built in one pass.
 function childrenByParent(topics: Topic[]): Map<number, Topic[]> {
   const children = new Map<number, Topic[]>();
   for (const topic of topics) {
@@ -31,6 +32,7 @@ function childrenByParent(topics: Topic[]): Map<number, Topic[]> {
   return children;
 }
 
+// A subject's sub-subjects, each followed by the typed topics filed under it.
 function under(children: Map<number, Topic[]>, subjectId: number): Topic[] {
   return (children.get(subjectId) ?? []).flatMap((child) => [child, ...(children.get(child.id) ?? [])]);
 }
@@ -67,6 +69,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   const [query, setQuery] = useState('');
 
   const [loadTries, setLoadTries] = useState(0);
+  // Loads every topic, and again when "Try again" bumps loadTries. `cancelled` drops a late answer.
   useEffect(() => {
     let cancelled = false;
     setError(null);
@@ -83,11 +86,13 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
     };
   }, [loadTries]);
 
+  // Picks a topic and opens its section, so the user can see where it went.
   function pick(id: number) {
     setSelected((current) => new Set(current).add(id));
     setStartOpen((current) => new Set(current).add(id));
   }
 
+  // Unpicks a topic (used by the topic box's "Add ... instead").
   function unpick(id: number) {
     setSelected((current) => {
       const next = new Set(current);
@@ -96,6 +101,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
     });
   }
 
+  // A topic chip was clicked: pick it, or unpick it if it was picked.
   function toggle(id: number) {
     setSelected((current) => {
       const next = new Set(current);
@@ -121,6 +127,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   const subjectIds = topics ? topics.filter((topic) => topic.parentId === null).map((topic) => topic.id) : [];
   const allSelected = subjectIds.length > 0 && subjectIds.every((id) => selected.has(id));
 
+  // "Select all subjects", or "Clear all" when every subject is already picked.
   function toggleAll() {
     setSelected(allSelected ? new Set() : new Set(subjectIds));
   }
@@ -130,10 +137,12 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
 
   // A subject matches if its name or any of its sub-subjects' names contain the search text.
   const search = query.trim().toLowerCase();
+  // True if the subject or anything under it contains the search text.
   function matches(subject: Topic, subs: Topic[]) {
     return !search || [subject, ...subs].some((topic) => topic.name.toLowerCase().includes(search));
   }
 
+  // Saves through App (on the server for signed-in users). On success App swaps this page for the feed.
   async function handleSave() {
     setError(null);
     setSaving(true);

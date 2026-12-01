@@ -11,4 +11,5 @@ Start with the [main README](../README.md) for setup and day-to-day commands. Th
 | [frontend.md](frontend.md) | Styling, how each screen behaves, adding a page or shadcn/ui component, the course checklist | You're working on the UI |
 | [ai-features.md](ai-features.md) | Ollama and the model, summaries and quizzes, the queue and its limits, the topic review, prompt safety | You're touching anything that uses the LLM |
 | [adding-a-feature.md](adding-a-feature.md) | A step-by-step checklist from the schema to the docs | You're building something new end to end |
+| [presentation-code-version-4.md](presentation-code-version-4.md) | A 5 to 10 minute presentation walkthrough of the Code Version 4 requirements, with a demo script | You're presenting the project |
 | [../SECURITY.md](../SECURITY.md) | Security requirements, how each is met, known gaps | Before any change to accounts, sessions, input handling or the database |

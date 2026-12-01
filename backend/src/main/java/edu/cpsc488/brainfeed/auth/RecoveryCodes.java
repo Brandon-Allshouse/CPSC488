@@ -35,6 +35,7 @@ final class RecoveryCodes {
 
     private final byte[] key;
 
+    /** @param pepper PASSWORD_PEPPER, at least 32 bytes; the HMAC key is derived from it */
     RecoveryCodes(byte[] pepper) {
         if (pepper == null || pepper.length < 32) {
             throw new IllegalArgumentException("The pepper must be at least 32 bytes.");
@@ -75,6 +76,7 @@ final class RecoveryCodes {
         return HexFormat.of().formatHex(hmac(key, normalized.getBytes(StandardCharsets.US_ASCII)));
     }
 
+    /** HMAC-SHA-256 of {@code data} under {@code key}. */
     private static byte[] hmac(byte[] key, byte[] data) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");

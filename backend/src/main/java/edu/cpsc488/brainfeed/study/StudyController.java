@@ -55,6 +55,7 @@ public class StudyController {
     private final LoginRateLimiter perUser = new LoginRateLimiter(ANSWERS_PER_USER_PER_MINUTE, Duration.ofMinutes(1));
     private final LoginRateLimiter perIp = new LoginRateLimiter(ANSWERS_PER_IP_PER_MINUTE, Duration.ofMinutes(1));
 
+    /** Wired up in App. attempts saves signed-in users' first answers for points and streaks. */
     public StudyController(StudyGenerator generator, StudyRepository repository, AuthController auth,
                            QuizAttemptRepository attempts) {
         this.generator = generator;
@@ -69,6 +70,7 @@ public class StudyController {
         routes.post("/api/videos/{youtubeId}/study/answers", this::handleAnswer);
     }
 
+    /** GET /api/videos/{youtubeId}/study: the summary and questions, or a status while it's written. */
     private void handleGet(Context ctx) {
         String youtubeId = youtubeId(ctx);
         StudyGenerator.Result result = generator.request(youtubeId, ctx.ip());
@@ -96,6 +98,7 @@ public class StudyController {
         return body;
     }
 
+    /** POST /api/videos/{youtubeId}/study/answers: checks one answer and scores a signed-in first try. */
     private void handleAnswer(Context ctx) {
         Optional<User> user = auth.currentUser(ctx);
         limit(ctx, user);
@@ -154,6 +157,7 @@ public class StudyController {
         }
     }
 
+    /** The path's video id. Anything but 11 letters, digits, - or _ is a 400. */
     private static String youtubeId(Context ctx) {
         String youtubeId = ctx.pathParam("youtubeId");
         if (!YOUTUBE_ID.matcher(youtubeId).matches()) {

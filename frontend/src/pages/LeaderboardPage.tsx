@@ -34,6 +34,8 @@ export default function LeaderboardPage(navigation: PageNavigation) {
   const [period, setPeriod] = useState<Period>('week');
   const run = useRef(0);
 
+  // Loads the leaderboard. Each load gets a run id so only the newest answer is shown; a failed
+  // refresh keeps the last board on screen and shows the error above it.
   async function load() {
     const id = ++run.current;
     setRefreshing(true);
@@ -114,6 +116,7 @@ export default function LeaderboardPage(navigation: PageNavigation) {
   );
 }
 
+/** One period's board: your own rank and stats (or a log-in prompt for guests), then the top 20. */
 function Board({ board, period, signedIn, hidden }: { board: LeaderboardBoard; period: Period; signedIn: boolean; hidden: boolean }) {
   const you = board.you;
   const when = period === 'week' ? 'this week' : 'yet';

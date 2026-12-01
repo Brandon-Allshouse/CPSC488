@@ -90,6 +90,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   // Topic names for the sidebar and the tag on each video. null until loaded; empty if that failed.
   const [topics, setTopics] = useState<Topic[] | null>(null);
 
+  // Loads every topic once, for those names. `cancelled` drops an answer that arrives after leaving.
   useEffect(() => {
     let cancelled = false;
     fetchTopics()
@@ -153,6 +154,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const feedbackChanges = useRef<Record<string, VideoFeedback | null>>({});
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
+  // Bumped by "Try again" on Your videos after the playlists failed to load, which loads them again.
+  const [playlistsTries, setPlaylistsTries] = useState(0);
   // Which screen is showing. FeedPage stays mounted, so the loaded videos are still there on the way back.
   const [view, setView] = useState<'feed' | 'liked' | 'history' | 'leaderboard' | 'admin' | 'account'>('feed');
   // Set when Your videos was opened from a "Study notebook" link, so it scrolls to the notebook.
@@ -220,6 +223,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     }
   }, [items]);
 
+  // Loads the thumbs shown on each card: a guest's from this browser, a signed-in user's from the
+  // server. Votes made while the request was out (feedbackChanges) win over what it returns.
   useEffect(() => {
     if (!user) {
       // A guest's thumbs live in this browser (lib/guestVotes.ts).
@@ -267,6 +272,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     };
   }, [user]);
 
+  // Loads the user's playlists for every card's bookmark menu and for "Your videos".
   useEffect(() => {
     if (!user) {
       setPlaylists(null);
@@ -293,7 +299,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, playlistsTries]);
 
   // Makes a playlist change, then reloads the playlists so every Save button and "Your videos"
   // show the same thing. Errors are thrown on to whoever shows them (SaveMenu or YourVideosPage).
@@ -363,6 +369,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     }
   }
 
+  // Loads one page of the feed and adds its videos. Only one load runs at a time, and only for the
+  // page that's next (see loadingRef and nextPageRef). When brand-new topics have no videos yet,
+  // it checks again every few seconds while the backend searches YouTube.
   async function loadPage(page: number) {
     if (loadingRef.current || page !== nextPageRef.current) return;
     // The scroll marker can ask for page 0 while a "still finding" re-check is waiting. Cancel that
@@ -529,6 +538,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         .catch(() => undefined);
     }
   });
+  // Stable, since it's passed to every VideoCard (for the quiz's "See the leaderboard").
   const showLeaderboard = useStableCallback(() => setView('leaderboard'));
 
   // The BrainFeed logo: back to the first video when already on the feed.
@@ -600,6 +610,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onRemoveNotebookVideo={removeNotebookVideo}
           playlists={playlists}
           playlistsError={playlistsError}
+          onRetryPlaylists={() => {
+            setPlaylistsError(null);
+            setPlaylistsTries((n) => n + 1);
+          }}
           onCreatePlaylist={(name) => changePlaylists(() => createPlaylist(name))}
           onDeletePlaylist={(playlistId) => changePlaylists(() => deletePlaylist(playlistId))}
           onRemoveFromPlaylist={(playlistId, youtubeId) => changePlaylists(() => removeFromPlaylist(playlistId, youtubeId))}

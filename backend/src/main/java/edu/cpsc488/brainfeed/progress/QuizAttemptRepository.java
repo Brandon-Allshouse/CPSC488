@@ -35,6 +35,7 @@ public class QuizAttemptRepository {
     private final DataSource dataSource;
     private final Clock clock;
 
+    /** Uses the real UTC clock. */
     public QuizAttemptRepository(DataSource dataSource) {
         this(dataSource, Clock.systemUTC());
     }
@@ -73,6 +74,7 @@ public class QuizAttemptRepository {
         });
     }
 
+    /** Row-locks the user until commit, so their answers are recorded one at a time. */
     private static void lockUser(Connection conn, long userId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM users WHERE id = ? FOR NO KEY UPDATE")) {
             ps.setLong(1, userId);
@@ -101,6 +103,7 @@ public class QuizAttemptRepository {
         }
     }
 
+    /** Whether the user already has a stored answer to this question. */
     private static boolean alreadyAnswered(Connection conn, long userId, String youtubeId, int questionIndex)
             throws SQLException {
         String sql = "SELECT 1 FROM quiz_attempts WHERE user_id = ? AND youtube_id = ? AND question_index = ?";
@@ -139,6 +142,7 @@ public class QuizAttemptRepository {
         }
     }
 
+    /** The current streak, or 0 if the last day counted was before yesterday (it has ended). */
     private static int streak(Connection conn, long userId, LocalDate today) throws SQLException {
         String sql = "SELECT current_days FROM quiz_streaks WHERE user_id = ? AND last_day >= ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {

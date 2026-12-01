@@ -29,6 +29,7 @@ export default function App() {
   // Set when a logged-in user's saved interests couldn't be loaded, so the picker says why it's empty.
   const [interestsNotice, setInterestsNotice] = useState<string | undefined>(undefined);
 
+  // Signs the user in on this page and loads their saved interests, which decide picker or feed.
   function startUserSession(user: User) {
     setSession({ kind: 'user', user });
     setInterests(null);
@@ -61,6 +62,7 @@ export default function App() {
       .catch(() => setSession({ kind: 'anonymous' }));
   }, []);
 
+  // Ends the session on the server (signed-in users only) and goes back to the login page.
   async function handleLogout() {
     if (session.kind === 'user') {
       // Even if the request fails (e.g. backend down), still show the login page locally.
@@ -79,6 +81,8 @@ export default function App() {
     setEditingInterests(false);
   }
 
+  // Saves picked topics (on the server for signed-in users) and shows the feed built from them.
+  // Throws on failure so the interests page can show the message.
   async function handleSaveInterests(topicIds: number[]) {
     // Logged-in users' picks are saved on the server; guests' stay in the browser.
     let saved = topicIds;

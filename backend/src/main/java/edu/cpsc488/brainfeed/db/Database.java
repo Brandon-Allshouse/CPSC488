@@ -7,12 +7,18 @@ import org.flywaydb.core.Flyway;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
+import java.time.Duration;
 
 /** Creates the Postgres connection pool and keeps the schema up to date. */
 public final class Database {
 
+    /** Static helpers only. */
     private Database() {
     }
+
+    /** How long a request waits for a free database connection before giving up. */
+    public static final Duration CONNECTION_TIMEOUT = Duration.ofSeconds(5);
 
     /** Opens the connection pool (at most 10 connections). */
     public static HikariDataSource connect(String url, String user, String password) {
@@ -22,6 +28,10 @@ public final class Database {
         config.setPassword(password);
         config.setMaximumPoolSize(10);
         config.setPoolName("brainfeed");
+        // Hikari's default is to wait 30 s for a connection. When the database is down that left
+        // every request hanging for half a minute; 5 s is plenty for a healthy pool and fails fast
+        // otherwise, so the user sees "try again" instead of a spinner.
+        config.setConnectionTimeout(CONNECTION_TIMEOUT.toMillis());
         return new HikariDataSource(config);
     }
 
@@ -46,8 +56,33 @@ public final class Database {
                 .migrate();
     }
 
+    /**
+     * True if {@code error} (or anything that caused it) means the database couldn't be reached,
+     * rather than a bug in our SQL. Repositories wrap SQLExceptions in RuntimeExceptions, so the
+     * whole cause chain is checked. Covers the pool timing out waiting for a connection and
+     * Postgres's "connection exception" (SQLSTATE class 08) and "server shutting down" (57P01-57P03)
+     * codes, which is what a stopped or restarting database gives.
+     */
+    public static boolean isUnreachable(Throwable error) {
+        // at most 20 levels, so a cause chain that loops back on itself can't spin forever
+        Throwable e = error;
+        for (int depth = 0; e != null && depth < 20; depth++, e = e.getCause()) {
+            if (e instanceof SQLTransientConnectionException) {
+                return true;
+            }
+            if (e instanceof SQLException sql && sql.getSQLState() != null) {
+                String state = sql.getSQLState();
+                if (state.startsWith("08") || state.equals("57P01") || state.equals("57P02") || state.equals("57P03")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Work done inside {@link #inTransaction}. Like a lambda, but allowed to throw SQLException. */
     public interface TransactionWork<T> {
+        /** Does the work on {@code conn}, which is already inside the transaction. */
         T run(Connection conn) throws SQLException;
     }
 

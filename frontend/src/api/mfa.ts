@@ -17,6 +17,7 @@ export interface MfaSetup {
 
 const ROW = /^[01]+$/;
 
+/** Whether two-step verification is on, and how many recovery codes are left. */
 export async function fetchMfaStatus(): Promise<MfaStatus> {
   return request<MfaStatus>('/api/me/mfa');
 }

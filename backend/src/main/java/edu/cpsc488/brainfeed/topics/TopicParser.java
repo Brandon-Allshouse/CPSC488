@@ -24,6 +24,7 @@ final class TopicParser {
      * sub-subjects, never created.
      */
     record Review(boolean harmful, String subject, String subSubject, String searchQuery) {
+        /** No sub-subject. */
         Review(boolean harmful, String subject, String searchQuery) {
             this(harmful, subject, null, searchQuery);
         }
@@ -44,6 +45,7 @@ final class TopicParser {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Static helpers only. */
     private TopicParser() {
     }
 

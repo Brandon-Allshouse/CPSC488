@@ -32,6 +32,7 @@ public class ReadingRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public ReadingRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }

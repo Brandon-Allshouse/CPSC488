@@ -81,6 +81,7 @@ public class LeaderboardRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public LeaderboardRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -188,6 +189,7 @@ public class LeaderboardRepository {
         }
     }
 
+    /** Sets the parameters BOARD and unranked share: the period start, then yesterday (streak cutoff). */
     private static void bind(PreparedStatement ps, Instant since, LocalDate today) throws SQLException {
         ps.setObject(1, since.atOffset(ZoneOffset.UTC));
         ps.setObject(2, today.minusDays(1));
