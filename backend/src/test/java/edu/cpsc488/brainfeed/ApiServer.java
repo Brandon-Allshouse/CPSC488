@@ -13,6 +13,9 @@ import java.net.http.HttpResponse;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /**
  * A real server for API tests, set up with {@link App#configure} like production (security
  * headers, CSRF check, body size cap, strict JSON, safe errors), plus the routes a test adds.
@@ -71,6 +74,38 @@ public final class ApiServer implements AutoCloseable {
             throw new RuntimeException(e);
         }
     }
+
+    /** What a burst got back, counted by status ("401×599, 429×1"), for failure messages. */
+    public static String statuses(int[] byStatus) {
+        StringBuilder out = new StringBuilder();
+        for (int status = 0; status < byStatus.length; status++) {
+            if (byStatus[status] > 0) {
+                out.append(out.isEmpty() ? "" : ", ").append(status).append('×').append(byStatus[status]);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * Checks a burst of GETs against a per-minute limit: never more than {@code limit} got past it,
+     * everything else was a 429, and nothing else came back. The JDK client quietly sends a GET
+     * again when the server drops a pooled connection before answering (it only does this for GET
+     * and HEAD), and the server may already have counted the first copy, so on a busy CI runner one
+     * or two requests can be counted twice and end up as 429s. That's the client sending more
+     * requests, not the limit being wrong: exact counting under parallel load is tested without
+     * HTTP in LoginRateLimiterTest. Bursts of writes aren't resent and stay exact.
+     *
+     * @param through the status a request that got past the limit gets (200, or 400/401 for junk)
+     */
+    public static void assertGetBurstLimited(int[] byStatus, int through, int limit, int sent, String what) {
+        String got = what + ": " + statuses(byStatus);
+        assertEquals(sent, byStatus[through] + byStatus[429], got);
+        assertTrue(byStatus[through] <= limit, got);
+        assertTrue(byStatus[through] >= limit - RESENT_GETS, got);
+    }
+
+    /** How many GETs in one burst the client may resend (see assertGetBurstLimited). */
+    static final int RESENT_GETS = 2;
 
     /** Forgets cookies, like a different browser. */
     public void clearCookies() {
