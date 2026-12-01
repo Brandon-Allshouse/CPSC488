@@ -8,6 +8,7 @@ import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.SecurityLogFile;
 import edu.cpsc488.brainfeed.auth.SessionRepository;
+import edu.cpsc488.brainfeed.auth.TestMfa;
 import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
@@ -61,7 +62,7 @@ class MissedQuestionApiTest {
         var data = TestDatabase.get();
         AuthController auth = new AuthController(new UserRepository(data),
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         StudyRepository studyRepository = new StudyRepository(data);
         // no LLM: the quiz is put in by hand
         StudyGenerator generator = new StudyGenerator(studyRepository, null, id -> Optional.empty(), Runnable::run);

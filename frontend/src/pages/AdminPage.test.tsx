@@ -4,18 +4,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   banUser,
   banVideo,
+  dismissQuizReports,
   downloadAuditLog,
   fetchAdminActions,
   fetchAdminStats,
   fetchAiTopics,
   fetchBannedVideos,
+  fetchReportedQuizzes,
   fetchSecurityLog,
+  hideReading,
+  refreshReading,
   removeAiTopic,
+  rewriteQuiz,
+  searchReadings,
   searchUsers,
   searchVideos,
   unbanUser,
   unbanVideo,
+  unhideReading,
   type AdminUser,
+  type ReportedQuiz,
 } from '../api/admin';
 import { ApiError } from '../api/client';
 import AdminPage from './AdminPage';
@@ -34,7 +42,32 @@ vi.mock('../api/admin', () => ({
   fetchAiTopics: vi.fn(),
   removeAiTopic: vi.fn(),
   fetchSecurityLog: vi.fn(),
+  fetchReportedQuizzes: vi.fn(),
+  rewriteQuiz: vi.fn(),
+  dismissQuizReports: vi.fn(),
+  searchReadings: vi.fn(),
+  refreshReading: vi.fn(),
+  hideReading: vi.fn(),
+  unhideReading: vi.fn(),
 }));
+
+function reportedQuiz(overrides: Partial<ReportedQuiz> = {}): ReportedQuiz {
+  return {
+    youtubeId: 'video000001',
+    title: 'How Plants Grow',
+    reports: 2,
+    lastReportedAt: '2026-11-30T00:00:00Z',
+    reasons: { wrongAnswer: 2, confusing: 0, notAboutVideo: 0, other: 0 },
+    details: [],
+    summary: 'Plants make food from light.',
+    questions: [
+      { question: 'What do plants use?', options: ['Sand', 'Sunlight', 'Salt', 'Rocks'], answerIndex: 1, explanation: 'Photosynthesis uses light.' },
+    ],
+    source: 'transcript',
+    writtenAt: '2026-11-20T00:00:00Z',
+    ...overrides,
+  };
+}
 
 const adminUser = { id: 1, email: 'admin@sru.edu', username: 'testadmin', createdAt: '2026-10-05T00:00:00Z', admin: true };
 const regularUser = { ...adminUser, id: 2, email: 'test@sru.edu', username: 'testuser', admin: false };
@@ -112,6 +145,26 @@ beforeEach(() => {
     { id: 122, name: 'Cooking', subject: null, addedBy: null, createdAt: '2026-11-10T00:00:00Z', picks: 0 },
   ]);
   vi.mocked(removeAiTopic).mockResolvedValue(undefined);
+  vi.mocked(fetchReportedQuizzes).mockResolvedValue([]);
+  vi.mocked(rewriteQuiz).mockResolvedValue(undefined);
+  vi.mocked(dismissQuizReports).mockResolvedValue(undefined);
+  vi.mocked(searchReadings).mockResolvedValue([
+    {
+      topicId: 6, topic: 'Space', subject: null, title: null, extract: null, url: null,
+      fetchedAt: null, hidden: true, refreshRequested: false,
+    },
+    {
+      topicId: 25, topic: 'Algebra 2', subject: 'Math', title: 'Algebra', extract: 'Algebra is a branch of math.',
+      url: 'https://en.wikipedia.org/?curid=2', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, refreshRequested: false,
+    },
+    {
+      topicId: 28, topic: 'Calculus', subject: 'Math', title: 'Calculus', extract: 'Calculus studies change.',
+      url: 'https://en.wikipedia.org/?curid=3', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, refreshRequested: true,
+    },
+  ]);
+  vi.mocked(refreshReading).mockResolvedValue(undefined);
+  vi.mocked(hideReading).mockResolvedValue(undefined);
+  vi.mocked(unhideReading).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -139,6 +192,11 @@ describe('AdminPage', () => {
     expect(screen.getByText('How Plants Grow')).toBeTruthy();
     expect(screen.getAllByText('Off-topic')).toHaveLength(2);
     expect(screen.getByText('Banned video')).toBeTruthy();
+  });
+
+  it('recommends two-step verification to admins', () => {
+    renderPage();
+    expect(screen.getByText(/Turn on two-step verification on your Account page/)).toBeTruthy();
   });
 
   it('asks for a reason before banning a user', async () => {
@@ -466,6 +524,123 @@ describe('AdminPage', () => {
       const { container } = renderPage();
       expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeTruthy();
       expect(container.querySelector('img[src="x"]')).toBeNull();
+    });
+  });
+
+  describe('reported quizzes', () => {
+    function quizSection() {
+      return screen.getByRole('region', { name: 'Reported quizzes' });
+    }
+
+    it('shows each reported quiz with its answer key and what reporters said, as plain text', async () => {
+      vi.mocked(fetchReportedQuizzes).mockResolvedValue([reportedQuiz({ details: ['<b>It is sunlight</b>'] })]);
+      const { container } = renderPage();
+      const section = await screen.findByRole('article', { name: 'How Plants Grow' });
+      expect(within(section).getByText(/2 reports/)).toBeTruthy();
+      expect(within(section).getByText('Wrong answer: 2')).toBeTruthy();
+      expect(within(section).queryByText(/Confusing/)).toBeNull();
+      expect(within(section).getByText('<b>It is sunlight</b>')).toBeTruthy();
+      expect(within(section).getByText('Plants make food from light.')).toBeTruthy();
+      expect(within(section).getByText('Sunlight (answer)')).toBeTruthy();
+      expect(within(section).getByText('Photosynthesis uses light.')).toBeTruthy();
+      expect(within(section).getByText(/from the video's captions/)).toBeTruthy();
+      expect(container.querySelector('b')).toBeNull();
+    });
+
+    it('says when nothing is reported', async () => {
+      renderPage();
+      expect(await within(quizSection()).findByText('No reported quizzes.')).toBeTruthy();
+    });
+
+    it('asks for a reason, then rewrites the quiz', async () => {
+      vi.mocked(fetchReportedQuizzes).mockResolvedValue([reportedQuiz()]);
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Rewrite the quiz for How Plants Grow' }));
+      const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm rewrite' });
+      expect(confirm.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('Reason for rewriting the quiz for How Plants Grow'), {
+        target: { value: 'Answer key is wrong' },
+      });
+      fireEvent.click(confirm);
+      await vi.waitFor(() => expect(rewriteQuiz).toHaveBeenCalledWith('video000001', 'Answer key is wrong'));
+      expect((await screen.findByRole('status')).textContent).toBe('The quiz for "How Plants Grow" will be written again.');
+      expect(fetchReportedQuizzes).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for a reason, then dismisses the reports', async () => {
+      vi.mocked(fetchReportedQuizzes).mockResolvedValue([reportedQuiz()]);
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Dismiss the reports on How Plants Grow' }));
+      fireEvent.change(screen.getByLabelText('Reason for dismissing the reports on How Plants Grow'), {
+        target: { value: 'Checked, it is right' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm dismiss' }));
+      await vi.waitFor(() => expect(dismissQuizReports).toHaveBeenCalledWith('video000001', 'Checked, it is right'));
+      expect(rewriteQuiz).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Quick reads', () => {
+    function readingsTable() {
+      return screen.getByRole('region', { name: 'Quick reads' });
+    }
+
+    it('lists readings with their state', async () => {
+      renderPage();
+      expect(await within(readingsTable()).findByText('Algebra 2')).toBeTruthy();
+      const link = within(readingsTable()).getByRole('link', { name: 'Algebra' });
+      expect(link.getAttribute('href')).toBe('https://en.wikipedia.org/?curid=2');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(within(readingsTable()).getByText('Hidden')).toBeTruthy();
+      expect(within(readingsTable()).getByText('Not looked up yet')).toBeTruthy();
+      expect(within(readingsTable()).getByText('Refresh asked')).toBeTruthy();
+    });
+
+    it('searches by topic name', async () => {
+      renderPage();
+      await within(readingsTable()).findByText('Algebra 2');
+      fireEvent.change(screen.getByLabelText('Search Quick reads'), { target: { value: 'alg' } });
+      fireEvent.submit(screen.getByLabelText('Search Quick reads').closest('form')!);
+      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('alg'));
+    });
+
+    it('refreshes one, but not one already waiting or never looked up', async () => {
+      renderPage();
+      const refresh = await screen.findByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Algebra 2' });
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Calculus' }).disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Space' }).disabled).toBe(true);
+      fireEvent.click(refresh);
+      await vi.waitFor(() => expect(refreshReading).toHaveBeenCalledWith(25));
+      expect((await screen.findByRole('status')).textContent).toBe(
+        'The Quick read for Algebra 2 will be looked up again within about 10 minutes.',
+      );
+      expect(searchReadings).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks for a reason before hiding one', async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Hide the Quick read for Algebra 2' }));
+      fireEvent.change(screen.getByLabelText('Reason for hiding the Quick read for Algebra 2'), { target: { value: 'Vandalized' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm hide' }));
+      await vi.waitFor(() => expect(hideReading).toHaveBeenCalledWith(25, 'Vandalized'));
+    });
+
+    it('unhides a hidden one', async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Unhide the Quick read for Space' }));
+      await vi.waitFor(() => expect(unhideReading).toHaveBeenCalledWith(6));
+      expect((await screen.findByRole('status')).textContent).toBe('The Quick read for Space is shown again.');
+    });
+
+    it('labels the new admin actions in the log', async () => {
+      vi.mocked(fetchAdminActions).mockResolvedValue([
+        { id: 2, admin: 'testadmin', action: 'hide_reading', target: 'Space (#6)', reason: 'Vandalized', ip: null, createdAt: '2026-11-30T00:00:00Z' },
+        { id: 3, admin: 'testadmin', action: 'rewrite_quiz', target: 'video000001', reason: 'Wrong', ip: null, createdAt: '2026-11-30T00:00:00Z' },
+      ]);
+      renderPage();
+      const log = screen.getByRole('region', { name: 'Recent admin actions' });
+      expect(await within(log).findByText('Hid Quick read')).toBeTruthy();
+      expect(within(log).getByText('Rewrote quiz')).toBeTruthy();
     });
   });
 });

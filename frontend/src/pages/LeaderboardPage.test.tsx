@@ -30,6 +30,7 @@ const board: Leaderboard = {
     top: [{ rank: 1, username: 'oldtimer', points: 500, correct: 50, streak: 0 }],
     you: { rank: 34, username: 'testuser', points: 40, correct: 4, streak: 1 },
   },
+  hidden: false,
 };
 
 beforeEach(() => vi.mocked(fetchLeaderboard).mockResolvedValue(board));
@@ -77,6 +78,19 @@ describe('LeaderboardPage', () => {
     render(<LeaderboardPage user={testUser} {...handlers} />);
     expect(await screen.findByText('Nobody has points this week')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Your rank' }).textContent).toContain('Not ranked');
+  });
+
+  it('tells a hidden user that only they can see their place', async () => {
+    render(<LeaderboardPage user={testUser} {...handlers} />);
+    await screen.findByText('amy');
+    expect(screen.queryByText(/hidden from the leaderboard/)).toBeNull();
+    cleanup();
+
+    vi.mocked(fetchLeaderboard).mockResolvedValue({ ...board, hidden: true });
+    render(<LeaderboardPage user={testUser} {...handlers} />);
+    expect(await screen.findByText(/You're hidden from the leaderboard, so only you can see your place/)).toBeTruthy();
+    // still ranked on their own board
+    expect(screen.getByRole('region', { name: 'Your rank' }).textContent).toContain('#2');
   });
 
   it('asks guests to log in instead of showing a rank', async () => {

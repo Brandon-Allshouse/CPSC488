@@ -4,6 +4,8 @@ import { deleteAccount } from '../api/auth';
 import type { User } from '../api/auth';
 import ChangePasswordCard from '@/components/ChangePasswordCard';
 import ChangeUsernameCard from '@/components/ChangeUsernameCard';
+import LeaderboardVisibilityCard from '@/components/LeaderboardVisibilityCard';
+import TwoStepCard from '@/components/TwoStepCard';
 import { ApiError } from '../api/client';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
@@ -70,6 +72,8 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
 
           <ChangeUsernameCard user={user} onUserUpdated={onUserUpdated ?? (() => undefined)} onLogout={onLogout} />
           <ChangePasswordCard onLogout={onLogout} />
+          <LeaderboardVisibilityCard onLogout={onLogout} />
+          <TwoStepCard onLogout={onLogout} />
 
           <Card className="border-destructive/50">
             <CardHeader>

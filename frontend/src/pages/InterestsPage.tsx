@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchTopics, type Topic } from '../api/feed';
+import { ApiError } from '../api/client';
 import { Check, ChevronRight, CircleAlert, Sparkles } from 'lucide-react';
 import AuthLayout from '@/components/layout/AuthLayout';
 import { Alert } from '@/components/ui/alert';
@@ -68,7 +69,10 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   useEffect(() => {
     fetchTopics()
       .then(setTopics)
-      .catch(() => setError('Could not load topics. Please refresh the page.'));
+      // A rate limit says to wait first; refreshing straight away would only be refused again.
+      .catch((err: unknown) =>
+        setError(err instanceof ApiError && err.status === 429 ? err.message : 'Could not load topics. Please refresh the page.'),
+      );
   }, []);
 
   function pick(id: number) {

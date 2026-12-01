@@ -3,6 +3,7 @@ package edu.cpsc488.brainfeed.reading;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiServer;
 import edu.cpsc488.brainfeed.db.TestDatabase;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,18 @@ class ReadingApiTest {
         assertEquals(400, server.get("/api/readings?topics=1&seed=abc").statusCode());
         String tooMany = IntStream.rangeClosed(1, 201).mapToObj(String::valueOf).collect(Collectors.joining(","));
         assertEquals(400, server.get("/api/readings?topics=" + tooMany).statusCode());
+    }
+
+    @Test
+    void manyVisitsAreFineButAFloodIsLimitedPerIp() {
+        // every request here comes from 127.0.0.1; bad ones count too
+        for (int i = 0; i < FeedController.READS_PER_IP_PER_MINUTE - 1; i++) {
+            assertEquals(400, server.get("/api/readings").statusCode());
+        }
+        assertEquals(200, server.get("/api/readings?topics=" + math).statusCode());
+        HttpResponse<String> refused = server.get("/api/readings?topics=" + math);
+        assertEquals(429, refused.statusCode());
+        assertEquals(FeedController.SLOW_DOWN, server.json(refused).get("error").asText());
     }
 
     @Test

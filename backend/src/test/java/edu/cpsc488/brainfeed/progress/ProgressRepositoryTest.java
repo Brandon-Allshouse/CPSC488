@@ -276,4 +276,46 @@ class ProgressRepositoryTest {
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_attempts"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_streaks"));
     }
+
+    @Test
+    void everyoneShowsOnTheLeaderboardUntilTheyTurnItOff() {
+        long user = TestDatabase.addUser("testuser");
+        assertTrue(leaderboard.shownOnLeaderboard(user));
+        assertTrue(leaderboard.setShownOnLeaderboard(user, false));
+        assertFalse(leaderboard.shownOnLeaderboard(user));
+        assertTrue(leaderboard.setShownOnLeaderboard(user, true));
+        assertTrue(leaderboard.shownOnLeaderboard(user));
+        // no such user
+        assertFalse(leaderboard.setShownOnLeaderboard(user + 1000, false));
+        assertFalse(leaderboard.shownOnLeaderboard(user + 1000));
+    }
+
+    @Test
+    void hiddenUsersAreLeftOutForOthersButSeeTheirOwnPlace() {
+        long hidden = TestDatabase.addUser("hidden");
+        long amy = TestDatabase.addUser("amy");
+        long ben = TestDatabase.addUser("ben");
+        String a = quiz(1);
+        String b = quiz(2);
+        attempts.record(hidden, a, 0, 1, true);
+        attempts.record(hidden, b, 0, 1, true);
+        attempts.record(amy, a, 0, 1, true);
+        attempts.record(ben, a, 0, 2, false);
+        leaderboard.setShownOnLeaderboard(hidden, false);
+
+        // others: hidden isn't there, and amy moves up to first instead of leaving a gap
+        for (Long viewer : java.util.Arrays.asList(null, amy, ben)) {
+            LeaderboardRepository.Board board = leaderboard.board(Instant.EPOCH, clock.today(), viewer);
+            assertEquals(List.of("amy"), board.top().stream().map(LeaderboardRepository.Entry::username).toList());
+            assertEquals(1, board.top().get(0).rank());
+        }
+        assertEquals(1, leaderboard.forUser(amy, Instant.EPOCH, clock.today()).orElseThrow().rank());
+
+        // the hidden user sees the board as it would be with them on it
+        LeaderboardRepository.Board own = leaderboard.board(Instant.EPOCH, clock.today(), hidden);
+        assertEquals(List.of("hidden", "amy"), own.top().stream().map(LeaderboardRepository.Entry::username).toList());
+        assertEquals(1, own.you().rank());
+        assertEquals(20, own.you().points());
+        assertEquals(2, own.top().get(1).rank());
+    }
 }

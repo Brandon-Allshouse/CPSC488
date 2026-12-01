@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
     ban_reason    TEXT        CHECK (char_length(ban_reason) <= 200),
     -- IP addresses are personal data, so they're only ever shown to admins (never in /api/auth/me
     -- or any other user-facing response). INET rejects anything that isn't an IP address.
+    -- IpRetention clears each one 90 days after it was written (created_at, last_login_at).
     signup_ip     INET,
     last_login_ip INET,
     last_login_at TIMESTAMPTZ,
@@ -437,8 +438,10 @@ CREATE TABLE IF NOT EXISTS banned_videos (
 -- every foreign key gets an index). Most rows have one, but the partial index skips the rest.
 CREATE INDEX IF NOT EXISTS banned_videos_banned_by_idx ON banned_videos (banned_by) WHERE banned_by IS NOT NULL;
 
--- Every ban, unban and topic removal, so admins are accountable for what they do (OWASP Logging
--- Cheat Sheet). Kept if the admin's account is deleted, with admin_id set to NULL.
+-- Every ban, unban, topic removal, quiz rewrite or dismissal and Quick read change, so admins are
+-- accountable for what they do (OWASP Logging Cheat Sheet). Kept if the admin's account is
+-- deleted, with admin_id set to NULL. The list of actions is kept up to date under "Changes to
+-- existing tables" (admin_actions_action_check), since editing it here only affects new databases.
 CREATE TABLE IF NOT EXISTS admin_actions (
     id         BIGSERIAL   PRIMARY KEY,
     admin_id   BIGINT      REFERENCES users (id) ON DELETE SET NULL,
@@ -446,7 +449,7 @@ CREATE TABLE IF NOT EXISTS admin_actions (
     target     TEXT        NOT NULL CHECK (char_length(target) BETWEEN 1 AND 100),
     reason     TEXT        CHECK (char_length(reason) <= 200),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    -- where the action came from; only shown to admins
+    -- where the action came from; only shown to admins, and cleared after 90 days (IpRetention)
     ip         INET
 );
 
@@ -664,6 +667,30 @@ CREATE INDEX IF NOT EXISTS missed_question_clears_youtube_id_idx ON missed_quest
 
 
 -- =================================================================================================
+-- Quiz reports
+-- =================================================================================================
+
+-- Signed-in users flag a video's AI summary or quiz as wrong (study/QuizReportController), and
+-- admins see the most reported ones on the admin page. One row per user and video: reporting again
+-- just updates it, so one person can't make a quiz look worse than it is. It references
+-- video_study, not videos, so when an admin has a quiz rewritten (or bans the video) its reports go
+-- with it: they were about the old text. Deleting the account deletes the user's reports.
+CREATE TABLE IF NOT EXISTS quiz_reports (
+    user_id     BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    youtube_id  TEXT        NOT NULL REFERENCES video_study (youtube_id) ON DELETE CASCADE,
+    -- QuizReportController.REASONS
+    reason      TEXT        NOT NULL CHECK (reason IN ('wrong_answer', 'confusing', 'not_about_video', 'other')),
+    -- optional words from the user, cleaned to one line (QuizReportController.MAX_DETAILS)
+    details     TEXT        CHECK (char_length(details) BETWEEN 1 AND 200 AND details !~ '[[:cntrl:]]'),
+    reported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, youtube_id)
+);
+
+-- counting a video's reports for the admin list, and the cascade when its quiz is deleted
+CREATE INDEX IF NOT EXISTS quiz_reports_youtube_id_idx ON quiz_reports (youtube_id);
+
+
+-- =================================================================================================
 -- Quick reads from Wikipedia
 -- =================================================================================================
 
@@ -691,6 +718,51 @@ CREATE TABLE IF NOT EXISTS topic_readings (
 
 -- No index on fetched_at: the refresher's pick sorts on more than that and joins every topic
 -- anyway, and the table only has one row per topic.
+
+
+-- =================================================================================================
+-- Two-step verification (authenticator app codes and recovery codes)
+-- =================================================================================================
+
+-- One row per user who has started or finished setting up an authenticator app (auth/Mfa). The
+-- secret is AES-256-GCM encrypted with MFA_ENCRYPTION_KEY, which is never stored here, so a copy
+-- of the database alone can't make codes. enabled_at NULL means setup is waiting for the first
+-- code, and login doesn't ask for one yet.
+CREATE TABLE IF NOT EXISTS user_mfa (
+    user_id          BIGINT      PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    -- version byte + 12-byte nonce + 20-byte secret + 16-byte tag (SecretCipher)
+    secret_encrypted BYTEA       NOT NULL CONSTRAINT user_mfa_secret_size CHECK (octet_length(secret_encrypted) = 49),
+    enabled_at       TIMESTAMPTZ,
+    -- The newest 30-second step a code was accepted for. A code is only accepted for a later
+    -- step, which is what stops the same code working twice (Mfa.checkCode updates it atomically).
+    last_used_step   BIGINT      CONSTRAINT user_mfa_step_positive CHECK (last_used_step >= 0),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Ten one-time codes per user, made when two-step verification is turned on. Only an
+-- HMAC-SHA-256 of each is kept (auth/RecoveryCodes explains why that's enough here). used_at is
+-- set instead of deleting the row, so the count left can be shown.
+CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+    user_id    BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    code_hash  TEXT        NOT NULL CONSTRAINT mfa_recovery_codes_hash_is_hmac CHECK (code_hash ~ '^[0-9a-f]{64}$'),
+    used_at    TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, code_hash)
+);
+
+-- A login whose password was right but whose code hasn't been entered yet. The browser holds the
+-- token in an HttpOnly cookie for 5 minutes; like sessions, only its SHA-256 is stored. It's
+-- deleted when the code is right, after 5 wrong codes, or when it expires (cleaned up at logins).
+CREATE TABLE IF NOT EXISTS mfa_pending_logins (
+    token_hash      TEXT        PRIMARY KEY CONSTRAINT mfa_pending_logins_token_is_sha256 CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+    user_id         BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    failed_attempts SMALLINT    NOT NULL DEFAULT 0 CONSTRAINT mfa_pending_logins_attempts_range CHECK (failed_attempts BETWEEN 0 AND 5),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at      TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS mfa_pending_logins_user_id_idx    ON mfa_pending_logins (user_id);
+CREATE INDEX IF NOT EXISTS mfa_pending_logins_expires_at_idx ON mfa_pending_logins (expires_at);
 
 
 -- =================================================================================================
@@ -764,6 +836,28 @@ WITH wanted (name, title) AS (VALUES
     RETURNING t.id
 )
 DELETE FROM topic_readings WHERE topic_id IN (SELECT id FROM changed);
+
+-- Kinds of admin action added since admin_actions first shipped: rewriting a reported quiz,
+-- dismissing its reports, and refreshing, hiding or unhiding a topic's Quick read.
+ALTER TABLE admin_actions DROP CONSTRAINT IF EXISTS admin_actions_action_check;
+ALTER TABLE admin_actions ADD CONSTRAINT admin_actions_action_check CHECK (action IN (
+    'ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic',
+    'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading'));
+
+-- An admin hid this topic's Quick read (SECURITY.md gap 22): it isn't shown until they unhide it.
+-- On the topic, not on topic_readings, because that row is replaced by every refresh and deleted
+-- when a topic's wikipedia_title changes (above); the flag must outlive both. ReadingRefresher
+-- still refreshes a hidden topic, so the admin can see whether a fresh copy is fine to unhide.
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS reading_hidden BOOLEAN NOT NULL DEFAULT false;
+
+-- An admin asked for this reading to be looked up again. ReadingRefresher takes these first on
+-- its next run and clears the flag when it saves the new copy. Never fetched from the admin's
+-- request, so the admin page can't be used to flood Wikipedia.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS refresh_requested BOOLEAN NOT NULL DEFAULT false;
+
+-- "Show me on the leaderboard" on the Account page (SECURITY.md gap 15). A hidden user isn't on
+-- the board anyone else sees; they still see their own place (LeaderboardRepository).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS show_on_leaderboard BOOLEAN NOT NULL DEFAULT true;
 
 
 -- =================================================================================================

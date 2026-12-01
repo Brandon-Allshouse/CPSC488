@@ -68,21 +68,22 @@ All code is under `backend/src/main/java/edu/cpsc488/brainfeed/`.
 
 | Package | What it owns |
 |---|---|
-| (top level) | `App` (reads settings, wires every controller, starts Javalin, and `App.configure`: JSON, body size cap, security headers, CSRF check, error responses), `ApiException`, `ClientIp` (real client IP from `X-Forwarded-For`), `DotEnv`, `RequestBodies` (strict JSON parsing) |
-| `auth/` | Sign-up, login, sessions, deleting your own account, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
+| (top level) | `App` (reads settings, wires every controller, starts Javalin, and `App.configure`: JSON, body size cap, security headers, CSRF check, error responses), `ApiException`, `ClientIp` (real client IP from `X-Forwarded-For`), `DotEnv`, `RequestBodies` (strict JSON parsing), `RequestLimit` (per-minute request limits per IP and per account) |
+| `auth/` | Sign-up, login, sessions, two-step verification (TOTP codes, recovery codes, the encrypted secret and the QR code: `Mfa`, `MfaController`, `MfaRepository`), changing your password or username, deleting your own account, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
 | `db/` | `Database`: the connection pool, running the schema file (`R__schema.sql`) through Flyway on startup, and `inTransaction` |
 | `feed/` | Topics, interests, the video feed, thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
 | `reading/` | Quick reads: `WikipediaClient` (Wikipedia's API), `ReadingText` (cleaning its text), `ReadingRefresher` (the background lookups) and `/api/readings` |
 | `saved/` | The Study notebook: saved videos and notes |
 | `learning/` | Learning progress on notebook videos: statuses, review dates, CSV export |
 | `history/` | Watch history (newest 25 plays per user) |
-| `study/` | AI summaries and quizzes: the prompt, output checks, the work queue, and checking quiz answers |
-| `progress/` | Quiz scoring (first answers, points, streaks) and the leaderboard |
+| `study/` | AI summaries and quizzes: the prompt, output checks, the work queue, checking quiz answers, and users' reports of wrong quizzes |
+| `progress/` | Quiz scoring (first answers, points, streaks), the leaderboard and its "Show me on the leaderboard" setting |
 | `review/` | "Review what you missed": the missed-questions list and retries (clears only; retries never score) |
 | `topics/` | Adding typed topics (name rules, matching, denylist, subject guess, limits) and their AI review |
 | `llm/` | The `Llm` interface, `OllamaClient`, and `UntrustedText` cleaning for text going into and out of the model |
 | `admin/` | Admin endpoints: stats, user and video bans, AI topic removal, the action log, the security log viewer |
 | `export/` | The admin audit log CSV download and the shared `CsvFile` cell escaping |
+| `privacy/` | `IpRetention`: clears stored IP addresses after 90 days |
 
 Most features follow the same shape: a `*Controller` with a `register(RoutesConfig)` method that
 `App.main` calls, and a `*Repository` that holds the SQL. A few have extra classes where there's
@@ -125,7 +126,8 @@ Each job runs on its own single daemon thread, started in `App.main`.
 |---|---|---|
 | `feed-refresher` | `feed/FeedRefresher` | At startup and then every hour, re-searches up to 3 topics that haven't been refreshed in 7 days (picked topics first). The same thread also runs on-demand searches for topics that have never been searched, when someone opens the feed for them or adds a typed topic. Only runs when `YOUTUBE_API_KEY` is set |
 | `study-writer` | `study/StudyGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after. For each video it first tries the captions with yt-dlp (`study/TranscriptFetcher`) and falls back to the description |
-| `reading-refresher` | `reading/ReadingRefresher` | At startup and then every 10 minutes, looks up the Wikipedia article for up to 20 topics: never looked up first (picked ones before the rest), then found articles and misses older than 30 days. Off when `WIKIPEDIA_READINGS=false` |
+| `reading-refresher` | `reading/ReadingRefresher` | At startup and then every 10 minutes, looks up the Wikipedia article for up to 20 topics: ones an admin asked to refresh first, then never looked up (picked ones before the rest), then found articles and misses older than 30 days. Off when `WIKIPEDIA_READINGS=false` |
+| `ip-retention` | `privacy/IpRetention` | At startup and then once a day, clears sign-up, last-login and admin action IP addresses written more than 90 days ago (`IpRetention.KEEP`; see [database.md](database.md#ip-addresses)). A failed run is logged and tried again the next day |
 | `topic-reviewer` | `topics/TopicReviewer` | Reviews each typed topic with the LLM: moves it, improves its YouTube search, or removes it. At startup it re-queues topics still waiting (`reviewed_at IS NULL`) and re-reviews ones placed by an older review version (`review_version` below `TopicReviewer.REVIEW_VERSION`); a re-review never removes a topic (see [ai-features.md](ai-features.md#re-reviews)) |
 
 ### YouTube quota
@@ -177,6 +179,9 @@ license, and says it was shortened.
 - **Storage.** `topic_readings` keeps one row per looked-up topic, including misses, so a topic
   with no fitting article isn't asked about again for 30 days. Found ones are also refreshed
   every 30, so a vandalized opening doesn't stay long (see SECURITY.md gap 22).
+- **Admin controls.** An admin's "Refresh" only sets `topic_readings.refresh_requested`; the next
+  run takes those first, so the request itself never reaches Wikipedia. "Hide" sets
+  `topics.reading_hidden`, which `/api/readings` leaves out and refreshes don't touch.
 
 The LLM jobs and their limits are covered in [ai-features.md](ai-features.md).
 

@@ -3,6 +3,7 @@ import { CheckCircle2, Flame, Loader2, RotateCcw, Sparkles, Trophy, XCircle } fr
 import { ApiError } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type StudyQuestion, type VideoStudy } from '../api/study';
 import { cn } from '@/lib/utils';
+import ReportQuiz from './ReportQuiz';
 
 // How often to ask whether the summary is done, and when to stop asking. One usually takes about
 // 10 seconds now (often 0, thanks to feed prefetch), so 2 s polls add ~1 s of wait on average.
@@ -130,6 +131,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
               ? 'Written by AI from what the video says (its captions), so it can get things wrong.'
               : "Written by AI from the video's title and description, so it can get things wrong."}
           </p>
+          <ReportQuiz youtubeId={youtubeId} />
         </>
       )}
     </div>

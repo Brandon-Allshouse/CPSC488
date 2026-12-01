@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deleteAccount, fetchCurrentUser, login, logout, register } from './auth';
+import { deleteAccount, fetchCurrentUser, login, logout, register, verifyLoginCode } from './auth';
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 
@@ -18,11 +18,36 @@ afterEach(() => {
 describe('auth api', () => {
   it('login posts the email and password and returns the user', async () => {
     const fetchMock = fakeFetch({ user: testUser });
-    expect(await login('test@sru.edu', 'simple test password')).toEqual(testUser);
+    expect(await login('test@sru.edu', 'simple test password')).toEqual({ user: testUser });
     const [path, init] = fetchMock.mock.calls[0];
     expect(path).toBe('/api/auth/login');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ email: 'test@sru.edu', password: 'simple test password' });
+  });
+
+  it('login says when a two-step code is needed', async () => {
+    fakeFetch({ mfaRequired: true });
+    expect(await login('test@sru.edu', 'quiet lemon river walk')).toEqual({ mfaRequired: true });
+  });
+
+  it('login refuses a reply with neither a user nor a code request', async () => {
+    fakeFetch({});
+    await expect(login('test@sru.edu', 'quiet lemon river walk')).rejects.toThrow('Something went wrong.');
+  });
+
+  it('verifyLoginCode posts the code and returns the user', async () => {
+    const fetchMock = fakeFetch({ user: testUser });
+    expect(await verifyLoginCode('123456')).toEqual(testUser);
+    const [path, init] = fetchMock.mock.calls[0];
+    expect(path).toBe('/api/auth/mfa');
+    expect(init.method).toBe('POST');
+    expect(init.headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toEqual({ code: '123456' });
+  });
+
+  it('verifyLoginCode passes on the backend message for a wrong code', async () => {
+    fakeFetch({ error: "That code isn't right." }, 401);
+    await expect(verifyLoginCode('000000')).rejects.toThrow("That code isn't right.");
   });
 
   it('register posts the email, username and password', async () => {

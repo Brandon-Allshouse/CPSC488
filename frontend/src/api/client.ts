@@ -22,6 +22,12 @@ const MAX_MESSAGE_LENGTH = 300;
 export const OFFLINE_MESSAGE = "Couldn't reach BrainFeed. Check your connection and try again.";
 
 /**
+ * Shown for a rate limit (429) that came without one of our messages, say from a proxy in front of
+ * the backend. The backend's own 429s say the same thing in their own words.
+ */
+export const RATE_LIMITED_MESSAGE = 'Too many requests. Wait a minute and try again.';
+
+/**
  * Calls the backend and returns the parsed JSON, or throws ApiError. Paths are relative
  * ("/api/..."): in development Vite forwards them to the backend (see vite.config.ts), which
  * keeps the browser on a single origin so the session cookie is sent automatically.
@@ -46,7 +52,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const error = data && typeof data.error === 'string' ? data.error.trim() : '';
-    const message = error && error.length <= MAX_MESSAGE_LENGTH ? error : `Request failed (${res.status})`;
+    const fallback = res.status === 429 ? RATE_LIMITED_MESSAGE : `Request failed (${res.status})`;
+    const message = error && error.length <= MAX_MESSAGE_LENGTH ? error : fallback;
     throw new ApiError(res.status, message);
   }
   return data as T;

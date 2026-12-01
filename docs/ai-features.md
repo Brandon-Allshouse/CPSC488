@@ -133,6 +133,20 @@ explanation; `POST .../study/answers` checks the choice against the saved quiz a
 returns them. Only a signed-in user's first answer to each question scores (10 points). The rules
 are in [api.md](api.md#how-scoring-works).
 
+### When a quiz is wrong
+
+The model gets things wrong sometimes (SECURITY.md gap 14). Signed-in users can press "Report"
+under a summary and quiz, pick what's wrong and add a few words (`PUT /api/me/quiz-reports/...`).
+Admins see the most reported ones on the admin page, with the answer key, and either:
+
+- **Rewrite** it: the stored `video_study` row is deleted, so the next person who opens the video
+  queues a new one like any first request (same queue, daily and per-IP limits). The new one comes
+  from the same model and prompt, so it can differ but isn't guaranteed to be right; check it
+  after. Points already earned stay, and the new questions can be answered and scored once more.
+- **Dismiss** the reports: the quiz stays and its reports are cleared.
+
+Reports never go into a prompt, so nothing a reporter types can steer the model.
+
 ### Why it's as fast as it is
 
 We timed real videos from our database against Ollama (gemma4:e4b, CPU only), before and after.

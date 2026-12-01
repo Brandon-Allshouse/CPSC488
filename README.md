@@ -38,10 +38,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - A new shuffle of your feed every visit, plus "Explore more subjects" suggestions you can add in
   one click
 - A short summary and a 2-question quiz under every video, written from the video's captions (or its
-  description when there are none) by a free AI model that runs on your own laptop (no API key, no cost)
+  description when there are none) by a free AI model that runs on your own laptop (no API key, no cost).
+  Signed-in users can report one that's wrong with the small "Report" link under it
 - Quiz scoring and a leaderboard: 10 points for each question you get right the first time, a daily
   streak, and a weekly and all-time top 20 with your own rank (signed-in users; guests can still
-  check their answers)
+  check their answers). Turn off "Show me on the leaderboard" on the Account page to stay off the
+  board for everyone else; you still see your own place
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
   try, grouped by topic. Retry any of them (retries don't change your points); get one right and
   it's cleared from the list
@@ -51,10 +53,15 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Learning progress: mark each Study notebook video planned, in progress or completed, see your
   totals, get completed videos back for review after 7 days, and download the plan as a CSV
   (Your videos → Learning progress)
-- Admin page: ban users, blacklist videos, remove topics users added, see a log of every admin
-  action, and read the security log (logins, failed logins, blocked requests)
-- Account page (Profile menu → Account): see your sign-in details, and delete your account and
-  everything in it for good (asks for your password again)
+- Admin page: ban users, blacklist videos, remove topics users added, rewrite or dismiss reported
+  quizzes, refresh or hide a topic's Quick read, see a log of every admin action, and read the
+  security log (logins, failed logins, blocked requests)
+- Account page (Profile menu → Account): see your sign-in details, choose whether you show on the
+  leaderboard, change your username or password, turn on two-step verification, and delete your
+  account and everything in it for good (asks for your password again)
+- Two-step verification: turn it on from the Account page with an authenticator app (Google
+  Authenticator, Microsoft Authenticator and the like), and logging in asks for a 6-digit code from
+  the app after your password. You get 10 one-time recovery codes in case you lose your phone
 
 ## Stack (subject to change)
 
@@ -160,16 +167,17 @@ Copy-Item .env.example .env
 ```
 
 `.env` holds your local passwords and secrets. It's gitignored, so it never gets committed.
-Two of its values must be filled in, and the app won't start without them. Run this line **twice**,
-to get two different random values:
+Three of its values must be filled in, and the app won't start without them. Run this line
+**three times**, to get three different random values:
 
 ```powershell
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
-Open the file with `notepad .env`. Paste the first value after `DB_PASSWORD=` and the second after
-`PASSWORD_PEPPER=` (no spaces or quotes), then save. Everyone generates their own values; don't
-share your `.env`.
+Open the file with `notepad .env`. Paste the first value after `DB_PASSWORD=`, the second after
+`PASSWORD_PEPPER=` and the third after `MFA_ENCRYPTION_KEY=` (no spaces or quotes), then save.
+Everyone generates their own values; don't share your `.env`. If your `.env` is older than
+two-step verification, add a `MFA_ENCRYPTION_KEY=` line with a new value the same way.
 
 ### 2. Start the app
 
@@ -240,7 +248,9 @@ docker compose exec frontend npm run audit:security                     # scan n
 Run frontend tests with Vitest, not `node` directly: Node does not execute `.ts` or `.tsx` test files.
 
 The security scan needs a free `NVD_API_KEY` in `.env` (see `.env.example`). The first run downloads
-the vulnerability database, which takes a while; later runs reuse it.
+the vulnerability database, which takes a while; later runs reuse it. GitHub Actions also runs it
+every week once the key is saved as the `NVD_API_KEY` repository secret (how to add it:
+[docs/testing.md](docs/testing.md#the-weekly-vulnerability-scan)).
 
 **Writing tests.** Every new class or component should come with tests. The three kinds of
 backend tests (unit, database, API), frontend tests, running one test or two runs at once, and
@@ -299,7 +309,7 @@ and even-numbered Node versions. The versions in between only get about six mont
 | Node reports `Unknown file extension ".tsx"` when you run a frontend test | Don't launch the test file with `node`. Run it through Vitest instead: `docker compose exec frontend npm test -- src/pages/FeedPage.test.tsx` (the app must be running). |
 | `Cross-site request blocked.` when logging in or signing up | The address in your browser isn't in `ALLOWED_ORIGINS` (in `.env`). Open exactly **http://localhost:5173**; `127.0.0.1:5173` counts as a different site. To see what was blocked, run `docker compose logs backend` and look for `event=cross_site_write`. If you really need another address, add it to `ALLOWED_ORIGINS` (comma-separated) and run `docker compose up -d backend`. |
 | pgAdmin: `failed to resolve host 'db'` (or the backend can't reach `db`) after pulling | Your containers are still on the old shared network from before the database got its own. Run `docker compose up -d` (and `docker compose --profile tools up -d pgadmin` if you use pgAdmin) to recreate them on the new networks. Your data and pgAdmin settings are kept. |
-| Backend: `DB_PASSWORD is not set` or `PASSWORD_PEPPER ...` | That value in `.env` is blank or invalid. Generate one as in step 1. |
+| Backend: `DB_PASSWORD is not set`, `PASSWORD_PEPPER ...` or `MFA_ENCRYPTION_KEY ...` | That value in `.env` is blank or invalid (the MFA key must be exactly 32 bytes, base64). Generate one as in step 1. Never change `MFA_ENCRYPTION_KEY` once accounts use two-step verification, or their codes stop working. |
 | Backend: `password authentication failed for user "..."` | `DB_PASSWORD` changed after the database was created. Reset the local database: `docker compose down -v`, then `docker compose up --build`. This erases local data. |
 | Database starts empty after pulling the PostgreSQL 18 upgrade | Expected: Postgres can't read data files from an older major version, so the database moved to a new volume and starts fresh. Sign up again. To free the old volume's disk space: `docker volume rm brainfeed_brainfeed-data`. |
 | Backend: Flyway error while running `R__schema.sql` (e.g. `relation ... already exists`) | A statement in the schema file isn't safe to run twice. Fix it as in [docs/database.md](docs/database.md#migrations) (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`); `docker compose run --rm backend-tests` catches this before you push. |
@@ -440,7 +450,7 @@ Then start your next change from step 1.
 
 Settings are read from `.env` in the repo root, and real environment variables override it.
 Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`,
-`PASSWORD_PEPPER`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`,
+`PASSWORD_PEPPER`, `MFA_ENCRYPTION_KEY`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`,
 `YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 Inside Docker, `docker-compose.yml` overrides `DB_URL`, `TRUSTED_PROXIES` and `OLLAMA_URL` for you.
 The test runner also reads an optional `TEST_DB_NAME` (see [docs/testing.md](docs/testing.md)).
@@ -502,8 +512,9 @@ routes need an admin. By area:
 
 ### Auth API
 
-Sign up, log in, log out and the current user, under `/api/auth`, plus deleting the account and
-changing its password or username under `/api/me`. See
+Sign up, log in (with the two-step code step), log out and the current user, under `/api/auth`, plus
+deleting the account, changing its password or username, and two-step verification under
+`/api/me`. See
 [docs/api.md](docs/api.md#auth-api).
 
 ### Feed API
@@ -526,8 +537,9 @@ Topics, interests, thumbs up/down and the feed: `/api/topics`, `/api/me/interest
 
 ### Study API
 
-A video's summary and quiz, and the leaderboard: `/api/videos/{youtubeId}/study` and
-`/api/leaderboard`. See [docs/api.md](docs/api.md#study-api).
+A video's summary and quiz, reporting a wrong one, and the leaderboard:
+`/api/videos/{youtubeId}/study`, `/api/me/quiz-reports/{youtubeId}`, `/api/leaderboard` and
+`/api/me/leaderboard-visibility`. See [docs/api.md](docs/api.md#study-api).
 
 ### How scoring works
 
@@ -562,7 +574,8 @@ The change takes effect on that user's next request; reload the page and **Admin
 Profile menu. Set it back to `false` the same way to remove access. An admin can't be banned, so
 remove admin access first if you ever need to. Admins can delete their own account like anyone
 else, except the last one: make someone else an admin first, so there's always someone who can
-moderate.
+moderate. Every admin should turn on two-step verification (Account page), since admin accounts
+are the most valuable ones to steal; it isn't forced yet (SECURITY.md, gap 12).
 
 ## Security
 

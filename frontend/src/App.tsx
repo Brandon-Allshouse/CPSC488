@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { fetchCurrentUser, logout, type User } from './api/auth';
+import { ApiError } from './api/client';
 import { fetchMyInterests, saveMyInterests } from './api/feed';
 import LoginPage from './pages/LoginPage';
 import FeedPage from './pages/FeedPage';
@@ -35,8 +36,14 @@ export default function App() {
     // If loading fails, show the picker; saving there replaces whatever was stored, so say so.
     fetchMyInterests()
       .then(setInterests)
-      .catch(() => {
-        setInterestsNotice("Couldn't load your saved interests. Pick them again, or refresh the page to try again.");
+      .catch((err: unknown) => {
+        // Rate limited: they're still saved, so say to wait rather than inviting a re-pick that
+        // would replace them.
+        setInterestsNotice(
+          err instanceof ApiError && err.status === 429
+            ? "Too many requests right now, so your saved interests didn't load. Wait a minute, then refresh the page."
+            : "Couldn't load your saved interests. Pick them again, or refresh the page to try again.",
+        );
         setInterests([]);
       });
   }

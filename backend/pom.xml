@@ -74,6 +74,15 @@
             <version>1.87</version>
         </dependency>
 
+        <!-- QR codes for setting up two-step verification. Only the encoder is used; the backend
+             sends the module grid and the page draws it, so no image library or npm package is
+             needed. No dependencies of its own. -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.4</version>
+        </dependency>
+
         <!-- Tests -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>

@@ -1,7 +1,12 @@
 package edu.cpsc488.brainfeed.admin;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.reading.ReadingRepository;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -53,6 +58,12 @@ public class AdminRepository {
     /** The counts on the admin overview. */
     public record Stats(long users, long bannedUsers, long admins, long videos, long bannedVideos) {
     }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {
+    };
+    private static final TypeReference<List<StudyMaterial.Question>> QUESTIONS = new TypeReference<>() {
+    };
 
     private final DataSource dataSource;
 
@@ -263,6 +274,173 @@ public class AdminRepository {
         });
     }
 
+    /** How many of a video's reports gave each reason (QuizReportController.REASONS). */
+    public record ReasonCounts(long wrongAnswer, long confusing, long notAboutVideo, long other) {
+    }
+
+    /**
+     * A reported video's summary and quiz, with the answers and explanations (admins need them to
+     * judge it). Everything but the counts was written by the LLM or a user: plain text only.
+     *
+     * @param details the newest few things reporters typed, newest first
+     */
+    public record QuizReport(String youtubeId, String title, long reports, OffsetDateTime lastReportedAt,
+                             ReasonCounts reasons, List<String> details, String summary,
+                             List<StudyMaterial.Question> questions, String source, OffsetDateTime writtenAt) {
+    }
+
+    /** How many reporters' own words the admin list shows per video. */
+    static final int DETAILS_SHOWN = 5;
+
+    /** Reported quizzes, most reported first, then the most recently reported. */
+    public List<QuizReport> quizReports(int limit) {
+        String sql = """
+                WITH counted AS (
+                    SELECT youtube_id, count(*) AS reports, max(reported_at) AS last_reported_at,
+                           count(*) FILTER (WHERE reason = 'wrong_answer') AS wrong_answer,
+                           count(*) FILTER (WHERE reason = 'confusing') AS confusing,
+                           count(*) FILTER (WHERE reason = 'not_about_video') AS not_about_video,
+                           count(*) FILTER (WHERE reason = 'other') AS other
+                    FROM quiz_reports
+                    GROUP BY youtube_id
+                    ORDER BY reports DESC, last_reported_at DESC, youtube_id
+                    LIMIT ?
+                )
+                SELECT c.*, v.title, s.summary, s.questions, s.source, s.created_at,
+                       (SELECT coalesce(json_agg(d.details), '[]') FROM (
+                            SELECT details FROM quiz_reports
+                            WHERE youtube_id = c.youtube_id AND details IS NOT NULL
+                            ORDER BY reported_at DESC LIMIT ?) d) AS details
+                FROM counted c
+                JOIN video_study s ON s.youtube_id = c.youtube_id
+                JOIN videos v ON v.youtube_id = c.youtube_id
+                ORDER BY c.reports DESC, c.last_reported_at DESC, c.youtube_id
+                """;
+        return query(sql, ps -> {
+            ps.setInt(1, limit);
+            ps.setInt(2, DETAILS_SHOWN);
+        }, rs -> new QuizReport(rs.getString("youtube_id"), rs.getString("title"), rs.getLong("reports"),
+                rs.getObject("last_reported_at", OffsetDateTime.class),
+                new ReasonCounts(rs.getLong("wrong_answer"), rs.getLong("confusing"),
+                        rs.getLong("not_about_video"), rs.getLong("other")),
+                json(rs.getString("details"), STRINGS), rs.getString("summary"),
+                json(rs.getString("questions"), QUESTIONS), rs.getString("source"),
+                rs.getObject("created_at", OffsetDateTime.class)));
+    }
+
+    /**
+     * Deletes a video's summary and quiz so the next person who opens it gets a new one. Its reports
+     * and everyone's "Review what you missed" clears go with it (foreign keys ON DELETE CASCADE).
+     * Answers to it stay with their points, but their youtube_id becomes NULL (ON DELETE SET NULL):
+     * scores never go down, the old answers leave "Review what you missed", and the new quiz can
+     * be answered (and scored) again. Returns false if the video has no quiz.
+     */
+    public boolean rewriteQuiz(long adminId, String adminIp, String youtubeId, String reason) {
+        return inTransaction(conn -> {
+            int deleted = update(conn, "DELETE FROM video_study WHERE youtube_id = ?", ps -> ps.setString(1, youtubeId));
+            if (deleted == 0) {
+                return false;
+            }
+            logAction(conn, adminId, adminIp, "rewrite_quiz", youtubeId, reason);
+            return true;
+        });
+    }
+
+    /** Clears a video's reports, keeping its quiz. Returns false if it had none. */
+    public boolean dismissQuizReports(long adminId, String adminIp, String youtubeId, String reason) {
+        return inTransaction(conn -> {
+            int deleted = update(conn, "DELETE FROM quiz_reports WHERE youtube_id = ?", ps -> ps.setString(1, youtubeId));
+            if (deleted == 0) {
+                return false;
+            }
+            logAction(conn, adminId, adminIp, "dismiss_quiz_reports", youtubeId, reason);
+            return true;
+        });
+    }
+
+    /**
+     * A topic's Quick read as admins see it. title, extract and url are null when no article fits
+     * the topic; fetchedAt is null for a hidden topic that was never looked up. The text is from
+     * Wikipedia: plain text only.
+     */
+    public record AdminReading(int topicId, String topic, String subject, String title, String extract, String url,
+                               OffsetDateTime fetchedAt, boolean hidden, boolean refreshRequested) {
+    }
+
+    /**
+     * Topics with a stored reading (or hidden), matching a name pattern: hidden ones first, then
+     * by name. {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
+     */
+    public List<AdminReading> readings(String pattern, int limit) {
+        String sql = """
+                SELECT t.id, t.name, p.name AS subject, r.page_id, r.title, r.extract, r.fetched_at,
+                       t.reading_hidden, coalesce(r.refresh_requested, false) AS refresh_requested
+                FROM topics t
+                LEFT JOIN topics p ON p.id = t.parent_id
+                LEFT JOIN topic_readings r ON r.topic_id = t.id
+                WHERE (r.topic_id IS NOT NULL OR t.reading_hidden) AND t.name ILIKE ? ESCAPE '\\'
+                ORDER BY t.reading_hidden DESC, lower(t.name), t.id
+                LIMIT ?
+                """;
+        return query(sql, ps -> {
+            ps.setString(1, pattern);
+            ps.setInt(2, limit);
+        }, rs -> {
+            long pageId = rs.getLong("page_id");
+            String url = rs.wasNull() ? null : ReadingRepository.articleUrl(pageId);
+            return new AdminReading(rs.getInt("id"), rs.getString("name"), rs.getString("subject"),
+                    rs.getString("title"), rs.getString("extract"), url,
+                    rs.getObject("fetched_at", OffsetDateTime.class), rs.getBoolean("reading_hidden"),
+                    rs.getBoolean("refresh_requested"));
+        });
+    }
+
+    /**
+     * Marks a topic's reading to be looked up again. ReadingRefresher does it on its next run (within
+     * 10 minutes); nothing is fetched here. Returns false if the topic has no stored reading yet
+     * (it's already waiting for its first lookup then).
+     */
+    public boolean refreshReading(long adminId, String adminIp, int topicId) {
+        return inTransaction(conn -> {
+            int changed = update(conn, "UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?",
+                    ps -> ps.setInt(1, topicId));
+            if (changed == 0) {
+                return false;
+            }
+            logTopicAction(conn, adminId, adminIp, "refresh_reading", topicId, null);
+            return true;
+        });
+    }
+
+    /**
+     * Stops showing a topic's Quick read until it's unhidden. Refreshes don't undo it (the flag is
+     * on the topic). Hiding a hidden one just logs the new reason. Returns false if there's no such
+     * topic.
+     */
+    public boolean hideReading(long adminId, String adminIp, int topicId, String reason) {
+        return inTransaction(conn -> {
+            int changed = update(conn, "UPDATE topics SET reading_hidden = true WHERE id = ?", ps -> ps.setInt(1, topicId));
+            if (changed == 0) {
+                return false;
+            }
+            logTopicAction(conn, adminId, adminIp, "hide_reading", topicId, reason);
+            return true;
+        });
+    }
+
+    /** Shows a hidden Quick read again. Returns false if the topic doesn't exist or wasn't hidden. */
+    public boolean unhideReading(long adminId, String adminIp, int topicId) {
+        return inTransaction(conn -> {
+            int changed = update(conn, "UPDATE topics SET reading_hidden = false WHERE id = ? AND reading_hidden",
+                    ps -> ps.setInt(1, topicId));
+            if (changed == 0) {
+                return false;
+            }
+            logTopicAction(conn, adminId, adminIp, "unhide_reading", topicId, null);
+            return true;
+        });
+    }
+
     /** Shown as the admin for removals made by the background AI review (topics/TopicReviewer). */
     public static final String AI_REVIEW = "AI review";
 
@@ -296,6 +474,29 @@ public class AdminRepository {
             ps.setString(4, target);
             ps.setString(5, reason);
         });
+    }
+
+    /** Logs the topic as "name (#id)", like topic removals. */
+    private static void logTopicAction(Connection conn, long adminId, String adminIp, String action, int topicId,
+                                       String reason) throws SQLException {
+        update(conn, """
+                INSERT INTO admin_actions (admin_id, ip, action, target, reason)
+                SELECT ?, CAST(? AS inet), ?, name || ' (#' || id || ')', ? FROM topics WHERE id = ?
+                """, ps -> {
+            ps.setLong(1, adminId);
+            ps.setString(2, ClientIp.normalize(adminIp));
+            ps.setString(3, action);
+            ps.setString(4, reason);
+            ps.setInt(5, topicId);
+        });
+    }
+
+    private static <T> T json(String text, TypeReference<T> type) {
+        try {
+            return MAPPER.readValue(text, type);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     /** Logs the user as "username (#id)", so the log stays readable even if they're renamed. */

@@ -37,8 +37,8 @@ public class ReadingRepository {
     }
 
     /**
-     * Topics whose reading should be looked up next: never looked up first, then the ones people
-     * picked, then the oldest. A found article is refreshed after {@code foundMaxAge} (articles
+     * Topics whose reading should be looked up next: ones an admin asked to refresh first, then
+     * never looked up, then the ones people picked, then the oldest. A found article is refreshed after {@code foundMaxAge} (articles
      * change), a miss is retried after {@code missingMaxAge} (one may have been written since).
      * Typed topics wait until the AI review has passed them, so we never look up a topic the
      * review is about to remove as harmful.
@@ -52,10 +52,10 @@ public class ReadingRepository {
                 LEFT JOIN topic_readings r ON r.topic_id = t.id
                 WHERE t.name <> ?
                   AND (t.source = 'seeded' OR t.reviewed_at IS NOT NULL)
-                  AND (r.topic_id IS NULL
+                  AND (r.topic_id IS NULL OR r.refresh_requested
                        OR (r.page_id IS NOT NULL AND r.fetched_at < now() - make_interval(secs => ?))
                        OR (r.page_id IS NULL AND r.fetched_at < now() - make_interval(secs => ?)))
-                ORDER BY r.topic_id IS NOT NULL,
+                ORDER BY r.refresh_requested IS NOT TRUE, r.topic_id IS NOT NULL,
                          EXISTS (SELECT 1 FROM user_interests ui WHERE ui.topic_id = t.id) DESC,
                          r.fetched_at NULLS FIRST, t.id
                 LIMIT ?
@@ -80,7 +80,10 @@ public class ReadingRepository {
         return due;
     }
 
-    /** Stores what was found for a topic (or, with a null article, that nothing fits). */
+    /**
+     * Stores what was found for a topic (or, with a null article, that nothing fits), and clears an
+     * admin's refresh request. A hidden topic stays hidden: that flag is on the topic.
+     */
     void save(int topicId, WikipediaClient.Article article) {
         // The SELECT ... WHERE EXISTS skips a topic that was deleted while we were asking Wikipedia
         // (the AI review or an admin removing it), instead of failing on the foreign key.
@@ -89,7 +92,7 @@ public class ReadingRepository {
                 SELECT ?, ?, ?, ?, now() WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?)
                 ON CONFLICT (topic_id) DO UPDATE
                 SET page_id = EXCLUDED.page_id, title = EXCLUDED.title, extract = EXCLUDED.extract,
-                    fetched_at = EXCLUDED.fetched_at
+                    fetched_at = EXCLUDED.fetched_at, refresh_requested = false
                 """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -113,7 +116,8 @@ public class ReadingRepository {
     /**
      * Readings for these topics and everything under them (the same topics the feed shows), in a
      * shuffled order fixed by {@code seed}. Two topics that found the same article (Algebra and
-     * Algebra 2, say) show it once. Typed topics still waiting for their AI review are left out.
+     * Algebra 2, say) show it once. Typed topics still waiting for their AI review are left out, and
+     * so are topics whose reading an admin hid.
      */
     public List<Reading> forTopics(Collection<Integer> topicIds, long seed, int limit) {
         String sql = """
@@ -121,7 +125,7 @@ public class ReadingRepository {
                     SELECT DISTINCT ON (r.page_id) r.topic_id, t.name AS topic_name, r.page_id, r.title, r.extract
                     FROM topic_readings r
                     JOIN topics t ON t.id = r.topic_id
-                    WHERE r.page_id IS NOT NULL
+                    WHERE r.page_id IS NOT NULL AND NOT t.reading_hidden
                       AND (t.source = 'seeded' OR t.reviewed_at IS NOT NULL)
                       AND t.id IN (SELECT t2.id FROM topics t2 LEFT JOIN topics p ON p.id = t2.parent_id
                                    WHERE t2.id = ANY (?) OR t2.parent_id = ANY (?) OR p.parent_id = ANY (?))
@@ -152,7 +156,7 @@ public class ReadingRepository {
     }
 
     /** The article's link, made from its numeric page id, so it can only ever point at Wikipedia. */
-    static String articleUrl(long pageId) {
+    public static String articleUrl(long pageId) {
         return "https://en.wikipedia.org/?curid=" + pageId;
     }
 }

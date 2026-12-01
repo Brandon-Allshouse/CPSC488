@@ -5,6 +5,7 @@ import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.PasswordHasher;
 import edu.cpsc488.brainfeed.auth.PasswordPolicy;
 import edu.cpsc488.brainfeed.auth.SessionRepository;
+import edu.cpsc488.brainfeed.auth.TestMfa;
 import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.AfterEach;
@@ -26,7 +27,7 @@ class WatchHistoryControllerTest {
         var data = TestDatabase.get();
         AuthController auth = new AuthController(new UserRepository(data),
                 new SessionRepository(data, Duration.ofDays(7), Duration.ofHours(24)),
-                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), false);
+                new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         WatchHistoryController history = new WatchHistoryController(
                 new WatchHistoryRepository(data, WatchHistoryController.LIMIT), auth);
         server = new ApiServer(routes -> {

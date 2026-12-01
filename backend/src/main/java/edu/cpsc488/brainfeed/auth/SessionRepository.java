@@ -51,12 +51,7 @@ public class SessionRepository {
 
     /** Creates a session for the user and returns the raw token to put in the cookie. */
     public String create(long userId) {
-        // 32 bytes = 256 bits from a cryptographically secure generator. Base64url-encoded
-        // without padding, that's always 43 characters (AuthController checks for that shape).
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-
+        String token = newToken();
         execute("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)", ps -> {
             ps.setString(1, hash(token));
             ps.setLong(2, userId);
@@ -121,7 +116,18 @@ public class SessionRepository {
         }
     }
 
-    private static String hash(String token) {
+    /**
+     * 32 bytes = 256 bits from a cryptographically secure generator. Base64url-encoded without
+     * padding, that's always 43 characters (AuthController checks for that shape). Also used for
+     * the short-lived token between the password and the two-step code (MfaRepository).
+     */
+    static String newToken() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    static String hash(String token) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(token.getBytes(StandardCharsets.UTF_8));

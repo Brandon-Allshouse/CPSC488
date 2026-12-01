@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { login, register } from '../api/auth';
+import { login, register, verifyLoginCode } from '../api/auth';
 import { ApiError } from '../api/client';
 import LoginPage from './LoginPage';
 
-vi.mock('../api/auth', () => ({ login: vi.fn(), register: vi.fn() }));
+vi.mock('../api/auth', () => ({ login: vi.fn(), register: vi.fn(), verifyLoginCode: vi.fn() }));
 // The product panel beside the form loads the subject list; ProductPitch.test.tsx covers it.
 vi.mock('../api/feed', () => ({ fetchTopics: vi.fn().mockResolvedValue([]) }));
 
@@ -41,7 +41,7 @@ describe('LoginPage', () => {
   });
 
   it('logs in and passes the user up', async () => {
-    vi.mocked(login).mockResolvedValue(testUser);
+    vi.mocked(login).mockResolvedValue({ user: testUser });
     type('Email', 'test@sru.edu');
     type('Password', 'simple test password');
     submit('Log in');
@@ -61,7 +61,7 @@ describe('LoginPage', () => {
 
   it('does not apply the new password rules when logging in', async () => {
     // an account made under older rules should still be able to log in
-    vi.mocked(login).mockResolvedValue(testUser);
+    vi.mocked(login).mockResolvedValue({ user: testUser });
     type('Email', 'test@sru.edu');
     type('Password', 'short');
     submit('Log in');
@@ -146,7 +146,7 @@ describe('LoginPage', () => {
   });
 
   it('shows Please wait and blocks a second click while logging in', async () => {
-    let finish: (user: typeof testUser) => void = () => {};
+    let finish: (result: { user: typeof testUser }) => void = () => {};
     vi.mocked(login).mockReturnValue(new Promise((resolve) => (finish = resolve)));
     type('Email', 'test@sru.edu');
     type('Password', 'correct horse battery staple');
@@ -154,7 +154,7 @@ describe('LoginPage', () => {
 
     const button = (await screen.findByRole('button', { name: 'Please wait…' })) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    finish(testUser);
+    finish({ user: testUser });
     await vi.waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith(testUser));
     expect(login).toHaveBeenCalledTimes(1);
   });
@@ -168,5 +168,71 @@ describe('LoginPage', () => {
     expect((await screen.findByRole('alert')).textContent).toBe("Couldn't reach BrainFeed. Check your connection and try again.");
     // the form can be sent again once the error shows
     expect(screen.getByRole('button', { name: 'Log in' })).toBeTruthy();
+  });
+
+  describe('two-step verification', () => {
+    async function passwordStep() {
+      vi.mocked(login).mockResolvedValue({ mfaRequired: true });
+      type('Email', 'test@sru.edu');
+      type('Password', 'quiet lemon river walk');
+      submit('Log in');
+      await screen.findByText('Two-step verification');
+    }
+
+    it('asks for the code after the right password, without signing in yet', async () => {
+      await passwordStep();
+      expect(onAuthenticated).not.toHaveBeenCalled();
+      const input = screen.getByLabelText('Code');
+      expect(input.getAttribute('autocomplete')).toBe('one-time-code');
+      expect(input.getAttribute('inputmode')).toBe('numeric');
+      // the password isn't kept around for the next step
+      expect(screen.queryByLabelText('Password')).toBeNull();
+    });
+
+    it('sends the code and passes the user up', async () => {
+      vi.mocked(verifyLoginCode).mockResolvedValue(testUser);
+      await passwordStep();
+      type('Code', '123 456');
+      submit('Verify');
+      await vi.waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith(testUser));
+      expect(verifyLoginCode).toHaveBeenCalledWith('123456');
+    });
+
+    it('checks the code is 6 digits before sending it', async () => {
+      await passwordStep();
+      type('Code', '12345');
+      submit('Verify');
+      expect(screen.getByRole('alert').textContent).toBe('Enter the 6-digit code from your app.');
+      expect(verifyLoginCode).not.toHaveBeenCalled();
+    });
+
+    it('takes a recovery code instead', async () => {
+      vi.mocked(verifyLoginCode).mockResolvedValue(testUser);
+      await passwordStep();
+      fireEvent.click(screen.getByRole('button', { name: 'Lost your phone? Use a recovery code' }));
+      const input = screen.getByLabelText('Recovery code');
+      expect(input.getAttribute('inputmode')).toBe('text');
+      expect(input.getAttribute('autocomplete')).toBe('one-time-code');
+      type('Recovery code', 'abcd-efgh-ijkl-mnop-qrst-uvwx');
+      submit('Verify');
+      await vi.waitFor(() => expect(verifyLoginCode).toHaveBeenCalledWith('abcd-efgh-ijkl-mnop-qrst-uvwx'));
+    });
+
+    it('shows the backend message for a wrong code and clears it', async () => {
+      vi.mocked(verifyLoginCode).mockRejectedValue(new ApiError(401, "That code isn't right."));
+      await passwordStep();
+      type('Code', '123456');
+      submit('Verify');
+      expect((await screen.findByRole('alert')).textContent).toBe("That code isn't right.");
+      expect((screen.getByLabelText('Code') as HTMLInputElement).value).toBe('');
+      expect(onAuthenticated).not.toHaveBeenCalled();
+    });
+
+    it('can start over from the password', async () => {
+      await passwordStep();
+      fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
+      expect(screen.getByText('Welcome back')).toBeTruthy();
+      expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    });
   });
 });

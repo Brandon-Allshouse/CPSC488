@@ -1,0 +1,225 @@
+package edu.cpsc488.brainfeed.admin;
+
+import edu.cpsc488.brainfeed.db.TestDatabase;
+import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+// Reported quizzes and Quick read moderation, against the real test database (see TestDatabase).
+class ModerationRepositoryTest {
+
+    static final String VIDEO = "video000001";
+    static final String OTHER = "video000002";
+
+    AdminRepository admins;
+    long admin;
+    long user;
+
+    /** One question; the answer is option 1. */
+    static void addQuiz(String youtubeId) {
+        TestDatabase.exec("""
+                INSERT INTO video_study (youtube_id, summary, questions, model) VALUES (?, 'Plants make food.', CAST(? AS jsonb), 'test')
+                """, youtubeId, """
+                [{"question":"What do plants use?","options":["Sand","Sunlight","Salt","Rocks"],"answerIndex":1,"explanation":"Photosynthesis uses sunlight."}]
+                """);
+    }
+
+    static void report(long userId, String youtubeId, String reason, String details) {
+        TestDatabase.exec("INSERT INTO quiz_reports (user_id, youtube_id, reason, details) VALUES (?, ?, ?, ?)",
+                userId, youtubeId, reason, details);
+    }
+
+    @BeforeEach
+    void setUp() {
+        admins = new AdminRepository(TestDatabase.get());
+        TestDatabase.reset();
+        admin = TestDatabase.addUser("testadmin");
+        TestDatabase.makeAdmin(admin);
+        user = TestDatabase.addUser("testuser");
+        int math = TestDatabase.topicId("Math");
+        TestDatabase.addVideo(VIDEO, math);
+        TestDatabase.addVideo(OTHER, math);
+        addQuiz(VIDEO);
+        addQuiz(OTHER);
+    }
+
+    @Test
+    void reportedQuizzesAreListedMostReportedFirstWithTheirAnswers() {
+        long second = TestDatabase.addUser("seconduser");
+        report(user, VIDEO, "wrong_answer", "The answer should be sand");
+        report(second, VIDEO, "confusing", null);
+        report(user, OTHER, "other", null);
+
+        List<AdminRepository.QuizReport> found = admins.quizReports(50);
+        assertEquals(List.of(VIDEO, OTHER), found.stream().map(AdminRepository.QuizReport::youtubeId).toList());
+        AdminRepository.QuizReport top = found.get(0);
+        assertEquals(2, top.reports());
+        assertEquals("Video " + VIDEO, top.title());
+        assertEquals(new AdminRepository.ReasonCounts(1, 1, 0, 0), top.reasons());
+        assertEquals(List.of("The answer should be sand"), top.details());
+        assertEquals("Plants make food.", top.summary());
+        // admins see the answer key, unlike GET /study
+        assertEquals(1, top.questions().get(0).answerIndex());
+        assertEquals("Photosynthesis uses sunlight.", top.questions().get(0).explanation());
+        assertEquals(List.of(), found.get(1).details());
+    }
+
+    @Test
+    void videosWithoutReportsArentListed() {
+        assertTrue(admins.quizReports(50).isEmpty());
+    }
+
+    @Test
+    void theDatabaseRefusesBadReports() {
+        assertThrows(RuntimeException.class, () -> report(user, VIDEO, "spam", null));
+        assertThrows(RuntimeException.class, () -> report(user, VIDEO, "other", "two\nlines"));
+        assertThrows(RuntimeException.class, () -> report(user, VIDEO, "other", "x".repeat(201)));
+        // a video with no quiz can't be reported
+        TestDatabase.addVideo("video000003", TestDatabase.topicId("Math"));
+        assertThrows(RuntimeException.class, () -> report(user, "video000003", "other", null));
+    }
+
+    @Test
+    void rewritingDeletesTheQuizAndItsReportsButKeepsThePoints() {
+        report(user, VIDEO, "wrong_answer", null);
+        TestDatabase.exec("INSERT INTO quiz_attempts (user_id, youtube_id, question_index, choice, correct, points) "
+                + "VALUES (?, ?, 0, 1, true, 10)", user, VIDEO);
+        TestDatabase.exec("INSERT INTO quiz_attempts (user_id, youtube_id, question_index, choice, correct, points) "
+                + "VALUES (?, ?, 0, 2, false, 0)", admin, VIDEO);
+        TestDatabase.exec("INSERT INTO missed_question_clears (user_id, youtube_id, question_index) VALUES (?, ?, 0)",
+                admin, VIDEO);
+
+        assertTrue(admins.rewriteQuiz(admin, "203.0.113.5", VIDEO, "Answer key is wrong"));
+
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM video_study WHERE youtube_id = ?", VIDEO));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_reports"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM missed_question_clears"));
+        // the answers stay, detached from the quiz that's gone, with their points
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM quiz_attempts WHERE youtube_id IS NULL"));
+        LeaderboardRepository leaderboard = new LeaderboardRepository(TestDatabase.get());
+        assertEquals(10, leaderboard.forUser(user, Instant.EPOCH, LocalDate.now()).orElseThrow().points());
+        // the video itself stays in the feed, and the other quiz is untouched
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM videos WHERE youtube_id = ?", VIDEO));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM video_study WHERE youtube_id = ?", OTHER));
+
+        AdminRepository.AdminAction action = admins.recentActions(10).get(0);
+        assertEquals("rewrite_quiz", action.action());
+        assertEquals(VIDEO, action.target());
+        assertEquals("Answer key is wrong", action.reason());
+        assertEquals("testadmin", action.admin());
+        assertEquals("203.0.113.5", action.ip());
+
+        // nothing left to rewrite
+        assertFalse(admins.rewriteQuiz(admin, null, VIDEO, "again"));
+    }
+
+    @Test
+    void dismissingClearsTheReportsAndKeepsTheQuiz() {
+        assertFalse(admins.dismissQuizReports(admin, null, VIDEO, "Looks right"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
+
+        report(user, VIDEO, "wrong_answer", null);
+        report(user, OTHER, "wrong_answer", null);
+        assertTrue(admins.dismissQuizReports(admin, null, VIDEO, "Looks right"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_reports WHERE youtube_id = ?", VIDEO));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM quiz_reports WHERE youtube_id = ?", OTHER));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM video_study WHERE youtube_id = ?", VIDEO));
+        AdminRepository.AdminAction action = admins.recentActions(10).get(0);
+        assertEquals("dismiss_quiz_reports", action.action());
+        assertEquals("Looks right", action.reason());
+    }
+
+    @Test
+    void deletingAnAccountDeletesItsReports() {
+        report(user, VIDEO, "wrong_answer", "wrong");
+        TestDatabase.exec("DELETE FROM users WHERE id = ?", user);
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_reports"));
+    }
+
+    @Test
+    void banningTheVideoDeletesItsReports() {
+        report(user, VIDEO, "wrong_answer", null);
+        admins.banVideo(admin, null, VIDEO, "spam");
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_reports"));
+    }
+
+    private void saveReading(int topicId, Long pageId, String title) {
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, page_id, title, extract) VALUES (?, ?, ?, ?)",
+                topicId, pageId, title, title == null ? null : "Opening text of " + title + ".");
+    }
+
+    @Test
+    void readingsAreListedHiddenFirstThenByName() {
+        int math = TestDatabase.topicId("Math");
+        int algebra = TestDatabase.topicId("Algebra 2");
+        int calculus = TestDatabase.topicId("Calculus");
+        int space = TestDatabase.topicId("Space");
+        saveReading(math, 1L, "Mathematics");
+        saveReading(algebra, 2L, "Algebra");
+        saveReading(calculus, null, null);
+        // hidden before it was ever looked up
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
+
+        List<AdminRepository.AdminReading> all = admins.readings(AdminController.likePattern(""), 50);
+        assertEquals(List.of("Space", "Algebra 2", "Calculus", "Math"),
+                all.stream().map(AdminRepository.AdminReading::topic).toList());
+        AdminRepository.AdminReading spaceRow = all.get(0);
+        assertTrue(spaceRow.hidden());
+        assertNull(spaceRow.fetchedAt());
+        AdminRepository.AdminReading algebraRow = all.get(1);
+        assertEquals("Math", algebraRow.subject());
+        assertEquals("Algebra", algebraRow.title());
+        assertEquals("https://en.wikipedia.org/?curid=2", algebraRow.url());
+        assertFalse(algebraRow.hidden());
+        // no article fits
+        assertNull(all.get(2).url());
+        assertNull(all.get(2).title());
+
+        assertEquals(List.of("Algebra 2"), admins.readings(AdminController.likePattern("alg"), 50).stream()
+                .map(AdminRepository.AdminReading::topic).toList());
+    }
+
+    @Test
+    void refreshingMarksTheReadingDueAndLogsIt() {
+        int math = TestDatabase.topicId("Math");
+        assertFalse(admins.refreshReading(admin, null, math));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
+
+        saveReading(math, 1L, "Mathematics");
+        assertTrue(admins.refreshReading(admin, "203.0.113.5", math));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested"));
+        assertTrue(admins.readings(AdminController.likePattern("Math"), 50).get(0).refreshRequested());
+        AdminRepository.AdminAction action = admins.recentActions(10).get(0);
+        assertEquals("refresh_reading", action.action());
+        assertEquals("Math (#" + math + ")", action.target());
+        assertNull(action.reason());
+    }
+
+    @Test
+    void hidingAndUnhiding() {
+        int math = TestDatabase.topicId("Math");
+        assertFalse(admins.hideReading(admin, null, 999_999, "vandalized"));
+        assertFalse(admins.unhideReading(admin, null, math));
+
+        assertTrue(admins.hideReading(admin, null, math, "vandalized"));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
+        AdminRepository.AdminAction hide = admins.recentActions(10).get(0);
+        assertEquals("hide_reading", hide.action());
+        assertEquals("vandalized", hide.reason());
+
+        assertTrue(admins.unhideReading(admin, null, math));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
+        assertEquals("unhide_reading", admins.recentActions(10).get(0).action());
+        assertFalse(admins.unhideReading(admin, null, math));
+    }
+}

@@ -1,0 +1,74 @@
+# Weekly OWASP Dependency-Check scan of the Java libraries (NIST SSDF RV.1, OWASP Top 10 A06). It
+# fails on anything CVSS 7 or higher, like the scan run by hand (`-P security-scan`, see
+# docs/testing.md). New CVEs are published against libraries we already use, so this runs on a
+# schedule rather than only when the code changes. It can also be started from the Actions tab.
+#
+# It needs an NVD API key saved as the NVD_API_KEY repository secret (docs/testing.md says how).
+# Without one the scan is skipped, not failed, so forks and new clones don't get a red run.
+#
+# Actions are pinned to full commit SHAs, the same pins as ci.yml (see the note there).
+name: Security scan
+
+on:
+  schedule:
+    # Mondays at 06:17 UTC; an odd minute because GitHub's scheduler is busiest on the hour.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two scans at once: they'd both download the same NVD data.
+concurrency:
+  group: security-scan
+  cancel-in-progress: false
+
+jobs:
+  check-key:
+    # Secrets can't be read in a job's `if:`, so this job only reports whether the key is set.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has-key: ${{ steps.key.outputs.has-key }}
+    steps:
+      - id: key
+        env:
+          HAS_KEY: ${{ secrets.NVD_API_KEY != '' }}
+        run: |
+          echo "has-key=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::NVD_API_KEY isn't set, so the Java vulnerability scan was skipped. See docs/testing.md."
+          fi
+
+  dependency-check:
+    needs: check-key
+    if: needs.check-key.outputs.has-key == 'true'
+    runs-on: ubuntu-latest
+    # The first run downloads the whole NVD database (often 15 minutes or more); later ones only
+    # fetch what changed.
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes, so don't leave the GitHub token in .git/config for later steps.
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          # Caches ~/.m2/repository, which is also where Dependency-Check keeps the NVD data. A key
+          # of its own (the suppressions file is in the hash) so the CI build's cache, which has
+          # no NVD data, isn't reused here. The cache is saved once per key, so later runs start
+          # from that copy and download only the changes since.
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/dependency-check-suppressions.xml
+      - name: Scan Java libraries for known vulnerabilities
+        # Only this step sees the key. Tests are skipped: CI runs them on every push.
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn -B verify -P security-scan -DskipTests

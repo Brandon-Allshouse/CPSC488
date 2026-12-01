@@ -23,6 +23,11 @@ import java.util.Optional;
  * and nobody's position depends on something they can't see. Ties are listed by username.
  * Banned users are left out before ranking, so they don't leave gaps. Only people with points in
  * the period are ranked.
+ *
+ * <p>Users who turned off "Show me on the leaderboard" (users.show_on_leaderboard, SECURITY.md
+ * gap 15) are left out the same way, except from their own board: a hidden user sees the board
+ * as it would be with them on it, so their rank means the same thing it always did, and nobody
+ * else's rank or list changes because of it. Nothing on the board tells others they're there.
  */
 public class LeaderboardRepository {
 
@@ -44,12 +49,14 @@ public class LeaderboardRepository {
     }
 
     // Everyone with points in the period, ranked, keeping the top TOP rows plus the viewer's.
-    // Parameters: since, today - 1 (for streaks), TOP, and the viewer's id (NULL for a guest,
-    // which matches nobody). position is the top list's order (rank, then username); usernames
+    // Parameters: since, today - 1 (for streaks), the viewer's id, TOP, and the viewer's id again
+    // (NULL for a guest, which matches nobody). position is the top list's order (rank, then username); usernames
     // are unique ignoring case, so it never ties.
     //
     // One query for both, since each pass sums every answer in the period. With 500,000 answers
-    // the all-time top list and "your rank" took 33 + 32 ms as two queries, 35 ms as one.
+    // the all-time top list and "your rank" took 33 + 32 ms as two queries, 35 ms as one. The
+    // show_on_leaderboard check is on the users join, after the sum, so it adds next to nothing
+    // (docs/database.md has the numbers).
     private static final String BOARD = """
             WITH scores AS (
                 SELECT a.user_id, sum(a.points) AS points, count(*) FILTER (WHERE a.correct) AS correct
@@ -66,7 +73,7 @@ public class LeaderboardRepository {
                 FROM scores s
                 JOIN users u ON u.id = s.user_id
                 LEFT JOIN quiz_streaks st ON st.user_id = s.user_id
-                WHERE u.banned_at IS NULL
+                WHERE u.banned_at IS NULL AND (u.show_on_leaderboard OR u.id = ?)
             ) ranked
             WHERE position <= ? OR id = ?
             ORDER BY position
@@ -96,8 +103,9 @@ public class LeaderboardRepository {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(BOARD)) {
             bind(ps, since, today);
-            ps.setInt(3, TOP);
-            ps.setObject(4, userId, Types.BIGINT);
+            ps.setObject(3, userId, Types.BIGINT);
+            ps.setInt(4, TOP);
+            ps.setObject(5, userId, Types.BIGINT);
             List<Entry> top = new ArrayList<>();
             Entry you = null;
             try (ResultSet rs = ps.executeQuery()) {
@@ -116,6 +124,31 @@ public class LeaderboardRepository {
                 you = unranked(conn, userId, since, today).orElse(null);
             }
             return new Board(List.copyOf(top), you);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /** Whether the user shows on the leaderboard for others. False for a user that doesn't exist. */
+    public boolean shownOnLeaderboard(long userId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT show_on_leaderboard FROM users WHERE id = ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getBoolean(1);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /** Turns "Show me on the leaderboard" on or off. Returns false if the user doesn't exist. */
+    public boolean setShownOnLeaderboard(long userId, boolean show) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement("UPDATE users SET show_on_leaderboard = ? WHERE id = ?")) {
+            ps.setBoolean(1, show);
+            ps.setLong(2, userId);
+            return ps.executeUpdate() == 1;
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
