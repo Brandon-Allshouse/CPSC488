@@ -82,14 +82,17 @@ the first minutes.
 
 The model is asked for a 2-3 sentence summary and exactly 2 multiple-choice questions with 4
 options each, as one-line JSON matching a schema (`StudyPrompt`). `StudyParser` then checks it, so
-a saved quiz can end up with 1 or 2 questions. Before saving, each question's options are shuffled
+a saved quiz can end up with 1 or 2 questions. It also takes "The transcript states that" off the
+start of a summary or explanation (1 of 3 quizzes in our last check, with or without a line in
+the prompt against it), and refuses LaTeX: a summary with it gets the one retry, a question with it is dropped.
+Before saving, each question's options are shuffled
 (`StudyParser.shuffled`): left alone, gemma4 put the right answer third in 34 of 48 questions, so
 "always pick C" would have scored well.
 
 ### When it runs
 
-- When someone presses play or "Summarize and quiz me". The frontend polls every 2 seconds and
-  gives up after 3 minutes.
+- When someone presses play or "Summarize and quiz me". The frontend polls every 2 seconds,
+  every 5 seconds after the first 30, and gives up after 3 minutes.
 - Ahead of time, for the first 5 videos of each feed page the backend serves (the prefetch), so a
   quiz is often ready before anyone gets to it.
 
@@ -114,7 +117,7 @@ is written once, saved in `video_study`, and shared by everyone.
 |---|---|---|
 | Videos waiting in line | 20 (then `busy`) | `MAX_QUEUE` |
 | Of those, prefetches | 8 | `MAX_PREFETCH_QUEUED` |
-| Written per 24 hours, counted in the database | 500 | `DAILY_LIMIT` |
+| Written per 24 hours, counted in the database, plus videos the model failed on | 500 | `DAILY_LIMIT` |
 | Prefetching stops once this many were written in 24 hours | 300 | `PREFETCH_DAILY_LIMIT` |
 | New videos one IP can start per hour by asking | 50 | `NEW_PER_IP_PER_HOUR` |
 | Prefetches per IP per hour | 30 | `PREFETCH_PER_IP_PER_HOUR` |
@@ -222,6 +225,12 @@ tokens, about 3 s at the 20 tokens a second we measured (the short one is from t
 only the math line). Seconds were too noisy that day to compare (the CPU was shared
 with test runs), so the token counts are the result.
 
+Checked again 2026-12-01 (the same three videos, busy CPU): 389-519 prompt and 233-258 reply
+tokens, 23-43 s each, 3/3 valid, no LaTeX. One explanation still began "The transcript states
+that...". Adding "explanation: ... as a fact, not 'the transcript says'" and a bracket example to
+the math line cost 24 prompt tokens and one of three still did it, so the prompt was left alone and
+`StudyParser` removes that opening instead, which costs no model time.
+
 ## Typed topics and the AI review
 
 Code: `backend/.../topics/` and `frontend/src/components/TopicFinder.tsx`. The endpoint, the name
@@ -296,8 +305,8 @@ quizzes" and "Adding topics and the AI review"):
 - **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.
   `think` is off.
 - **Check everything that comes back** before saving or showing it: `StudyParser` (lengths, 4
-  different options, the answer must match an option exactly, no echoed instructions, no web
-  addresses, since links never reach the model and one in a reply was planted) and
+  different options, the answer must match an option, no repeated question, no echoed
+  instructions, no LaTeX, no web addresses, since links never reach the model and one in a reply was planted) and
   `TopicParser` (a real boolean for `harmful`, subject and query formats, denylist).
 - **Show it as plain text.** React text only, never HTML.
 - **The model gets no tools,** so the worst a successful injection can do is a bad summary for one

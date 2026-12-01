@@ -66,14 +66,22 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState('');
 
+  const [loadTries, setLoadTries] = useState(0);
   useEffect(() => {
+    let cancelled = false;
+    setError(null);
     fetchTopics()
-      .then(setTopics)
-      // A rate limit says to wait first; refreshing straight away would only be refused again.
-      .catch((err: unknown) =>
-        setError(err instanceof ApiError && err.status === 429 ? err.message : 'Could not load topics. Please refresh the page.'),
-      );
-  }, []);
+      .then((loaded) => {
+        if (!cancelled) setTopics(loaded);
+      })
+      // A rate limit says to wait first; trying again straight away would only be refused again.
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof ApiError && err.status === 429 ? err.message : 'Could not load topics.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadTries]);
 
   function pick(id: number) {
     setSelected((current) => new Set(current).add(id));
@@ -164,7 +172,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
           ))}
         </div>
       )}
-      {topics === null && !error && <p className="text-sm text-muted-foreground">Loading topics…</p>}
+      {topics === null && !error && <p className="text-sm text-muted-foreground" role="status">Loading topics…</p>}
 
       {topics && (
         <div className="flex justify-end">
@@ -266,6 +274,11 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
           <CircleAlert aria-hidden="true" />
           {error}
         </Alert>
+      )}
+      {error && topics === null && (
+        <Button variant="outline" className="self-start" onClick={() => setLoadTries((n) => n + 1)}>
+          Try again
+        </Button>
       )}
 
       <div className="flex flex-col gap-2 sm:flex-row-reverse">

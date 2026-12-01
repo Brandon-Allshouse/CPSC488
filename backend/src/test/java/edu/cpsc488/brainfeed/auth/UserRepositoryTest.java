@@ -36,6 +36,7 @@ class UserRepositoryTest {
         UserRepository.Credentials found = users.findByEmail("test@sru.edu").orElseThrow();
         assertEquals(TestDatabase.FAKE_HASH, found.passwordHash());
         assertFalse(found.banned());
+        assertFalse(found.mfaEnabled());
         assertEquals("192.0.2.10", TestDatabase.text("SELECT host(signup_ip) FROM users WHERE id = ?", user.id()));
     }
 
@@ -62,6 +63,16 @@ class UserRepositoryTest {
     void theDatabaseRefusesBadEmailsAndUsernames() {
         assertThrows(RuntimeException.class, () -> users.create("Test@SRU.edu", "testuser", TestDatabase.FAKE_HASH, null));
         assertThrows(RuntimeException.class, () -> users.create("test@sru.edu", "no spaces", TestDatabase.FAKE_HASH, null));
+    }
+
+    @Test
+    void loginLearnsWhetherToAskForACodeInTheSameQuery() {
+        User user = users.create("test@sru.edu", "testuser", TestDatabase.FAKE_HASH, null);
+        // a setup that was never confirmed doesn't count
+        TestDatabase.exec("INSERT INTO user_mfa (user_id, secret_encrypted) VALUES (?, ?)", user.id(), new byte[49]);
+        assertFalse(users.findByEmail("test@sru.edu").orElseThrow().mfaEnabled());
+        TestDatabase.exec("UPDATE user_mfa SET enabled_at = now() WHERE user_id = ?", user.id());
+        assertTrue(users.findByEmail("test@sru.edu").orElseThrow().mfaEnabled());
     }
 
     @Test

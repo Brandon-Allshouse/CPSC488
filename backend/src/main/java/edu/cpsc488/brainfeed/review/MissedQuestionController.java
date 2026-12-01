@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.RequestBodies;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -49,6 +51,9 @@ public class MissedQuestionController {
     private final Function<Context, Optional<User>> currentUser;
     private final LoginRateLimiter perUser = new LoginRateLimiter(RETRIES_PER_USER_PER_MINUTE, Duration.ofMinutes(1));
     private final LoginRateLimiter perIp = new LoginRateLimiter(RETRIES_PER_IP_PER_MINUTE, Duration.ofMinutes(1));
+    // The list is read once per visit to the Review tab; this only stops a flood (see FeedController).
+    private final RequestLimit listLimit = RequestLimit.perIp("missed_questions_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
     public MissedQuestionController(MissedQuestionRepository repository, AuthController auth) {
         this(repository, auth::currentUser);
@@ -69,6 +74,7 @@ public class MissedQuestionController {
     }
 
     private void handleList(Context ctx) {
+        listLimit.checkIp(ctx);
         ctx.json(repository.list(requireUser(ctx).id()));
     }
 

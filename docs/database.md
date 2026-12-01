@@ -107,9 +107,9 @@ one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `user_mfa` | Each user's authenticator app secret | One row per user. `secret_encrypted` is AES-256-GCM with `MFA_ENCRYPTION_KEY` (49 bytes: version, nonce, secret, tag; `user_mfa_secret_size`); the key is never in the database. `enabled_at` null means setup is waiting for its first code. `last_used_step` is the newest 30-second step a code was accepted for, so a code can't be used twice | `MfaRepository` |
+| `user_mfa` | Each user's authenticator app secret | One row per user. `secret_encrypted` is AES-256-GCM with `MFA_ENCRYPTION_KEY` (49 bytes: version, nonce, secret, tag; `user_mfa_secret_size`); the key is never in the database. `enabled_at` null means setup is waiting for its first code. `last_used_step` is the newest 30-second step a code was accepted for, so a code can't be used twice | `MfaRepository`; `UserRepository` reads `enabled_at` in the login lookup |
 | `mfa_recovery_codes` | One-time recovery codes | Only an HMAC-SHA-256 of each code (`mfa_recovery_codes_hash_is_hmac`). `used_at` is set when one is used. Replaced as a set | `MfaRepository` |
-| `mfa_pending_logins` | Logins whose password was right, waiting for the code | Only the SHA-256 of the cookie token, 5 minutes, deleted when used, after 5 wrong codes (`failed_attempts`), on a password change or when two-step verification is turned off. Expired rows are cleaned up at logins | `MfaRepository` |
+| `mfa_pending_logins` | Logins whose password was right, waiting for the code | Only the SHA-256 of the cookie token, 5 minutes, deleted when used, after 5 wrong codes (`failed_attempts`), on a password change or when two-step verification is turned off. Expired rows are cleaned up whenever a password asks for a code | `MfaRepository` |
 
 Turning two-step verification off deletes the user's rows in all three tables. Changing the
 password keeps it on.

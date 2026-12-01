@@ -660,6 +660,26 @@ describe('FeedPage', () => {
     expect(fetchFeed).toHaveBeenCalledTimes(1);
   });
 
+  it('stops checking when the user leaves while a check is still waiting for its answer', async () => {
+    vi.useFakeTimers();
+    type Page = Awaited<ReturnType<typeof fetchFeed>>;
+    let answer: (page: Page) => void = () => undefined;
+    vi.mocked(fetchFeed)
+      .mockImplementationOnce(() => new Promise<Page>((resolve) => (answer = resolve)))
+      .mockResolvedValue(stillFinding);
+    const { scrollToBottom, unmount } = renderFeed();
+    scrollToBottom();
+    await settle();
+
+    unmount();
+    await act(async () => answer(stillFinding));
+    await act(async () => {
+      vi.advanceTimersByTime(30000);
+    });
+
+    expect(fetchFeed).toHaveBeenCalledTimes(1);
+  });
+
   it('never shows the same video twice', async () => {
     // new videos can be added while scrolling, which can push one onto the next page too
     vi.mocked(fetchFeed)

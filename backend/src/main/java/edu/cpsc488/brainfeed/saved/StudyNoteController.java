@@ -2,9 +2,11 @@ package edu.cpsc488.brainfeed.saved;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -22,6 +24,12 @@ public class StudyNoteController {
     static final int MAX_NOTE_LENGTH = 2000;
     private final StudyNoteRepository notes;
     private final Function<Context, Optional<User>> currentUser;
+    // Same numbers as the feed's reads and writes (see FeedController), counted per controller.
+    private final RequestLimit readLimit = RequestLimit.perIp("study_notes_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
+    private final RequestLimit writeLimit = RequestLimit.perIpAndUser("study_notes_writes_rate_limited",
+            FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
+            FeedController.SLOW_DOWN_CHANGES);
 
     public StudyNoteController(StudyNoteRepository notes, AuthController auth) {
         this(notes, auth::currentUser);
@@ -41,13 +49,22 @@ public class StudyNoteController {
         return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
 
+    // Counted before the session lookup and the input checks, so a flood of junk is limited too.
+    private User requireWriter(Context context) {
+        String ipKey = writeLimit.checkIp(context);
+        User user = requireUser(context);
+        writeLimit.checkUser(context, ipKey, user.id());
+        return user;
+    }
+
     private void handleList(Context context) {
+        readLimit.checkIp(context);
         User user = requireUser(context);
         context.json(Map.of("notes", notes.list(user.id())));
     }
 
     private void handleSave(Context context) {
-        User user = requireUser(context);
+        User user = requireWriter(context);
         String youtubeId = SavedVideoController.validateYoutubeId(context.pathParam("youtubeId"));
         JsonNode body = RequestBodies.parse(context, JsonNode.class);
         if (!body.isObject() || body.size() != 1 || !body.has("note") || !body.get("note").isTextual()) {

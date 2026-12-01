@@ -25,8 +25,16 @@ public class UserRepository {
      * A user plus their password hash. It's package-private, so only auth code can see password
      * hashes. Everything outside this package, including API responses, gets a plain {@link User}.
      */
-    record Credentials(User user, String passwordHash, boolean banned) {
+    record Credentials(User user, String passwordHash, boolean banned, boolean mfaEnabled) {
     }
+
+    // Whether two-step verification is on comes with the user's row, so a login needs one query
+    // to know whether to ask for a code.
+    private static final String SELECT_CREDENTIALS = """
+            SELECT u.*, EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL)
+                AS mfa_enabled
+            FROM users u
+            """;
 
     private final DataSource dataSource;
 
@@ -39,13 +47,13 @@ public class UserRepository {
      * be used. Re-read on every request, so taking admin away or banning works right away.
      */
     public Optional<User> findById(long id) {
-        return findCredentials("SELECT * FROM users WHERE id = ? AND banned_at IS NULL", ps -> ps.setLong(1, id))
+        return findCredentials(SELECT_CREDENTIALS + "WHERE u.id = ? AND u.banned_at IS NULL", ps -> ps.setLong(1, id))
                 .map(Credentials::user);
     }
 
     /** {@code email} must already be lowercased, which is how emails are stored. */
     Optional<Credentials> findByEmail(String email) {
-        return findCredentials("SELECT * FROM users WHERE email = ?", ps -> ps.setString(1, email));
+        return findCredentials(SELECT_CREDENTIALS + "WHERE u.email = ?", ps -> ps.setString(1, email));
     }
 
     /**
@@ -235,14 +243,15 @@ public class UserRepository {
                     return Optional.empty();
                 }
                 return Optional.of(new Credentials(mapUser(rs), rs.getString("password_hash"),
-                        rs.getObject("banned_at") != null));
+                        rs.getObject("banned_at") != null, rs.getBoolean("mfa_enabled")));
             }
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
     }
 
-    private static User mapUser(ResultSet rs) throws SQLException {
+    // Also used by SessionRepository.findUser, which reads the user in the session lookup.
+    static User mapUser(ResultSet rs) throws SQLException {
         return new User(
                 rs.getLong("id"),
                 rs.getString("email"),

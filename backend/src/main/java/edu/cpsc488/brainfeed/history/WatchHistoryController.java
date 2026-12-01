@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.history;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
 import edu.cpsc488.brainfeed.feed.FeedController;
@@ -11,7 +12,7 @@ import java.util.Map;
 
 /**
  * The logged-in user's watch history: the videos they pressed play on, newest first. The request
- * and response shapes are in the README's "Watch history API" table.
+ * and response shapes are in docs/api.md ("Watch history API").
  *
  * <p>Every endpoint needs a login and only touches that user's own history. The user comes from
  * the session cookie, so there's no user id in the request to tamper with. Nobody else can see a
@@ -24,6 +25,13 @@ public class WatchHistoryController {
 
     private final WatchHistoryRepository history;
     private final AuthController auth;
+    // Same numbers as the feed's reads and writes (see FeedController): far above what pressing
+    // play does, but a script can't keep the database busy.
+    private final RequestLimit readLimit = RequestLimit.perIp("history_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
+    private final RequestLimit writeLimit = RequestLimit.perIpAndUser("history_writes_rate_limited",
+            FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
+            FeedController.SLOW_DOWN_CHANGES);
 
     public WatchHistoryController(WatchHistoryRepository history, AuthController auth) {
         this.history = history;
@@ -39,13 +47,14 @@ public class WatchHistoryController {
     }
 
     private void handleList(Context ctx) {
+        readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("videos", history.list(user.id()), "limit", LIMIT));
     }
 
     /** Called when the user presses play. PUT, because recording the same video twice is harmless. */
     private void handleRecord(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
         if (!history.record(user.id(), youtubeId)) {
             throw ApiException.notFound("Video not found.");
@@ -54,7 +63,7 @@ public class WatchHistoryController {
     }
 
     private void handleRemove(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
         if (!history.remove(user.id(), youtubeId)) {
             throw ApiException.notFound("That video isn't in your history.");
@@ -63,12 +72,20 @@ public class WatchHistoryController {
     }
 
     private void handleClear(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         history.clear(user.id());
         ctx.status(204);
     }
 
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+    }
+
+    // Counted before the session lookup and the input checks, so a flood of junk is limited too.
+    private User requireWriter(Context ctx) {
+        String ipKey = writeLimit.checkIp(ctx);
+        User user = requireUser(ctx);
+        writeLimit.checkUser(ctx, ipKey, user.id());
+        return user;
     }
 }

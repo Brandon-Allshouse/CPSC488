@@ -71,9 +71,9 @@ public class ReadingRefresher implements Runnable {
                 } catch (RuntimeException e) {
                     // A bug with one topic (odd JSON, a CHECK the text breaks) mustn't stop the
                     // rest: never-looked-up topics come first, so it would be first again every
-                    // run. Store it as a miss so it waits its 30 days like one.
+                    // run. It waits its 30 days like a miss, but a reading it already had stays.
                     log.error("Quick read lookup failed for topic {}", topic.id(), e);
-                    saveMiss(topic.id());
+                    markTried(topic.id());
                     continue;
                 }
                 if (article.isPresent()) {
@@ -97,9 +97,9 @@ public class ReadingRefresher implements Runnable {
         }
     }
 
-    private void saveMiss(int topicId) {
+    private void markTried(int topicId) {
         try {
-            readings.save(topicId, null);
+            readings.markTried(topicId);
         } catch (RuntimeException e) {
             log.error("Couldn't store the failed Quick read for topic {}", topicId, e);
         }

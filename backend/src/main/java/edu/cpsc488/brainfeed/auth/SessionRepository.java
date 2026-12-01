@@ -61,26 +61,32 @@ public class SessionRepository {
     }
 
     /**
-     * Returns the user id for a valid session token, and marks the session as just used.
-     * Sessions past their absolute expiry or idle timeout are treated as missing.
+     * Returns the user of a valid session token, and marks the session as just used. Sessions
+     * past their absolute expiry or idle timeout are treated as missing, and so are banned users'
+     * sessions (like {@link UserRepository#findById}), so a session that somehow outlived a ban
+     * still can't be used.
      *
-     * <p>This is an UPDATE rather than a SELECT so the validity check and the idle-timer refresh
-     * happen in one database round trip. It means every logged-in request writes one row.
+     * <p>This runs on every request, so it's one round trip: an UPDATE rather than a SELECT, so the
+     * validity check and the idle-timer refresh happen together, joined to the user's row, which
+     * is read fresh each time so a ban or a change of admin takes effect at once. It means every
+     * logged-in request writes one row.
      */
-    public Optional<Long> findUserId(String token) {
+    public Optional<User> findUser(String token) {
         String sql = """
-                UPDATE sessions SET last_seen_at = now()
-                WHERE token_hash = ?
-                  AND expires_at > now()
-                  AND last_seen_at > now() - make_interval(secs => ?)
-                RETURNING user_id
+                UPDATE sessions s SET last_seen_at = now()
+                FROM users u
+                WHERE s.token_hash = ?
+                  AND s.expires_at > now()
+                  AND s.last_seen_at > now() - make_interval(secs => ?)
+                  AND u.id = s.user_id AND u.banned_at IS NULL
+                RETURNING u.id, u.email, u.username, u.created_at, u.is_admin
                 """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, hash(token));
             ps.setLong(2, idleTimeout.toSeconds());
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(rs.getLong("user_id")) : Optional.empty();
+                return rs.next() ? Optional.of(UserRepository.mapUser(rs)) : Optional.empty();
             }
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -94,7 +100,7 @@ public class SessionRepository {
 
     /**
      * Housekeeping: removes dead sessions so the table doesn't grow forever. Expired sessions are
-     * already ignored by findUserId, so this is about table size, not security. Called on each login.
+     * already ignored by findUser, so this is about table size, not security. Called on each login.
      */
     public void deleteExpired() {
         execute("DELETE FROM sessions WHERE expires_at <= now() OR last_seen_at <= now() - make_interval(secs => ?)",

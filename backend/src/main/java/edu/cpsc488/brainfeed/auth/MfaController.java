@@ -81,7 +81,8 @@ public class MfaController {
         User user = requireUser(ctx);
         PasswordAndCodeRequest req = RequestBodies.parse(ctx, PasswordAndCodeRequest.class);
         requirePasswordAndCode(ctx, user, req, "mfa_recovery_codes");
-        List<String> codes = mfa.regenerateRecoveryCodes(user.id());
+        List<String> codes = mfa.regenerateRecoveryCodes(user.id())
+                .orElseThrow(() -> ApiException.conflict("Two-step verification is off."));
         SecurityLog.success("mfa_recovery_codes_replaced", ctx, user.id());
         ctx.json(Map.of("recoveryCodes", codes));
     }

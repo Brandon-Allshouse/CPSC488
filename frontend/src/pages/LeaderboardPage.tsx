@@ -20,7 +20,8 @@ const PERIODS: { id: Period; label: string }[] = [
 type State =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; board: Leaderboard };
+  // error: a refresh failed, so the board shown is the last one that loaded
+  | { kind: 'ready'; board: Leaderboard; error?: string };
 
 /**
  * The leaderboard: the top 20 by quiz points for this week (since Monday, UTC) or all time, and
@@ -43,7 +44,7 @@ export default function LeaderboardPage(navigation: PageNavigation) {
       if (id !== run.current) return;
       const message =
         err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't load the leaderboard. Check your connection and try again.";
-      setState({ kind: 'error', message });
+      setState((current) => (current.kind === 'ready' ? { kind: 'ready', board: current.board, error: message } : { kind: 'error', message }));
     } finally {
       if (id === run.current) setRefreshing(false);
     }
@@ -54,6 +55,8 @@ export default function LeaderboardPage(navigation: PageNavigation) {
     // Ignore answers that arrive after the page is closed.
     return () => void (run.current += 1);
   }, []);
+
+  const errorMessage = state.kind === 'error' ? state.message : state.kind === 'ready' ? state.error : undefined;
 
   return (
     <PageLayout
@@ -92,10 +95,10 @@ export default function LeaderboardPage(navigation: PageNavigation) {
         </p>
       )}
 
-      {state.kind === 'error' && (
+      {errorMessage && (
         <Alert variant="destructive" role="alert">
           <CircleAlert aria-hidden="true" />
-          {state.message}
+          {errorMessage}
         </Alert>
       )}
 
@@ -149,11 +152,11 @@ function Board({ board, period, signedIn, hidden }: { board: LeaderboardBoard; p
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-16">Rank</TableHead>
-                <TableHead>Username</TableHead>
-                <TableHead className="text-right">Points</TableHead>
-                <TableHead className="text-right">Right answers</TableHead>
-                <TableHead className="text-right">Streak</TableHead>
+                <TableHead scope="col" className="w-16">Rank</TableHead>
+                <TableHead scope="col">Username</TableHead>
+                <TableHead scope="col" className="text-right">Points</TableHead>
+                <TableHead scope="col" className="text-right">Right answers</TableHead>
+                <TableHead scope="col" className="text-right">Streak</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

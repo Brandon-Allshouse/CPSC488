@@ -54,10 +54,13 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   Picking an answer sends it to the backend, which says whether it's right and why. Signed-in users
   see "+10 points" for a right first answer and their streak; guests see "Log in to earn points".
   "Retake" clears the answers (retakes are checked but never score again), and "See the
-  leaderboard" opens the leaderboard. A small "Report" link under it opens a short form (what's
-  wrong, plus optional words up to 200 characters) for when the summary or quiz is wrong; it says
-  "Thanks for the report" (or that your earlier report was updated), and asks guests to log in.
-  Built in `StudyBox.tsx` and `ReportQuiz.tsx`.
+  leaderboard" opens the leaderboard. While a summary is being written the box asks every 2
+  seconds, every 5 after the first 30, and stops after 3 minutes or when the card goes away; a
+  rate limit shows the backend's message with "Try again". A small "Report" link under it opens a
+  short form (what's wrong, plus optional words up to 200 characters) for when the summary or quiz
+  is wrong; it says "Thanks for the report" (or that your earlier report was updated), and asks
+  guests to log in. Focus moves to the first reason when it opens, back to "Report" on Cancel or
+  Escape, and to the thanks line after sending. Built in `StudyBox.tsx` and `ReportQuiz.tsx`.
 - **Your videos → Review** (signed in only): your missed quiz questions by topic. Pick an option
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
@@ -101,7 +104,10 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   (keeps the quiz, clears the reports) each ask for a reason first. **Quick reads** searches topics
   by name and shows each one's Wikipedia article, when it was fetched and whether it's hidden;
   "Refresh" has it looked up again within about 10 minutes, "Hide" (with a reason) stops showing it
-  until "Unhide", even across refreshes. All of it is shown as plain text.
+  until "Unhide", even across refreshes. All of it is shown as plain text, and an article link is
+  only shown if it's a `https://en.wikipedia.org/?curid=<number>` link (same check as the feed).
+  Tables say "Loading…" until the first answers arrive, and only one ban, unban, hide or refresh
+  runs at a time, so a double click sends one request.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
   joined, "Show me on the leaderboard" (on by default, saved as soon as it's clicked;
   `LeaderboardVisibilityCard.tsx`), "Change username", "Change password", "Two-step verification" (`TwoStepCard.tsx`) and
@@ -125,7 +131,8 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   point. "Start over" goes back to the password form.
 - **Leaderboard:** the top 20 by quiz points, with a "This week" / "All time" toggle, your own
   rank, points, right answers and streak (even outside the top 20), and "Update leaderboard" to
-  reload. Guests see the board and a line asking them to log in. If you turned "Show me on the
+  reload (if that fails, the last board stays with the error above it). Guests see the board and a
+  line asking them to log in. If you turned "Show me on the
   leaderboard" off, you still see your place (and yourself in the top 20), with a line saying only
   you can see it. Built in `LeaderboardPage.tsx`.
 - **Keyboard:** ↓ or J for the next video, ↑ or K for the previous one. The Profile menu closes with
@@ -155,7 +162,8 @@ export default function QuizPage(navigation: PageNavigation) {
 }
 ```
 
-The BrainFeed logo on the new page goes back to the feed automatically. Then wire it up:
+The BrainFeed logo on the new page goes back to the feed automatically, and keyboard focus moves
+to the page's title when it opens (the menu item that was clicked is gone by then). Then wire it up:
 
 1. In `components/layout/PageLayout.tsx`, add `onShowQuiz?: () => void` to `PageNavigation`.
 2. In `pages/FeedPage.tsx`, add `'quiz'` to the `view` state's type, add
@@ -177,6 +185,11 @@ Full-screen steps before the feed (like login) use `AuthLayout` instead.
 - `VideoCard` is memoized. Handlers `FeedPage` passes to it must keep the same identity between
   renders, so wrap them in `useStableCallback` (`lib/useStableCallback.ts`); otherwise every card
   re-renders on each scroll step.
+- Scrolling the feed only asks the backend for the next page of 10 videos (one `/api/feed` request
+  each); Quick reads are fetched once per visit, and nothing else is requested per card until play
+  or "Summarize and quiz me" is pressed. A minute of fast scrolling (a card a second) is about 6
+  feed requests plus the thumbnails from `i.ytimg.com`, which load lazily. Each thumbs vote adds a
+  re-read from page 0 (see "Thumbs up / down" above).
 - Only Inter's latin and latin-ext files are loaded (`styles/index.css`). Titles in other scripts
   fall back to the system font.
 - `styles/index.css` tells Tailwind not to scan `dist/`. Inside the container Tailwind can't see

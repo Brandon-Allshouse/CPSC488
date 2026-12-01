@@ -614,12 +614,15 @@ sub-subjects (plus an Explore subject for typed topics), so users can pick all o
 Algebra 2. Up/down buttons on the feed page scroll one video at a time.
 
 Signed-in users can like and dislike videos, save them to playlists and a study notebook, track
-their learning progress on notebook videos, and see their watch history. Each video's "Video Summary" box has a short summary and a 2-question quiz,
-written from the video's captions or description by a free model running in Ollama the first time
-someone asks for it. Answers are checked
-on the server; signed-in users earn points and a daily streak and show up on the leaderboard. Signed-in users can also type any
-topic on the interests page and get it in about a second, new ones included; an AI reviews new
-topics afterwards and admins can remove them.
+their learning progress on notebook videos, and see their watch history. Each video's "Video
+Summary" box has a short summary and a 2-question quiz, written from the video's captions or
+description by a free model running in Ollama the first time someone asks for it. Answers are
+checked on the server; signed-in users earn points and a daily streak and show up on the
+leaderboard (or hide from it), and can report a wrong summary or quiz for an admin to rewrite.
+Signed-in users can also type any topic on the interests page and get it in about a second, new
+ones included; an AI reviews new topics afterwards and admins can remove them. The feed also
+shows Quick reads, the opening of each topic's Wikipedia article. Accounts can turn on two-step
+verification with an authenticator app, and change their password or username.
 
 Backend tests cover the logic, every repository's SQL against a real Postgres, and the auth, feed,
 quiz, topic, admin and security setup over real HTTP, plus a check that every private route refuses

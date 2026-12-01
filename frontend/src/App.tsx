@@ -37,6 +37,11 @@ export default function App() {
     fetchMyInterests()
       .then(setInterests)
       .catch((err: unknown) => {
+        // The session ended between the two requests: back to the login page.
+        if (err instanceof ApiError && err.status === 401) {
+          setSession({ kind: 'anonymous' });
+          return;
+        }
         // Rate limited: they're still saved, so say to wait rather than inviting a re-pick that
         // would replace them.
         setInterestsNotice(
@@ -66,8 +71,9 @@ export default function App() {
     setEditingInterests(false);
   }
 
-  // The backend already ended every session and cleared the cookie, so there's nothing to log out.
-  function handleAccountDeleted() {
+  // Back to the login page without a logout call: after deleting the account (the backend already
+  // ended every session) or when a request says the session is gone (401).
+  function showLoginPage() {
     setSession({ kind: 'anonymous' });
     setInterests(null);
     setEditingInterests(false);
@@ -75,7 +81,19 @@ export default function App() {
 
   async function handleSaveInterests(topicIds: number[]) {
     // Logged-in users' picks are saved on the server; guests' stay in the browser.
-    const saved = session.kind === 'user' ? await saveMyInterests(topicIds) : topicIds;
+    let saved = topicIds;
+    if (session.kind === 'user') {
+      try {
+        saved = await saveMyInterests(topicIds);
+      } catch (err) {
+        // An expired session can't save anything, so showing the error would only invite retries.
+        if (err instanceof ApiError && err.status === 401) {
+          showLoginPage();
+          return;
+        }
+        throw err;
+      }
+    }
     setInterests(saved);
     setInterestsNotice(undefined);
     setEditingInterests(false);
@@ -123,7 +141,7 @@ export default function App() {
           // Saving changes the interests, so the feed starts over with the new subject mixed in.
           onAddTopic={(topicId) => handleSaveInterests([...interests, topicId])}
           onLogout={handleLogout}
-          onAccountDeleted={handleAccountDeleted}
+          onAccountDeleted={showLoginPage}
           // A new username from the Account page, so the header and menus show it right away.
           onUserUpdated={(updated) => setSession({ kind: 'user', user: updated })}
         />

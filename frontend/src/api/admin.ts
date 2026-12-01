@@ -3,6 +3,7 @@
 
 import { ApiError, OFFLINE_MESSAGE, request } from './client';
 import { saveFile } from '@/lib/download';
+import { isArticleUrl } from './readings';
 
 export interface AdminStats {
   users: number;
@@ -233,7 +234,9 @@ export async function searchReadings(search: string): Promise<AdminReading[]> {
   const { readings } = await request<{ readings: AdminReading[] }>(
     `/api/admin/readings?${new URLSearchParams({ q: search })}`,
   );
-  return readings;
+  // Same check as the feed's Quick reads: a bad link is dropped, so it can't become a javascript:
+  // or off-site link on the admin page.
+  return readings.map((reading) => (reading.url === null || isArticleUrl(reading.url) ? reading : { ...reading, url: null }));
 }
 
 /** Has the reading looked up again on the refresher's next run (within about 10 minutes). */

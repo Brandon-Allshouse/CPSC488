@@ -209,4 +209,22 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show my feed' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Could not save your interests.');
   });
+
+  it('goes to the login page when the session ended before the interests loaded', async () => {
+    vi.mocked(fetchCurrentUser).mockResolvedValue(testUser);
+    vi.mocked(fetchMyInterests).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+    render(<App />);
+    expect(await screen.findByText('Welcome back')).toBeTruthy();
+  });
+
+  it('goes to the login page when the session ended before the interests were saved', async () => {
+    vi.mocked(fetchCurrentUser).mockResolvedValue(testUser);
+    vi.mocked(fetchMyInterests).mockResolvedValue([]);
+    vi.mocked(saveMyInterests).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'All of History' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show my feed' }));
+    expect(await screen.findByText('Welcome back')).toBeTruthy();
+  });
 });

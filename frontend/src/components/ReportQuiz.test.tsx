@@ -75,6 +75,22 @@ describe('ReportQuiz', () => {
     expect((await screen.findByRole('alert')).textContent).toBe("Couldn't send your report. Try again.");
   });
 
+  it('keeps keyboard focus in step: first reason, then the thanks line', async () => {
+    vi.mocked(reportQuiz).mockResolvedValue({ updated: false });
+    open();
+    expect(document.activeElement).toBe(screen.getByLabelText('An answer is wrong'));
+    fireEvent.click(screen.getByLabelText('An answer is wrong'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    const status = await screen.findByRole('status');
+    expect(document.activeElement).toBe(status);
+  });
+
+  it('closes with Escape and puts focus back on Report', () => {
+    open();
+    fireEvent.keyDown(screen.getByLabelText('An answer is wrong'), { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Report' }));
+  });
+
   it('can be cancelled', () => {
     open();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

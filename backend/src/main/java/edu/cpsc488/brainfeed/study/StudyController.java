@@ -21,7 +21,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * A video's summary and quiz (see the README's "Study API" and "How scoring works").
+ * A video's summary and quiz (see "Study API" and "How scoring works" in docs/api.md).
  * <ul>
  *   <li>GET /api/videos/{youtubeId}/study: the summary and the questions, without the answers.</li>
  *   <li>POST /api/videos/{youtubeId}/study/answers: checks one answer here on the server and only

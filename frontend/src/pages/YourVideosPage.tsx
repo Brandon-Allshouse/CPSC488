@@ -57,6 +57,7 @@ export default function YourVideosPage({
   const [newName, setNewName] = useState('');
   const [playlistError, setPlaylistError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const playlistPending = useRef(false);
   const [notebookVideos, setNotebookVideos] = useState<SavedVideo[] | null>(null);
   const [notebookLoadError, setNotebookLoadError] = useState<string | null>(null);
   const [notebookActionError, setNotebookActionError] = useState<string | null>(null);
@@ -154,7 +155,10 @@ export default function YourVideosPage({
   }, [user]);
 
   // Runs a playlist change and shows its error (e.g. "name already used") on the Saved tab.
+  // One at a time: the ref catches a double click that lands before the buttons re-render disabled.
   async function runPlaylistAction(action: () => Promise<void>) {
+    if (playlistPending.current) return;
+    playlistPending.current = true;
     setBusy(true);
     setPlaylistError(null);
     try {
@@ -162,6 +166,7 @@ export default function YourVideosPage({
     } catch (err) {
       setPlaylistError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {
+      playlistPending.current = false;
       setBusy(false);
     }
   }

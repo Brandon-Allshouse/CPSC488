@@ -116,6 +116,20 @@ describe('admin api', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Checked, it is right' });
   });
 
+  it('drops a Quick read link that is not a Wikipedia article', async () => {
+    const reading = { topicId: 1, topic: 'Algebra', subject: 'Math', title: 'Algebra', extract: 'Text.', fetchedAt: '2026-11-30T00:00:00Z', hidden: false, refreshRequested: false };
+    fakeFetch({
+      readings: [
+        { ...reading, url: 'https://en.wikipedia.org/?curid=18716923' },
+        { ...reading, topicId: 2, url: 'javascript:alert(1)' },
+        { ...reading, topicId: 3, url: 'https://example.com/?curid=1' },
+        { ...reading, topicId: 4, url: null },
+      ],
+    });
+    const urls = (await searchReadings('')).map((r) => r.url);
+    expect(urls).toEqual(['https://en.wikipedia.org/?curid=18716923', null, null, null]);
+  });
+
   it('searches Quick reads, and refreshes, hides and unhides one', async () => {
     const listMock = fakeFetch({ readings: [] });
     expect(await searchReadings('alg&x=1')).toEqual([]);

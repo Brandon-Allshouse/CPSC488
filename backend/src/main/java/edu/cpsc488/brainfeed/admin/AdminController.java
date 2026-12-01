@@ -17,8 +17,7 @@ import java.util.Optional;
 /**
  * Endpoints behind the admin page: ban and unban users and videos, search for them, remove
  * AI-added topics, handle reported quizzes, refresh or hide Quick reads, and read the admin
- * action log and the security log. The request and response
- * shapes are in the README's "Admin API" table.
+ * action log and the security log. The request and response shapes are in docs/api.md ("Admin API").
  *
  * <p>Every route under /api/admin/ goes through {@link #requireAdmin} first, including any added
  * later, so a new admin endpoint can't accidentally be left open. The admin flag is re-read from

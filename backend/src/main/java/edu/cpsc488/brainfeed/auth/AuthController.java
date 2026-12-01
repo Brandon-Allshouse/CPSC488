@@ -193,7 +193,7 @@ public class AuthController {
         // Asked only now, after the right password, so the code step reveals nothing to someone
         // guessing passwords. No session yet: the browser gets a 5-minute pending-login cookie
         // that POST /api/auth/mfa swaps for one together with a right code.
-        if (mfa.isEnabled(user.id())) {
+        if (found.get().mfaEnabled()) {
             String pending = mfa.startLogin(user.id());
             setCookie(ctx, mfaCookieName, pending, Mfa.PENDING_LOGIN.toSeconds());
             SecurityLog.success("login_password", ctx, user.id(), "waiting for two-step code");
@@ -403,7 +403,7 @@ public class AuthController {
         if (token == null || !SESSION_TOKEN.matcher(token).matches()) {
             return Optional.empty();
         }
-        return sessions.findUserId(token).flatMap(users::findById);
+        return sessions.findUser(token);
     }
 
     /**

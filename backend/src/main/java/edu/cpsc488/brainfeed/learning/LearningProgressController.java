@@ -3,8 +3,10 @@ package edu.cpsc488.brainfeed.learning;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestBodies;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -20,6 +22,12 @@ public class LearningProgressController {
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private final LearningProgressService service;
     private final Function<Context, Optional<User>> currentUser;
+    // Same numbers as the feed's reads and writes (see FeedController). The export counts as a read.
+    private final RequestLimit readLimit = RequestLimit.perIp("learning_progress_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
+    private final RequestLimit writeLimit = RequestLimit.perIpAndUser("learning_progress_writes_rate_limited",
+            FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
+            FeedController.SLOW_DOWN_CHANGES);
 
     public LearningProgressController(LearningProgressService service, AuthController auth) {
         this(service, auth::currentUser);
@@ -41,13 +49,26 @@ public class LearningProgressController {
         return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
 
+    // Counted before the session lookup and the input checks, so a flood of junk is limited too.
+    private User requireReader(Context context) {
+        readLimit.checkIp(context);
+        return requireUser(context);
+    }
+
+    private User requireWriter(Context context) {
+        String ipKey = writeLimit.checkIp(context);
+        User user = requireUser(context);
+        writeLimit.checkUser(context, ipKey, user.id());
+        return user;
+    }
+
     private void handleList(Context context) {
-        context.json(service.snapshot(requireUser(context).id()));
+        context.json(service.snapshot(requireReader(context).id()));
     }
 
     /** Built in memory, not in a temp file, so no copy of someone's notebook is left on disk. */
     private void handleExport(Context context) {
-        User user = requireUser(context);
+        User user = requireReader(context);
         byte[] csv = LearningProgressCsv.encode(service.snapshot(user.id()));
         context.contentType("text/csv; charset=utf-8");
         context.header("Content-Disposition", "attachment; filename=\"brainfeed-learning-progress.csv\"");
@@ -55,7 +76,7 @@ public class LearningProgressController {
     }
 
     private void handleStatus(Context context) {
-        User user = requireUser(context);
+        User user = requireWriter(context);
         String youtubeId = validateVideoId(context.pathParam("youtubeId"));
         String status = readStatus(RequestBodies.parse(context, JsonNode.class));
         service.setStatus(user.id(), youtubeId, status);
@@ -63,7 +84,7 @@ public class LearningProgressController {
     }
 
     private void handleReview(Context context) {
-        User user = requireUser(context);
+        User user = requireWriter(context);
         String youtubeId = validateVideoId(context.pathParam("youtubeId"));
         // The time comes from the server and the user from the session. A body is refused rather
         // than ignored, so no client can think it set either one.

@@ -39,6 +39,19 @@ final class StudyParser {
     private static final Pattern LISTED_OPTIONS = Pattern.compile("\\s+[Aa1][).:]\\s.*[Bb2][).:]\\s.*$");
     // Only unmistakable addresses: a bare "evil.com" can't be told apart from "Node.js" or "e.g."
     private static final Pattern LINK = Pattern.compile("(?i)https?://|\\bwww\\.");
+    // LaTeX ("$\frac{1}{2}$") is unreadable as plain text. Checked on the raw string, since JSON
+    // reads the "\f" of "\frac" as a form feed, which the cleanup would then hide: a backslash
+    // command, or $...$ holding a backslash, a brace or a control character. "$5 and $10" is fine.
+    private static final Pattern LATEX = Pattern.compile("\\\\[A-Za-z]{2,}|\\$[^$]*[\\\\{}\\p{Cc}][^$]*\\$");
+    // "The transcript states that Ctrl T makes a table." gemma4 opens some explanations like this
+    // even when asked not to; what follows "that" is a whole sentence on its own.
+    private static final Pattern SOURCE_LEAD = Pattern.compile("(?i)^(?:(?:the|this) (?:video|transcript|description|"
+            + "speaker|lesson)(?:'s (?:title|description|transcript))?(?: \\w+ly)? (?:states|says|mentions|explains|"
+            + "notes|shows|confirms|indicates|specifies|teaches|describes|demonstrates) that|according to (?:the|this) "
+            + "(?:video|transcript|description|speaker|lesson)),?\\s+");
+    // For comparing options: case, spacing, a trailing full stop and wrapping quotes don't make
+    // two options different, or make an answer not match its option.
+    private static final Pattern OPTION_TRIM = Pattern.compile("^[\"']+|[\"'.!?,;:]+$");
 
     private StudyParser() {
     }
@@ -57,13 +70,18 @@ final class StudyParser {
         if (root == null || !root.isObject()) {
             return Optional.empty();
         }
-        String summary = text(root.get("summary"), MAX_SUMMARY);
+        String summary = withoutSourceLead(text(root.get("summary"), MAX_SUMMARY));
         if (summary == null || echoesInstructions(summary) || hasLink(summary)) {
             return Optional.empty();
         }
         List<StudyMaterial.Question> questions = new ArrayList<>();
+        Set<String> asked = new HashSet<>();
         for (JsonNode item : root.path("questions")) {
-            question(item).ifPresent(questions::add);
+            Optional<StudyMaterial.Question> question = question(item);
+            // the same question twice would score twice for one fact
+            if (question.isPresent() && asked.add(optionKey(question.get().question()))) {
+                questions.add(question.get());
+            }
             if (questions.size() == MAX_QUESTIONS) {
                 break;
             }
@@ -73,7 +91,7 @@ final class StudyParser {
 
     private static Optional<StudyMaterial.Question> question(JsonNode item) {
         String question = text(item.get("question"), MAX_QUESTION);
-        String explanation = text(item.get("explanation"), MAX_EXPLANATION);
+        String explanation = withoutSourceLead(text(item.get("explanation"), MAX_EXPLANATION));
         String answer = text(item.get("answer"), MAX_OPTION);
         JsonNode rawOptions = item.get("options");
         if (question == null || explanation == null || answer == null || hasLink(question) || hasLink(explanation)
@@ -101,10 +119,10 @@ final class StudyParser {
         int answerIndex = -1;
         for (String option : cleaned) {
             // two options that read the same would make the question unanswerable
-            if (option.isEmpty() || !seen.add(option.toLowerCase(Locale.ROOT))) {
+            if (option.isEmpty() || !seen.add(optionKey(option))) {
                 return Optional.empty();
             }
-            if (option.equalsIgnoreCase(answer)) {
+            if (optionKey(option).equals(optionKey(answer))) {
                 answerIndex = options.size();
             }
             options.add(option);
@@ -142,9 +160,30 @@ final class StudyParser {
         return LINK.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).find();
     }
 
-    /** A cleaned, non-blank string of at most maxLength characters, or null if it isn't one. */
+    /**
+     * A cleaned, non-blank string of at most maxLength characters, or null if it isn't one or has
+     * LaTeX in it (then the summary is refused and the model tries again, or the question is dropped).
+     */
     static String text(JsonNode node, int maxLength) {
-        return UntrustedText.field(node, maxLength);
+        String cleaned = UntrustedText.field(node, maxLength);
+        // after the length check, so the pattern only ever runs on short text
+        return cleaned == null || LATEX.matcher(node.textValue()).find() ? null : cleaned;
+    }
+
+    /** The text without a leading "The transcript states that", starting with a capital. */
+    static String withoutSourceLead(String text) {
+        if (text == null) {
+            return null;
+        }
+        String rest = SOURCE_LEAD.matcher(text).replaceFirst("");
+        if (rest.equals(text) || rest.isEmpty()) {
+            return text;
+        }
+        return rest.substring(0, 1).toUpperCase(Locale.ROOT) + rest.substring(1);
+    }
+
+    static String optionKey(String option) {
+        return OPTION_TRIM.matcher(option.toLowerCase(Locale.ROOT)).replaceAll("").strip();
     }
 
     /**

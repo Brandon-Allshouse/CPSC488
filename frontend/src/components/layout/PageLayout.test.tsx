@@ -34,6 +34,15 @@ describe('PageLayout', () => {
     expect(container.querySelector('main')!.id).toBe('notes-page');
   });
 
+  it('moves keyboard focus to the title when the page opens', () => {
+    render(
+      <PageLayout {...navigation} name="notes" title="Notes">
+        <p>Page content</p>
+      </PageLayout>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Notes' }));
+  });
+
   it('goes back to the feed', () => {
     render(
       <PageLayout {...navigation} name="notes" title="Notes">

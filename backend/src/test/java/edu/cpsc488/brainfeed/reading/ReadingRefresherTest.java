@@ -128,4 +128,24 @@ class ReadingRefresherTest {
         refresher.run();
         assertEquals(2 * ReadingRefresher.TOPICS_PER_RUN, Set.copyOf(seen).size());
     }
+
+    @Test
+    void aBugWhileRefreshingKeepsTheReadingItHad() {
+        readings.save(2, new WikipediaClient.Article(5, "Mathematics", TEXT));
+        TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true, fetched_at = now() - interval '1 day'"
+                + " WHERE topic_id = 2");
+        List<Integer> seen = new ArrayList<>();
+        ReadingRefresher refresher = new ReadingRefresher(readings, topic -> {
+            seen.add(topic.id());
+            if (topic.id() == 2) {
+                throw new IllegalStateException("bug");
+            }
+            return Optional.empty();
+        }, clock);
+        refresher.run();
+        // the admin's refresh came first and broke, but the old reading is still there
+        assertEquals(2, seen.get(0));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE topic_id = 2 AND page_id = 5"
+                + " AND NOT refresh_requested AND fetched_at > now() - interval '1 minute'"));
+    }
 }

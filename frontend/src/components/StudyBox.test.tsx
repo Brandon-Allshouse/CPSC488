@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type VideoStudy } from '../api/study';
-import StudyBox, { STUDY_GIVE_UP_MS, STUDY_POLL_MS } from './StudyBox';
+import StudyBox, { STUDY_GIVE_UP_MS, STUDY_POLL_MS, STUDY_SLOW_AFTER_MS, STUDY_SLOW_POLL_MS } from './StudyBox';
 
 vi.mock('../api/study', () => ({ fetchVideoStudy: vi.fn(), answerVideoQuestion: vi.fn() }));
 
@@ -128,6 +128,28 @@ describe('StudyBox', () => {
     expect(await screen.findByText(message)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText(ready.summary)).toBeTruthy();
+  });
+
+  it('asks less often once a summary is taking a while', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ status: 'pending' });
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STUDY_SLOW_AFTER_MS);
+    });
+    const calls = vi.mocked(fetchVideoStudy).mock.calls.length;
+    expect(calls).toBe(STUDY_SLOW_AFTER_MS / STUDY_POLL_MS + 1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STUDY_SLOW_POLL_MS * 4);
+    });
+    expect(vi.mocked(fetchVideoStudy).mock.calls.length).toBe(calls + 4);
+  });
+
+  it("shows the backend's message when it's rate limited", async () => {
+    vi.mocked(fetchVideoStudy).mockRejectedValue(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByText('Too many requests. Wait a minute and try again.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
   it('shows a plain message when the request fails', async () => {

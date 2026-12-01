@@ -752,7 +752,8 @@ CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
 
 -- A login whose password was right but whose code hasn't been entered yet. The browser holds the
 -- token in an HttpOnly cookie for 5 minutes; like sessions, only its SHA-256 is stored. It's
--- deleted when the code is right, after 5 wrong codes, or when it expires (cleaned up at logins).
+-- deleted when the code is right or after 5 wrong codes; expired ones are deleted whenever a right
+-- password starts a new code step.
 CREATE TABLE IF NOT EXISTS mfa_pending_logins (
     token_hash      TEXT        PRIMARY KEY CONSTRAINT mfa_pending_logins_token_is_sha256 CHECK (token_hash ~ '^[0-9a-f]{64}$'),
     user_id         BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,

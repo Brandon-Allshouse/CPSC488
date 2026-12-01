@@ -12,7 +12,7 @@ import java.util.Map;
 
 /**
  * Endpoints for saved videos: the user's playlists ("Watch later" plus their own). The request and
- * response shapes are in the README's "Playlists API" table.
+ * response shapes are in docs/api.md ("Playlists API").
  *
  * <p>All of them need a login and only touch the logged-in user's own playlists. The user comes
  * from the session cookie, and PlaylistRepository checks the playlist belongs to them, so a guessed

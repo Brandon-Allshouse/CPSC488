@@ -261,6 +261,9 @@ export default function AdminPage(navigation: PageNavigation) {
   const userSearchRun = useRef(0);
   const videoSearchRun = useRef(0);
   const readingSearchRun = useRef(0);
+  const [loaded, setLoaded] = useState(false);
+  const [acting, setActing] = useState(false);
+  const actingRef = useRef(false);
 
   function handleError(err: unknown) {
     if (err instanceof ApiError && err.status === 401) {
@@ -303,14 +306,23 @@ export default function AdminPage(navigation: PageNavigation) {
 
   useEffect(() => {
     if (!user?.admin) return;
-    Promise.all([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).catch(
-      handleError,
-    );
+    void Promise.allSettled([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).then((results) => {
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) handleError(failed.reason);
+      setLoaded(true);
+    });
     // Runs once when the page opens; the user doesn't change while it's open.
   }, [user]);
 
-  // Runs a ban or unban, then reloads what it changed. Shows the outcome either way.
+  // Until the first load is done, an empty table means "still loading", not "nothing there".
+  const shown = (empty: string) => (loaded ? empty : 'Loading…');
+
+  // Runs a ban or unban, then reloads what it changed. Shows the outcome either way. One at a
+  // time: the ref catches a double click that lands before the buttons re-render disabled.
   async function runAction(action: () => Promise<void>, done: string, reload: () => Promise<void>) {
+    if (actingRef.current) return;
+    actingRef.current = true;
+    setActing(true);
     setError(null);
     setNotice(null);
     try {
@@ -320,6 +332,9 @@ export default function AdminPage(navigation: PageNavigation) {
       await Promise.all([refreshSummary(), reload()]);
     } catch (err) {
       handleError(err);
+    } finally {
+      actingRef.current = false;
+      setActing(false);
     }
   }
 
@@ -466,7 +481,7 @@ export default function AdminPage(navigation: PageNavigation) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {users.length === 0 && <EmptyRow columns={6}>No users found.</EmptyRow>}
+            {users.length === 0 && <EmptyRow columns={6}>{shown('No users found.')}</EmptyRow>}
             {users.map((row) => (
               <TableRow key={row.id}>
                 <TableCell className="font-medium">{row.username}</TableCell>
@@ -492,6 +507,7 @@ export default function AdminPage(navigation: PageNavigation) {
                       size="sm"
                       variant="outline"
                       aria-label={`Unban ${row.username}`}
+                      disabled={acting}
                       onClick={() => runAction(() => unbanUser(row.id), `Unbanned ${row.username}.`, reloadUsers)}
                     >
                       Unban
@@ -566,7 +582,7 @@ export default function AdminPage(navigation: PageNavigation) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {videos.length === 0 && <EmptyRow columns={4}>No videos found.</EmptyRow>}
+              {videos.length === 0 && <EmptyRow columns={4}>{shown('No videos found.')}</EmptyRow>}
               {videos.map((video) => (
                 <TableRow key={video.youtubeId}>
                   <TableCell className="max-w-80 truncate font-medium" title={video.title}>
@@ -620,7 +636,7 @@ export default function AdminPage(navigation: PageNavigation) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {bannedVideos.length === 0 && <EmptyRow columns={5}>No banned videos.</EmptyRow>}
+            {bannedVideos.length === 0 && <EmptyRow columns={5}>{shown('No banned videos.')}</EmptyRow>}
             {bannedVideos.map((video) => (
               <TableRow key={video.youtubeId}>
                 <TableCell className="max-w-72 truncate font-medium">{video.title ?? video.youtubeId}</TableCell>
@@ -632,6 +648,7 @@ export default function AdminPage(navigation: PageNavigation) {
                     size="sm"
                     variant="outline"
                     aria-label={`Unban ${video.title ?? video.youtubeId}`}
+                    disabled={acting}
                     onClick={() =>
                       runAction(() => unbanVideo(video.youtubeId), `Unbanned ${video.title ?? video.youtubeId}.`, reloadVideos)
                     }
@@ -663,7 +680,7 @@ export default function AdminPage(navigation: PageNavigation) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {aiTopics.length === 0 && <EmptyRow columns={6}>No AI-added topics yet.</EmptyRow>}
+            {aiTopics.length === 0 && <EmptyRow columns={6}>{shown('No AI-added topics yet.')}</EmptyRow>}
             {aiTopics.map((topic) => (
               <TableRow key={topic.id}>
                 <TableCell className="font-medium">{topic.name}</TableCell>
@@ -704,7 +721,7 @@ export default function AdminPage(navigation: PageNavigation) {
         icon={<Flag />}
         description="Summaries and quizzes users said are wrong, most reported first. Rewrite deletes it so the AI writes a new one the next time the video is opened; points already earned stay. Dismiss keeps it and clears the reports."
       >
-        {reportedQuizzes.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">No reported quizzes.</p>}
+        {reportedQuizzes.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{shown('No reported quizzes.')}</p>}
         {/* Written by the LLM and by users: plain JSX text only. */}
         {reportedQuizzes.map((quiz) => (
           <article key={quiz.youtubeId} aria-label={quiz.title} className="admin-quiz-report flex flex-col gap-3 rounded-lg border p-4">
@@ -819,7 +836,7 @@ export default function AdminPage(navigation: PageNavigation) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {readings.length === 0 && <EmptyRow columns={5}>No Quick reads found.</EmptyRow>}
+              {readings.length === 0 && <EmptyRow columns={5}>{shown('No Quick reads found.')}</EmptyRow>}
               {/* Wikipedia text: plain text only. The link is built by the backend from a page id. */}
               {readings.map((reading) => (
                 <TableRow key={reading.topicId}>
@@ -862,7 +879,7 @@ export default function AdminPage(navigation: PageNavigation) {
                           size="sm"
                           variant="outline"
                           aria-label={`Refresh the Quick read for ${reading.topic}`}
-                          disabled={reading.fetchedAt === null || reading.refreshRequested}
+                          disabled={acting || reading.fetchedAt === null || reading.refreshRequested}
                           onClick={() =>
                             runAction(
                               () => refreshReading(reading.topicId),
@@ -878,6 +895,7 @@ export default function AdminPage(navigation: PageNavigation) {
                             size="sm"
                             variant="outline"
                             aria-label={`Unhide the Quick read for ${reading.topic}`}
+                            disabled={acting}
                             onClick={() =>
                               runAction(() => unhideReading(reading.topicId), `The Quick read for ${reading.topic} is shown again.`, reloadReadings)
                             }
@@ -923,7 +941,7 @@ export default function AdminPage(navigation: PageNavigation) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {actions.length === 0 && <EmptyRow columns={6}>Nothing yet.</EmptyRow>}
+            {actions.length === 0 && <EmptyRow columns={6}>{shown('Nothing yet.')}</EmptyRow>}
             {actions.map((entry) => (
               <TableRow key={entry.id}>
                 <TableCell className="text-muted-foreground">{formatDate(entry.createdAt)}</TableCell>
@@ -977,7 +995,7 @@ export default function AdminPage(navigation: PageNavigation) {
             </TableHeader>
             <TableBody>
               {shownEvents.length === 0 && (
-                <EmptyRow columns={6}>{failuresOnly ? 'No failures logged.' : 'Nothing logged yet.'}</EmptyRow>
+                <EmptyRow columns={6}>{shown(failuresOnly ? 'No failures logged.' : 'Nothing logged yet.')}</EmptyRow>
               )}
               {/* Everything here comes from the log file and partly from users (e.g. reasons): text only. */}
               {shownEvents.map((event, index) => (
