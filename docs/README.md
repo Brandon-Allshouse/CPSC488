@@ -10,5 +10,5 @@ Start with the [main README](../README.md) for setup and day-to-day commands. Th
 | [testing.md](testing.md) | The kinds of tests, running one test, parallel runs, what CI checks | You're writing or running tests |
 | [frontend.md](frontend.md) | Styling, how each screen behaves, adding a page or shadcn/ui component, the course checklist | You're working on the UI |
 | [ai-features.md](ai-features.md) | Ollama and the model, summaries and quizzes, the queue and its limits, the topic review, prompt safety | You're touching anything that uses the LLM |
-| [adding-a-feature.md](adding-a-feature.md) | A step-by-step checklist from migration to docs | You're building something new end to end |
+| [adding-a-feature.md](adding-a-feature.md) | A step-by-step checklist from the schema to the docs | You're building something new end to end |
 | [../SECURITY.md](../SECURITY.md) | Security requirements, how each is met, known gaps | Before any change to accounts, sessions, input handling or the database |

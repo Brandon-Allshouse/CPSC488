@@ -9,13 +9,19 @@ import ReportQuiz from './ReportQuiz';
 // 10 seconds now (often 0, thanks to feed prefetch), so 2 s polls add ~1 s of wait on average.
 // A poll for a finished video is one indexed lookup, so this is cheap.
 export const STUDY_POLL_MS = 2000;
+// One still pending after this long is a slow one (a long transcript or a queue), so ask less
+// often: about 45 checks instead of 90 before giving up.
+export const STUDY_SLOW_AFTER_MS = 30 * 1000;
+export const STUDY_SLOW_POLL_MS = 5000;
 export const STUDY_GIVE_UP_MS = 3 * 60 * 1000;
 
 type State =
   | { kind: 'idle' }
   | { kind: 'working' }
   | { kind: 'ready'; summary: string; questions: StudyQuestion[]; fromTranscript: boolean }
-  | { kind: 'busy' | 'unavailable' | 'slow' | 'error' };
+  | { kind: 'busy' | 'unavailable' | 'slow' }
+  // message: the backend's own words (like its rate limit), else ours
+  | { kind: 'error'; message?: string };
 
 const MESSAGES: Record<'busy' | 'unavailable' | 'slow' | 'error', string> = {
   busy: 'Lots of videos are waiting for a summary right now. Try again in a minute.',
@@ -54,8 +60,9 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
       let study: VideoStudy;
       try {
         study = await fetchVideoStudy(youtubeId);
-      } catch {
-        if (id === run.current) setState({ kind: 'error' });
+      } catch (err) {
+        // A 429 is a "wait a minute", not a connection problem, so show what the backend said.
+        if (id === run.current) setState({ kind: 'error', message: err instanceof ApiError && err.status !== 0 ? err.message : undefined });
         return;
       }
       if (id !== run.current) return;
@@ -71,7 +78,8 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
         setState({ kind: 'slow' });
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, STUDY_POLL_MS));
+      const wait = Date.now() - started < STUDY_SLOW_AFTER_MS ? STUDY_POLL_MS : STUDY_SLOW_POLL_MS;
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
 
@@ -109,7 +117,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
 
       {(state.kind === 'busy' || state.kind === 'unavailable' || state.kind === 'slow' || state.kind === 'error') && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted-foreground" role="status">{MESSAGES[state.kind]}</p>
+          <p className="text-muted-foreground" role="status">{state.kind === 'error' ? (state.message ?? MESSAGES.error) : MESSAGES[state.kind]}</p>
           <button
             type="button"
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-xs font-medium transition-colors duration-150 hover:bg-accent"

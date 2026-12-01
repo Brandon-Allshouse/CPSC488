@@ -20,13 +20,18 @@ class StudyParserTest {
              "explanation": "A derivative is the instantaneous rate of change.",
              "answer": "Rate of change at one instant"}""";
 
+    // GOOD_QUESTION with a different question text, since the same question twice is kept once
+    private static String numbered(int n) {
+        return GOOD_QUESTION.replace("What does a derivative measure?", "Question " + n + ": what does a derivative measure?");
+    }
+
     private static String reply(String... questions) {
         return "{\"summary\": \"The video explains derivatives.\", \"questions\": [" + String.join(",", questions) + "]}";
     }
 
     @Test
     void readsAGoodReply() {
-        StudyMaterial material = StudyParser.parse(reply(GOOD_QUESTION, GOOD_QUESTION)).orElseThrow();
+        StudyMaterial material = StudyParser.parse(reply(GOOD_QUESTION, numbered(2))).orElseThrow();
         assertEquals("The video explains derivatives.", material.summary());
         assertEquals(2, material.questions().size());
         StudyMaterial.Question question = material.questions().get(0);
@@ -62,6 +67,71 @@ class StudyParserTest {
     }
 
     @Test
+    void optionsThatOnlyDifferByAFullStopOrQuotesAreTheSame() {
+        String repeated = GOOD_QUESTION.replace("\"Total change\"", "\"'Average change.'\"");
+        assertEquals(Optional.empty(), StudyParser.parse(reply(repeated)));
+    }
+
+    @Test
+    void anAnswerWithAFullStopStillMatchesItsOption() {
+        String dotted = GOOD_QUESTION.replace("\"answer\": \"Rate of change at one instant\"",
+                "\"answer\": \"Rate of change at one instant.\"");
+        assertEquals(1, StudyParser.parse(reply(dotted)).orElseThrow().questions().get(0).answerIndex());
+    }
+
+    @Test
+    void negativeAndPositiveNumbersAreDifferentOptions() {
+        String numbers = """
+                {"question": "What is 2 - 7?", "options": ["-5", "5", "9", "-9"],
+                 "explanation": "Seven is five more than two.", "answer": "-5"}""";
+        assertEquals(List.of("-5", "5", "9", "-9"), StudyParser.parse(reply(numbers)).orElseThrow().questions().get(0).options());
+    }
+
+    @Test
+    void theSameQuestionTwiceIsKeptOnce() {
+        String shouted = GOOD_QUESTION.replace("What does a derivative measure?", "WHAT does a derivative measure");
+        assertEquals(1, StudyParser.parse(reply(GOOD_QUESTION, shouted)).orElseThrow().questions().size());
+    }
+
+    @Test
+    void aSummaryWithLatexIsRejectedSoTheModelTriesAgain() {
+        // gemma4 wrote these for math videos; JSON turns the \f of \frac into a form feed
+        String frac = "{\"summary\": \"The area is $A = \\frac{1}{2}(b_1 + b_2)h$.\", \"questions\": [" + GOOD_QUESTION + "]}";
+        assertEquals(Optional.empty(), StudyParser.parse(frac));
+        String sqrt = "{\"summary\": \"The derivative of \\\\sqrt{x+3} uses the chain rule.\", \"questions\": [" + GOOD_QUESTION + "]}";
+        assertEquals(Optional.empty(), StudyParser.parse(sqrt));
+        String braces = "{\"summary\": \"It is $x^{2}$.\", \"questions\": [" + GOOD_QUESTION + "]}";
+        assertEquals(Optional.empty(), StudyParser.parse(braces));
+    }
+
+    @Test
+    void aQuestionWithLatexIsDropped() {
+        String latex = GOOD_QUESTION.replace("\"Area under a curve\"", "\"$\\\\int f(x) dx$\"");
+        StudyMaterial material = StudyParser.parse(reply(latex, GOOD_QUESTION)).orElseThrow();
+        assertEquals(1, material.questions().size());
+    }
+
+    @Test
+    void plainMathAndPricesAreNotLatex() {
+        String plain = "{\"summary\": \"The derivative of sqrt(x+3) is 1/(2*sqrt(x+3)), and x^2 grows. A $5 book and a $10 pen cost $15.\", "
+                + "\"questions\": [" + GOOD_QUESTION + "]}";
+        assertTrue(StudyParser.parse(plain).isPresent());
+    }
+
+    @Test
+    void dropsTheTranscriptStatesThatFromTheStart() {
+        String sourced = GOOD_QUESTION.replace("A derivative is the instantaneous rate of change.",
+                "The transcript states that a derivative is the instantaneous rate of change.");
+        String summary = "{\"summary\": \"According to the video, stars fuse hydrogen.\", \"questions\": [" + sourced + "]}";
+        StudyMaterial material = StudyParser.parse(summary).orElseThrow();
+        assertEquals("Stars fuse hydrogen.", material.summary());
+        assertEquals("A derivative is the instantaneous rate of change.", material.questions().get(0).explanation());
+        assertEquals("Ctrl T makes a table.", StudyParser.withoutSourceLead("The video's description clearly says that Ctrl T makes a table."));
+        // only when a whole sentence follows: "The video explains derivatives." has nothing to stand on its own
+        assertEquals("The video explains derivatives.", StudyParser.withoutSourceLead("The video explains derivatives."));
+    }
+
+    @Test
     void rejectsBrokenJsonAndMissingSummary() {
         assertEquals(Optional.empty(), StudyParser.parse("not json"));
         assertEquals(Optional.empty(), StudyParser.parse(""));
@@ -78,7 +148,7 @@ class StudyParserTest {
 
     @Test
     void keepsAtMostThreeQuestions() {
-        String four = reply(GOOD_QUESTION, GOOD_QUESTION, GOOD_QUESTION, GOOD_QUESTION);
+        String four = reply(numbered(1), numbered(2), numbered(3), numbered(4));
         assertEquals(3, StudyParser.parse(four).orElseThrow().questions().size());
     }
 

@@ -19,8 +19,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Endpoints for topics, interests and the video feed. The request and response shapes are in the
- * README's "Feed API" table.
+ * Endpoints for topics, interests and the video feed. The request and response shapes are in
+ * docs/api.md ("Feed API").
  *
  * <p>/api/topics and /api/feed are public so guests can use them. Videos are served from our
  * database. The only way the feed reaches YouTube is asking FeedRefresher to fetch topics that have

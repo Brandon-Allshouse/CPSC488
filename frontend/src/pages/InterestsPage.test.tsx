@@ -201,6 +201,14 @@ describe('InterestsPage', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load topics');
   });
 
+  it('loads the topics again from "Try again"', async () => {
+    vi.mocked(fetchTopics).mockRejectedValueOnce(new Error('down'));
+    render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'All of Math' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('says to wait instead of refreshing when the topics are rate limited', async () => {
     vi.mocked(fetchTopics).mockRejectedValue(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
     render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);

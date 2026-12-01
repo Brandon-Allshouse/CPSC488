@@ -36,9 +36,41 @@ class MfaRepositoryTest {
 
     List<String> enable(long userId) {
         assertTrue(repository.savePendingSecret(userId, cipher.encrypt(Totp.newSecret(), userId)));
+        byte[] stored = repository.findSecret(userId).orElseThrow().encrypted();
         List<String> codes = RecoveryCodes.generate();
-        assertTrue(repository.enable(userId, 100, codes.stream().map(hasher::hash).toList()));
+        assertTrue(repository.enable(userId, stored, 100, hashes(codes)));
         return codes;
+    }
+
+    List<String> hashes(List<String> codes) {
+        return codes.stream().map(hasher::hash).toList();
+    }
+
+    @Test
+    void setupStartedAgainInAnotherTabCantBeTurnedOnWithTheOldCode() {
+        repository.savePendingSecret(user, cipher.encrypt(Totp.newSecret(), user));
+        byte[] checked = repository.findSecret(user).orElseThrow().encrypted();
+        // the other tab swaps in a new secret after this one's code was checked
+        repository.savePendingSecret(user, cipher.encrypt(Totp.newSecret(), user));
+        assertFalse(repository.enable(user, checked, 100, hashes(RecoveryCodes.generate())));
+        assertFalse(repository.isEnabled(user));
+        assertEquals(0, repository.recoveryCodesLeft(user));
+    }
+
+    @Test
+    void newRecoveryCodesNeedItOn() {
+        assertFalse(repository.replaceRecoveryCodes(user, hashes(RecoveryCodes.generate())));
+        enable(user);
+        repository.disable(user);
+        assertFalse(repository.replaceRecoveryCodes(user, hashes(RecoveryCodes.generate())));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM mfa_recovery_codes"));
+    }
+
+    @Test
+    void newRecoveryCodesMadeManyTimesAtOnceLeaveExactlyOneSet() throws Exception {
+        enable(user);
+        assertEquals(10, countTrue(10, () -> repository.replaceRecoveryCodes(user, hashes(RecoveryCodes.generate()))));
+        assertEquals(RecoveryCodes.COUNT, repository.recoveryCodesLeft(user));
     }
 
     @Test
@@ -114,7 +146,7 @@ class MfaRepositoryTest {
     void newRecoveryCodesReplaceTheOldOnes() {
         List<String> old = enable(user);
         List<String> fresh = RecoveryCodes.generate();
-        repository.replaceRecoveryCodes(user, fresh.stream().map(hasher::hash).toList());
+        assertTrue(repository.replaceRecoveryCodes(user, hashes(fresh)));
         assertFalse(repository.useRecoveryCode(user, hasher.hash(old.get(1))));
         assertTrue(repository.useRecoveryCode(user, hasher.hash(fresh.get(1))));
         assertEquals(9, repository.recoveryCodesLeft(user));
@@ -124,7 +156,9 @@ class MfaRepositoryTest {
     void recoveryCodesDontWorkWhileSetupIsUnfinished() {
         repository.savePendingSecret(user, cipher.encrypt(Totp.newSecret(), user));
         List<String> codes = RecoveryCodes.generate();
-        repository.replaceRecoveryCodes(user, codes.stream().map(hasher::hash).toList());
+        assertFalse(repository.replaceRecoveryCodes(user, hashes(codes)));
+        // even codes that somehow got stored don't count until setup is confirmed
+        TestDatabase.exec("INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES (?, ?)", user, hasher.hash(codes.get(0)));
         assertFalse(repository.useRecoveryCode(user, hasher.hash(codes.get(0))));
     }
 

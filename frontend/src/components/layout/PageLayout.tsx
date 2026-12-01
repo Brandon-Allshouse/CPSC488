@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { User } from '../../api/auth';
 import { Button } from '@/components/ui/button';
@@ -50,13 +50,21 @@ export default function PageLayout({
   onBack,
   ...navigation
 }: Props) {
+  // Opening a page replaces the menu item that was clicked, which would drop keyboard focus to the
+  // top of the document. Moving it to the title tells screen readers where they are, and Tab
+  // carries on from the page's content.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <>
       <FeedHeader {...navigation} onGoHome={onBack} />
       <main id={`${name}-page`} className={cn('mx-auto w-full max-w-5xl animate-fade-in-up px-4 py-6 sm:py-8', className)}>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl">{title}</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="text-2xl outline-none sm:text-3xl">{title}</h1>
             {description && <p className="text-sm text-muted-foreground">{description}</p>}
           </div>
           <div className="flex items-center gap-2">

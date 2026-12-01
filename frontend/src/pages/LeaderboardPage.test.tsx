@@ -122,6 +122,15 @@ describe('LeaderboardPage', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Too many requests. Wait a minute and try again.');
   });
 
+  it('keeps the board it has when an update fails', async () => {
+    render(<LeaderboardPage user={testUser} {...handlers} />);
+    await screen.findByText('amy');
+    vi.mocked(fetchLeaderboard).mockRejectedValue(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Update leaderboard' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Too many requests. Wait a minute and try again.');
+    expect(screen.getByText('amy')).toBeTruthy();
+  });
+
   it('Update leaderboard loads the latest scores', async () => {
     render(<LeaderboardPage user={testUser} {...handlers} />);
     await screen.findByText('amy');

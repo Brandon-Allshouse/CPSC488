@@ -173,6 +173,9 @@ and loses a video if an admin bans it. All endpoints need a login and answer `40
 | DELETE | `/api/me/watch-history/{youtubeId}`   | none | `204`; removes one video. `404` if it wasn't in the history              |
 | DELETE | `/api/me/watch-history`               | none | `204`; clears the whole history                                          |
 
+Rate limits (`429`, the same numbers as playlists): loading the history, 600 a minute per IP; the
+three changes together, 600 a minute per IP and 120 per account.
+
 ## Playlists API
 
 Saved videos live in playlists. Every user has a "Watch later" playlist, made automatically the
@@ -213,6 +216,9 @@ notebook screen behaves is in [frontend.md](frontend.md).
 | GET    | `/api/me/study-notes`                 | none       | `200 { notes: [{ youtubeId, note, updatedAt }] }`, newest edit first   |
 | PUT    | `/api/me/study-notes/{youtubeId}`     | `{ note }` | `200 { note }`; an empty note clears the text. `400` if over 2,000 characters, `404` if the video isn't in their notebook |
 
+Rate limits (`429`): saved videos and notes are counted separately, each 600 loads a minute per IP,
+and 600 changes a minute per IP and 120 per account.
+
 ### Learning progress
 
 Each notebook video has a status the user sets themselves: `planned` (the default, including for
@@ -236,6 +242,9 @@ quiz doesn't change it. Same login rules as above; code in `backend/.../learning
 | POST   | `/api/me/learning-progress/{youtubeId}/review` | none         | `204`; `404` unless it's a completed video in their notebook    |
 | GET    | `/api/me/learning-progress/export`             | none         | `200` CSV download of the whole plan (`brainfeed-learning-progress.csv`) |
 
+Rate limits (`429`): the list and the export together, 600 a minute per IP; status changes and
+reviews together, 600 a minute per IP and 120 per account.
+
 ## Study API
 
 A video's summary and quiz. Public like the feed, so guests get them too.
@@ -245,7 +254,7 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 | GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions?, source? }`. `400` for an invalid id, `404` if the video isn't in our database |
 | POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist, or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
 | GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you }, hidden }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `hidden` is true when the caller turned "Show me on the leaderboard" off (always false for guests). `429` past 30 a minute per IP |
-| GET    | `/api/me/leaderboard-visibility`  | none | `200 { showOnLeaderboard }`, true unless you turned it off. `401` for guests |
+| GET    | `/api/me/leaderboard-visibility`  | none | `200 { showOnLeaderboard }`, true unless you turned it off. `401` for guests, `429` past 600 a minute per IP |
 | PUT    | `/api/me/leaderboard-visibility`  | `{ showOnLeaderboard }` | `200 { showOnLeaderboard }`. Must be JSON `true` or `false` (`"false"`, `0` and `null` are a `400`). `401` for guests, `429` past 120 changes a minute per account (600 per IP) |
 | PUT    | `/api/me/quiz-reports/{youtubeId}` | `{ reason, details? }` | `200 { updated }`: reports the video's summary and quiz as wrong; `updated` is true when it replaced your earlier report (one per person and video). `reason` is `wrong_answer`, `confusing`, `not_about_video` or `other`; `details` is optional text, cleaned to one line, at most 200 characters (blank counts as none). `400` for anything else, `401` for guests, `404` if the video has no quiz, `429` past 20 reports an hour per account or 60 per IP |
 
@@ -300,7 +309,7 @@ leaderboard. A right retry clears the question for good; a wrong one leaves it o
 
 | Method | Path | Body | Success response |
 |--------|------|------|------------------|
-| GET    | `/api/me/missed-questions` | none | `200 { total, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt }] }] }`. `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned. Never includes the answer or explanation |
+| GET    | `/api/me/missed-questions` | none | `200 { total, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt }] }] }`. `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned. Never includes the answer or explanation. `429` past 600 a minute per IP |
 | POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared }` (`cleared` equals `correct`). `400` for a bad id or anything but whole numbers 0-2 / 0-3 (unknown fields too); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
 
 Misses are read straight from `quiz_attempts`; only the clears are stored, in

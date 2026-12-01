@@ -242,6 +242,24 @@ describe('AdminPage', () => {
     await vi.waitFor(() => expect(unbanUser).toHaveBeenCalledWith(2));
   });
 
+  it('sends one unban for a double click', async () => {
+    vi.mocked(searchUsers).mockResolvedValue([userRow({ bannedAt: '2026-10-06T00:00:00Z', banReason: 'Spamming' })]);
+    vi.mocked(unbanUser).mockResolvedValue(undefined);
+    renderPage();
+    const unban = await screen.findByRole('button', { name: 'Unban testuser' });
+    fireEvent.click(unban);
+    fireEvent.click(unban);
+    await screen.findByText('Unbanned testuser.');
+    expect(unbanUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the tables are loading until the first answers arrive', async () => {
+    vi.mocked(searchUsers).mockReturnValue(new Promise(() => undefined));
+    renderPage();
+    expect(within(usersTable()).getByText('Loading…')).toBeTruthy();
+    expect(within(usersTable()).queryByText('No users found.')).toBeNull();
+  });
+
   it('searches users with what was typed', async () => {
     renderPage();
     await screen.findByText('testuser');

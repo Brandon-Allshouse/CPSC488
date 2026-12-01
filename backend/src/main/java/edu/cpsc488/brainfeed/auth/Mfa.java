@@ -110,7 +110,7 @@ public class Mfa {
                 ? matchingStep(stored.get(), user.id(), digits)
                 : OptionalLong.empty();
         List<String> codes = RecoveryCodes.generate();
-        if (step.isEmpty() || !repository.enable(user.id(), step.getAsLong(), hashes(codes))) {
+        if (step.isEmpty() || !repository.enable(user.id(), stored.get().encrypted(), step.getAsLong(), hashes(codes))) {
             SecurityLog.failure("mfa_enable", ctx, user.id(), "wrong code");
             return Optional.empty();
         }
@@ -162,11 +162,13 @@ public class Mfa {
         return result;
     }
 
-    /** A new set of recovery codes; the old ones stop working. The caller checks password and code first. */
-    List<String> regenerateRecoveryCodes(long userId) {
+    /**
+     * A new set of recovery codes; the old ones stop working. The caller checks password and code
+     * first. Empty if two-step verification was turned off in the meantime.
+     */
+    Optional<List<String>> regenerateRecoveryCodes(long userId) {
         List<String> codes = RecoveryCodes.generate();
-        repository.replaceRecoveryCodes(userId, hashes(codes));
-        return codes;
+        return repository.replaceRecoveryCodes(userId, hashes(codes)) ? Optional.of(codes) : Optional.empty();
     }
 
     void disable(long userId) {

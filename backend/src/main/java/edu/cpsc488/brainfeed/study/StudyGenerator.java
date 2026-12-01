@@ -11,7 +11,9 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,7 +47,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Anyone (even a guest) can cause this work, so it's kept in check (OWASP LLM10): one video at a
  * time on its own thread, at most {@link #MAX_QUEUE} waiting (and only {@link #MAX_PREFETCH_QUEUED}
  * of them prefetched), each video only once, and at most {@link #DAILY_LIMIT} a day (counted in
- * the database, so restarting doesn't reset it). Prefetching stops at {@link #PREFETCH_DAILY_LIMIT},
+ * the database, so restarting doesn't reset it, plus the videos the model failed on). Prefetching stops at {@link #PREFETCH_DAILY_LIMIT},
  * which leaves the rest of the day's budget for people who actually asked. One IP can start at
  * most {@link #NEW_PER_IP_PER_HOUR} new ones an hour by asking and {@link #PREFETCH_PER_IP_PER_HOUR}
  * by loading feed pages. Only videos already in our database can be written; saved ones are
@@ -155,6 +157,10 @@ public class StudyGenerator {
     private final PriorityQueue<Job> waiting = new PriorityQueue<>(Job.ORDER);
     private final AtomicLong nextSeq = new AtomicLong();
     private final Map<String, Instant> failedUntil = new ConcurrentHashMap<>();
+    // Guarded by itself. When each video the model failed on twice was given up, oldest first. A
+    // failure costs as much model time as a success but saves no row, so without this it wouldn't
+    // count toward DAILY_LIMIT.
+    private final Deque<Instant> failures = new ArrayDeque<>();
     private volatile Instant pausedUntil = Instant.MIN;
     private final LoginRateLimiter newPerIp = new LoginRateLimiter(NEW_PER_IP_PER_HOUR, Duration.ofHours(1));
     private final LoginRateLimiter prefetchPerIp = new LoginRateLimiter(PREFETCH_PER_IP_PER_HOUR, Duration.ofHours(1));
@@ -221,7 +227,7 @@ public class StudyGenerator {
         if (failed != null && now.isBefore(failed)) {
             return Result.of(Status.UNAVAILABLE);
         }
-        if (llm == null || now.isBefore(pausedUntil) || repository.writtenInLastDay() >= DAILY_LIMIT) {
+        if (llm == null || now.isBefore(pausedUntil) || usedToday() >= DAILY_LIMIT) {
             return Result.of(Status.UNAVAILABLE);
         }
         String ipKey = ip == null ? null : "ip:" + ClientIp.limitKey(ip);
@@ -266,7 +272,7 @@ public class StudyGenerator {
             return 0;
         }
         wanted.removeAll(repository.withMaterial(wanted));
-        int written = wanted.isEmpty() ? 0 : repository.writtenInLastDay();
+        int written = wanted.isEmpty() ? 0 : usedToday();
         int added = 0;
         for (String id : wanted) {
             // counts what's already waiting too (this page's included), so a burst of pages
@@ -412,7 +418,20 @@ public class StudyGenerator {
             log.debug("Dropped a stale prefetch for video {}", job.youtubeId());
             return true;
         }
-        return repository.writtenInLastDay() >= PREFETCH_DAILY_LIMIT;
+        return usedToday() >= PREFETCH_DAILY_LIMIT;
+    }
+
+    /** Videos written in the last 24 hours (counted in the database) plus the ones given up on. */
+    private int usedToday() {
+        Instant dayAgo = clock.instant().minus(Duration.ofDays(1));
+        int failed;
+        synchronized (failures) {
+            while (!failures.isEmpty() && !failures.peekFirst().isAfter(dayAgo)) {
+                failures.pollFirst();
+            }
+            failed = failures.size();
+        }
+        return repository.writtenInLastDay() + failed;
     }
 
     // A bug in the transcript code shouldn't cost the video its summary; the description still works.
@@ -458,6 +477,9 @@ public class StudyGenerator {
                 }
             }
             failedUntil.put(youtubeId, clock.instant().plus(RETRY_FAILED_AFTER));
+            synchronized (failures) {
+                failures.addLast(clock.instant());
+            }
             log.warn("The model didn't write usable study material for video {}", youtubeId);
         } catch (IOException e) {
             pausedUntil = clock.instant().plus(PAUSE_AFTER_ERROR);

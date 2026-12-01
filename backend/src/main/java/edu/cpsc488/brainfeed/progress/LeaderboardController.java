@@ -24,7 +24,7 @@ import java.util.Optional;
 
 /**
  * GET /api/leaderboard: the top 20 for this week and for all time, plus the caller's own row
- * (see the README's "How scoring works"). GET and PUT /api/me/leaderboard-visibility: the
+ * (see "How scoring works" in docs/api.md). GET and PUT /api/me/leaderboard-visibility: the
  * signed-in user's "Show me on the leaderboard" setting (SECURITY.md gap 15).
  *
  * <p>Public, so guests can see what they'd be playing for. It only ever shows usernames, points,
@@ -47,6 +47,8 @@ public class LeaderboardController {
     private final RequestLimit visibilityLimit = RequestLimit.perIpAndUser("leaderboard_visibility_rate_limited",
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
+    private final RequestLimit visibilityReadLimit = RequestLimit.perIp("leaderboard_visibility_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
     public LeaderboardController(LeaderboardRepository repository, AuthController auth) {
         this(repository, auth, Clock.systemUTC());
@@ -74,6 +76,7 @@ public class LeaderboardController {
     }
 
     private void handleGetVisibility(Context ctx) {
+        visibilityReadLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of("showOnLeaderboard", repository.shownOnLeaderboard(user.id())));
     }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Flag, Loader2 } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { MAX_REPORT_DETAILS, reportQuiz, type ReportReason } from '../api/quizReports';
@@ -27,6 +27,25 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [details, setDetails] = useState('');
   const prefix = `report-${encodeURIComponent(youtubeId)}`;
+  // Each step replaces the element that had focus, so keyboard users are put where they left off:
+  // the first reason when the form opens, "Report" after Cancel, the thanks line after sending.
+  const firstReason = useRef<HTMLInputElement>(null);
+  const reportButton = useRef<HTMLButtonElement>(null);
+  const statusLine = useRef<HTMLParagraphElement>(null);
+  const moveFocus = useRef(false);
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    if (state.kind === 'closed') reportButton.current?.focus();
+    else if (state.kind === 'open') firstReason.current?.focus();
+    else if (state.kind === 'sent' || state.kind === 'guest') statusLine.current?.focus();
+    else return;
+    moveFocus.current = false;
+  }, [state.kind]);
+
+  function go(next: State) {
+    moveFocus.current = true;
+    setState(next);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -34,10 +53,10 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
     setState({ kind: 'sending' });
     try {
       const { updated } = await reportQuiz(youtubeId, reason, details);
-      setState({ kind: 'sent', updated });
+      go({ kind: 'sent', updated });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        setState({ kind: 'guest' });
+        go({ kind: 'guest' });
         return;
       }
       // Backend messages (like the rate limit) are written for users; anything else gets ours.
@@ -51,7 +70,8 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
       <button
         type="button"
         className="report-quiz inline-flex cursor-pointer items-center gap-1 self-start rounded px-1 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
-        onClick={() => setState({ kind: 'open' })}
+        ref={reportButton}
+        onClick={() => go({ kind: 'open' })}
       >
         <Flag aria-hidden="true" className="size-3" />
         Report
@@ -61,7 +81,7 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
 
   if (state.kind === 'sent' || state.kind === 'guest') {
     return (
-      <p className="report-quiz-status text-xs text-muted-foreground" role="status">
+      <p ref={statusLine} tabIndex={-1} className="report-quiz-status text-xs text-muted-foreground outline-none" role="status">
         {state.kind === 'guest'
           ? 'Log in to report a problem.'
           : state.updated
@@ -72,13 +92,19 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
   }
 
   return (
-    <form className="report-quiz-form flex flex-col gap-2 rounded-lg border bg-card p-3 text-xs" onSubmit={submit} aria-labelledby={`${prefix}-title`}>
+    <form className="report-quiz-form flex flex-col gap-2 rounded-lg border bg-card p-3 text-xs" onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && state.kind !== 'sending') go({ kind: 'closed' });
+      }}
+      aria-labelledby={`${prefix}-title`}
+    >
       <p id={`${prefix}-title`} className="font-medium">What&apos;s wrong with this summary or quiz?</p>
       <div role="radiogroup" aria-labelledby={`${prefix}-title`} className="grid gap-1 sm:grid-cols-2">
-        {REASONS.map((r) => (
+        {REASONS.map((r, i) => (
           <label key={r.id} className="flex cursor-pointer items-center gap-2">
             <input
               type="radio"
+              ref={i === 0 ? firstReason : undefined}
               name={`${prefix}-reason`}
               className="size-3.5 cursor-pointer accent-primary"
               checked={reason === r.id}
@@ -114,7 +140,7 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
         <button
           type="button"
           className="cursor-pointer rounded-md px-2 py-1.5 text-muted-foreground transition-colors duration-150 hover:bg-accent"
-          onClick={() => setState({ kind: 'closed' })}
+          onClick={() => go({ kind: 'closed' })}
         >
           Cancel
         </button>

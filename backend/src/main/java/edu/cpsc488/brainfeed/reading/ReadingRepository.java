@@ -114,6 +114,28 @@ public class ReadingRepository {
     }
 
     /**
+     * Pushes a topic's next lookup back as if it was just looked up, after a lookup that failed
+     * with a bug. A topic with no row gets a miss; one with a reading keeps it, so a refresh that
+     * breaks can't wipe a good reading. Clears an admin's refresh request too, or the topic would
+     * be first in line again every run.
+     */
+    void markTried(int topicId) {
+        String sql = """
+                INSERT INTO topic_readings (topic_id, fetched_at)
+                SELECT ?, now() WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?)
+                ON CONFLICT (topic_id) DO UPDATE SET fetched_at = now(), refresh_requested = false
+                """;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, topicId);
+            ps.setInt(2, topicId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
      * Readings for these topics and everything under them (the same topics the feed shows), in a
      * shuffled order fixed by {@code seed}. Two topics that found the same article (Algebra and
      * Algebra 2, say) show it once. Typed topics still waiting for their AI review are left out, and

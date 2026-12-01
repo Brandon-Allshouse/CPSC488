@@ -292,6 +292,23 @@ class StudyGeneratorTest {
     }
 
     @Test
+    void videosTheModelFailedOnCountTowardTheDailyLimitForADay() {
+        String other = "video000002";
+        repository.videos.put(other, new StudyRepository.VideoInfo("Limits", "Test Channel", "Calculus"));
+        repository.writtenToday = StudyGenerator.DAILY_LIMIT - 1;
+        llm.replies.add("not json");
+        llm.replies.add("still not json");
+        StudyGenerator generator = generator();
+        generator.request(VIDEO);
+        runJobs();
+        // two model calls and nothing saved, but the day's budget is used up all the same
+        assertEquals(StudyGenerator.Status.UNAVAILABLE, generator.request(other).status());
+        assertTrue(jobs.isEmpty());
+        clock.now = clock.now.plus(Duration.ofDays(1)).plusSeconds(1);
+        assertEquals(StudyGenerator.Status.PENDING, generator.request(other).status());
+    }
+
+    @Test
     void savedOnesAreStillShownAtTheDailyLimit() {
         StudyGenerator generator = generator();
         generator.request(VIDEO);

@@ -172,6 +172,16 @@ describe('YourVideosPage', () => {
     await vi.waitFor(() => expect(handlers.onRemoveFromPlaylist).toHaveBeenCalledWith(1, 'video000003'));
   });
 
+  it('sends one playlist change for a double click', async () => {
+    vi.mocked(fetchMyVideoFeedback).mockResolvedValue({ likedVideos: [], dislikedVideos: [] });
+    renderPage();
+
+    const remove = screen.getByRole('button', { name: 'Remove Saved title from Watch later' });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+    await vi.waitFor(() => expect(handlers.onRemoveFromPlaylist).toHaveBeenCalledTimes(1));
+  });
+
   it('shows the error when removing a video from a playlist fails', async () => {
     handlers.onRemoveFromPlaylist.mockRejectedValueOnce(new ApiError(0, "Couldn't reach BrainFeed. Check your connection and try again."));
     renderPage();

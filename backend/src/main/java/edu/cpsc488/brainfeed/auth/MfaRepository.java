@@ -93,18 +93,21 @@ public class MfaRepository {
     /**
      * Finishes setup: turns two-step verification on and stores the new recovery code hashes, in
      * one transaction. The setup code's step is claimed in the same UPDATE. False if setup wasn't
-     * waiting any more (turned on in another tab) or the code was already used.
+     * waiting any more (turned on in another tab), the code was already used, or the stored secret
+     * isn't {@code checkedSecret} any more: setup was started again in another tab after the code
+     * was checked, and turning on a secret the code wasn't checked against could lock the user out.
      */
-    boolean enable(long userId, long step, List<String> recoveryCodeHashes) {
+    boolean enable(long userId, byte[] checkedSecret, long step, List<String> recoveryCodeHashes) {
         return Database.inTransaction(dataSource, conn -> {
             try (PreparedStatement ps = conn.prepareStatement("""
                     UPDATE user_mfa SET enabled_at = now(), last_used_step = ?
-                    WHERE user_id = ? AND enabled_at IS NULL
+                    WHERE user_id = ? AND enabled_at IS NULL AND secret_encrypted = ?
                       AND (last_used_step IS NULL OR last_used_step < ?)
                     """)) {
                 ps.setLong(1, step);
                 ps.setLong(2, userId);
-                ps.setLong(3, step);
+                ps.setBytes(3, checkedSecret);
+                ps.setLong(4, step);
                 if (ps.executeUpdate() != 1) {
                     return false;
                 }
@@ -145,11 +148,25 @@ public class MfaRepository {
         }
     }
 
-    /** Throws away every old recovery code, used or not, and stores the new set. */
-    void replaceRecoveryCodes(long userId, List<String> codeHashes) {
-        Database.inTransaction(dataSource, conn -> {
+    /**
+     * Throws away every old recovery code, used or not, and stores the new set. False, changing
+     * nothing, if two-step verification is off. The user_mfa row is locked first, so two requests
+     * at once can't both delete and then both insert (20 working codes), and turning it off at the
+     * same moment can't leave codes behind.
+     */
+    boolean replaceRecoveryCodes(long userId, List<String> codeHashes) {
+        return Database.inTransaction(dataSource, conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL FOR UPDATE")) {
+                ps.setLong(1, userId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return false;
+                    }
+                }
+            }
             insertRecoveryCodes(conn, userId, codeHashes);
-            return null;
+            return true;
         });
     }
 

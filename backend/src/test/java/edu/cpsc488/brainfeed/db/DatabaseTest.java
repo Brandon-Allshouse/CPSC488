@@ -20,6 +20,7 @@ class DatabaseTest {
     // Stand-ins for a real connection pool: they just write down which calls were made, in order.
     // There's no mocking library, and these tests shouldn't need a database.
     private final List<String> calls = new ArrayList<>();
+    private boolean rollbackFails;
 
     private DataSource fakeDataSource() {
         Connection conn = (Connection) Proxy.newProxyInstance(
@@ -30,6 +31,9 @@ class DatabaseTest {
                         call += "(" + args[0] + ")";
                     }
                     calls.add(call);
+                    if (call.equals("rollback") && rollbackFails) {
+                        throw new SQLException("connection is broken");
+                    }
                     return null;
                 });
         return (DataSource) Proxy.newProxyInstance(
@@ -72,6 +76,21 @@ class DatabaseTest {
         // PlaylistRepository looks at the cause to spot a duplicate name
         assertInstanceOf(SQLException.class, thrown.getCause());
         assertEquals("23505", ((SQLException) thrown.getCause()).getSQLState());
+        assertEquals(List.of("setAutoCommit(false)", "rollback", "setAutoCommit(true)", "close"), calls);
+    }
+
+    @Test
+    void aFailedRollbackDoesntHideTheOriginalError() {
+        // a dropped connection fails the rollback too; the user must still get the 409, not a 500
+        rollbackFails = true;
+        ApiException full = ApiException.conflict("You can have at most 50 playlists.");
+        ApiException thrown = assertThrows(ApiException.class, () -> Database.inTransaction(fakeDataSource(), conn -> {
+            throw full;
+        }));
+
+        assertSame(full, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertEquals("connection is broken", thrown.getSuppressed()[0].getMessage());
         assertEquals(List.of("setAutoCommit(false)", "rollback", "setAutoCommit(true)", "close"), calls);
     }
 }

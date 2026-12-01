@@ -174,8 +174,16 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const findingChecks = useRef(0);
   const findingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Don't keep checking after the user leaves the feed.
-  useEffect(() => () => clearTimeout(findingTimer.current), []);
+  // Don't keep checking after the user leaves the feed. The flag also covers a check whose answer
+  // was still on its way, which would otherwise start a new timer after this cleanup ran.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(findingTimer.current);
+    };
+  }, []);
 
   // Quick reads (Wikipedia openings) for the picked topics, slipped in between videos. They're
   // extra: if they can't be loaded the feed is just videos, with no error shown.
@@ -367,6 +375,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     try {
       // Read fresh each time, so a vote made a moment ago already counts for the next page.
       const result = await (user ? fetchFeed(topicIds, seed, page) : fetchFeed(topicIds, seed, page, loadGuestVotes()));
+      if (!mounted.current) return;
       if (page === 0 && result.videos.length === 0 && result.fetching && findingChecks.current < MAX_FINDING_CHECKS) {
         // Nothing yet, but YouTube is being searched right now. Ask again in a few seconds.
         findingChecks.current++;

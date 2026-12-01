@@ -76,6 +76,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -275,7 +276,7 @@ public class App {
      * The free model running in Ollama, used for video summaries and reviewing new topics. Without
      * OLLAMA_URL the app still runs: saved summaries are shown, but nothing new is written.
      */
-    private static Llm llm(Config settings) {
+    static Llm llm(Config settings) {
         String ollamaUrl = settings.get("OLLAMA_URL", null);
         String model = settings.get("OLLAMA_MODEL", "gemma4:e4b");
         if (!OLLAMA_MODEL.matcher(model).matches()) {
@@ -466,12 +467,17 @@ public class App {
 
     /**
      * Looks up a setting: a real environment variable wins, otherwise the value from .env
-     * (see {@link DotEnv}), otherwise the fallback. Blank values count as unset.
+     * (see {@link DotEnv}), otherwise the fallback. Blank values count as unset. The environment is
+     * passed in so tests can check the order without changing the real one.
      */
-    private record Config(Map<String, String> dotEnv) {
+    record Config(Map<String, String> dotEnv, UnaryOperator<String> environment) {
+
+        Config(Map<String, String> dotEnv) {
+            this(dotEnv, System::getenv);
+        }
 
         String get(String name, String fallback) {
-            String value = System.getenv(name);
+            String value = environment.apply(name);
             if (value == null || value.isBlank()) {
                 value = dotEnv.get(name);
             }

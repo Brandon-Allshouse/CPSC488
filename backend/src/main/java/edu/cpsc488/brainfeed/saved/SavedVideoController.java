@@ -1,8 +1,10 @@
 package edu.cpsc488.brainfeed.saved;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -22,6 +24,12 @@ public class SavedVideoController {
 
     private final SavedVideoRepository savedVideos;
     private final Function<Context, Optional<User>> currentUser;
+    // Same numbers as the feed's reads and writes (see FeedController), counted per controller.
+    private final RequestLimit readLimit = RequestLimit.perIp("notebook_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
+    private final RequestLimit writeLimit = RequestLimit.perIpAndUser("notebook_writes_rate_limited",
+            FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
+            FeedController.SLOW_DOWN_CHANGES);
 
     public SavedVideoController(SavedVideoRepository savedVideos, AuthController auth) {
         this(savedVideos, auth::currentUser);
@@ -40,6 +48,7 @@ public class SavedVideoController {
     }
 
     private void handleList(Context ctx) {
+        readLimit.checkIp(ctx);
         User user = requireUser(ctx);
 
         ctx.json(Map.of(
@@ -49,7 +58,7 @@ public class SavedVideoController {
     }
 
     private void handleSave(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
 
         boolean found = savedVideos.save(user.id(), youtubeId);
@@ -62,7 +71,7 @@ public class SavedVideoController {
     }
 
     private void handleRemove(Context ctx) {
-        User user = requireUser(ctx);
+        User user = requireWriter(ctx);
         String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
 
         savedVideos.remove(user.id(), youtubeId);
@@ -74,6 +83,14 @@ public class SavedVideoController {
         return currentUser.apply(ctx)
                 .orElseThrow(() ->
                         ApiException.unauthorized("Not logged in."));
+    }
+
+    // Counted before the session lookup and the input checks, so a flood of junk is limited too.
+    private User requireWriter(Context ctx) {
+        String ipKey = writeLimit.checkIp(ctx);
+        User user = requireUser(ctx);
+        writeLimit.checkUser(ctx, ipKey, user.id());
+        return user;
     }
 
     static String validateYoutubeId(String youtubeId) {
