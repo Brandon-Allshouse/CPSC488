@@ -430,6 +430,15 @@ public class AuthController {
     }
 
     /**
+     * Whether the user has two-step verification on. Turning it on ends every other session, so
+     * when it's on, the session asking has passed a code (at login, or when it was turned on).
+     * AdminController requires it for admins.
+     */
+    public boolean twoStepOn(long userId) {
+        return mfa.isEnabled(userId);
+    }
+
+    /**
      * Gives this browser a new session after turning two-step verification on, which ended all of
      * the account's sessions (see MfaRepository.enable).
      */

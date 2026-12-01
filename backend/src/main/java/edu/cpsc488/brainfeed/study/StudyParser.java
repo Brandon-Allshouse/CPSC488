@@ -172,6 +172,29 @@ final class StudyParser {
         return cleaned == null || LATEX.matcher(node.textValue()).find() ? null : cleaned;
     }
 
+    /**
+     * True if a summary or quiz text has LaTeX in it, by the same rule new replies are checked with.
+     * Used by {@link LatexCleanup} on quizzes saved before that check existed. Stored text is at
+     * most 1,000 characters (the table's CHECK), so the pattern's backtracking stays small.
+     */
+    static boolean hasLatex(String text) {
+        return text != null && LATEX.matcher(text).find();
+    }
+
+    /** True if any text in the material (summary, questions, options, explanations) has LaTeX. */
+    static boolean hasLatex(StudyMaterial material) {
+        if (hasLatex(material.summary())) {
+            return true;
+        }
+        for (StudyMaterial.Question question : material.questions()) {
+            if (hasLatex(question.question()) || hasLatex(question.explanation())
+                    || question.options().stream().anyMatch(StudyParser::hasLatex)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The text without a leading "The transcript states that", starting with a capital. */
     static String withoutSourceLead(String text) {
         if (text == null) {

@@ -84,7 +84,7 @@ The model is asked for a 2-3 sentence summary and exactly 2 multiple-choice ques
 options each, as one-line JSON matching a schema (`StudyPrompt`). `StudyParser` then checks it, so
 a saved quiz can end up with 1 or 2 questions. It also takes "The transcript states that" off the
 start of a summary or explanation (1 of 3 quizzes in our last check, with or without a line in
-the prompt against it), and refuses LaTeX: a summary with it gets the one retry, a question with it is dropped.
+the prompt against it), and refuses LaTeX: a summary with it gets the one retry, a question with it is dropped. Quizzes saved before that check are removed once at backend startup (`LatexCleanup`, same rule) and written again the next time someone opens the video; like an admin's "rewrite quiz", points already earned stay.
 Before saving, each question's options are shuffled
 (`StudyParser.shuffled`): left alone, gemma4 put the right answer third in 34 of 48 questions, so
 "always pick C" would have scored well.

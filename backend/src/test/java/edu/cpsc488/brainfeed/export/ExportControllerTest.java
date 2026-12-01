@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.export;
 
 import edu.cpsc488.brainfeed.ApiServer;
+import edu.cpsc488.brainfeed.admin.AdminController;
 import edu.cpsc488.brainfeed.admin.AdminRepository;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.PasswordHasher;
@@ -40,8 +41,8 @@ class ExportControllerTest {
         AdminRepository admins = new AdminRepository(data);
         server = new ApiServer(routes -> {
             auth.register(routes);
-            new ExportController(() -> admins.recentActions(ExportController.EXPORT_LIMIT), auth::currentUser, tempDir)
-                    .register(routes);
+            new ExportController(() -> admins.recentActions(ExportController.EXPORT_LIMIT),
+                    new AdminController(admins, auth)::checkAccess, tempDir).register(routes);
         });
     }
 
@@ -68,6 +69,19 @@ class ExportControllerTest {
         server.send("POST", "/api/auth/register",
                 "{\"email\":\"test@sru.edu\",\"username\":\"testuser\",\"password\":\"quiet lemon river walk\"}");
         assertEquals(403, server.get("/api/admin/actions/export").statusCode());
+    }
+
+    @Test
+    void adminsWithoutTwoStepCantDownloadTheLog() throws Exception {
+        server.send("POST", "/api/auth/register",
+                "{\"email\":\"test@sru.edu\",\"username\":\"testadmin\",\"password\":\"quiet lemon river walk\"}");
+        TestDatabase.makeAdminWithoutTwoStep(TestDatabase.number("SELECT id FROM users WHERE username = 'testadmin'"));
+        HttpResponse<String> refused = server.get("/api/admin/actions/export");
+        assertEquals(403, refused.statusCode());
+        assertEquals(AdminController.TWO_STEP_REQUIRED, server.json(refused).get("error").asText());
+        try (var files = java.nio.file.Files.list(tempDir)) {
+            assertEquals(0, files.count());
+        }
     }
 
     @Test

@@ -22,6 +22,11 @@ import java.util.Optional;
  * <p>Every route under /api/admin/ goes through {@link #requireAdmin} first, including any added
  * later, so a new admin endpoint can't accidentally be left open. The admin flag is re-read from
  * the database on each request, so removing someone's admin access works right away.
+ *
+ * <p>Admins also need two-step verification on (NIST SP 800-63B rev. 4 §2.2, AAL2; OWASP ASVS
+ * 4.0 V2.8). An admin can see every user's email and ban anyone who isn't an admin, so a guessed
+ * or reused password alone mustn't be enough. Turning two-step on ends every other session, so an
+ * admin session that passes this check is one that gave a code.
  */
 public class AdminController {
 
@@ -33,6 +38,10 @@ public class AdminController {
     static final int SECURITY_LOG_MAX = 500;
 
     private static final String ADMIN_ATTRIBUTE = "brainfeed.admin";
+
+    /** The 403 for an admin without two-step verification. The admin page matches this text. */
+    public static final String TWO_STEP_REQUIRED =
+            "Turn on two-step verification on the Account page to use the admin tools.";
 
     /** JSON body of the admin endpoints that take a { reason }. Unknown fields are refused (see App). */
     record BanRequest(String reason) {
@@ -79,17 +88,32 @@ public class AdminController {
         routes.delete("/api/admin/readings/{topicId}/hidden", this::handleUnhideReading);
     }
 
-    /** 401 if not logged in, 403 if logged in but not an admin. Failed attempts are logged. */
+    /** The before-handler: runs {@link #checkAccess} and keeps the admin for the route. */
     private void requireAdmin(Context ctx) {
+        ctx.attribute(ADMIN_ATTRIBUTE, checkAccess(ctx));
+    }
+
+    /**
+     * 401 if not logged in, 403 if logged in but not an admin, or an admin without two-step
+     * verification. Refusals of signed-in users are security-logged. Public so ExportController
+     * applies the exact same rule.
+     */
+    public User checkAccess(Context ctx) {
         Optional<User> user = auth.currentUser(ctx);
+        User admin;
         try {
-            ctx.attribute(ADMIN_ATTRIBUTE, checkAdmin(user));
+            admin = checkAdmin(user);
         } catch (ApiException e) {
             if (e.status() == 403) {
                 SecurityLog.failure("admin_access", ctx, user.get().id(), "not an admin");
             }
             throw e;
         }
+        if (!auth.twoStepOn(admin.id())) {
+            SecurityLog.failure("admin_access", ctx, admin.id(), "two-step verification off");
+            throw ApiException.forbidden(TWO_STEP_REQUIRED);
+        }
+        return admin;
     }
 
     /** The access rule on its own, so it can be unit tested: 401 for guests, 403 for non-admins. */

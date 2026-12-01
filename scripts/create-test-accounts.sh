@@ -32,4 +32,5 @@ register admin@sru.edu testadmin 'brave otter sings loudly'
 # it's done in the database directly.
 docker compose exec -T db sh -c \
     "psql -q -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c \"UPDATE users SET is_admin = true WHERE email = 'admin@sru.edu'\""
-echo "testadmin is an admin. Log in at http://localhost:5173"
+echo "testadmin is an admin. Log in at http://localhost:5173, then turn on two-step verification"
+echo "on the Account page: the admin tools need it."

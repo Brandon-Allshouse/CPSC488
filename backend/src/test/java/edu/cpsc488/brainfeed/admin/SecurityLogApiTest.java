@@ -107,6 +107,27 @@ class SecurityLogApiTest {
     }
 
     @Test
+    void anAdminRefusedForHavingNoTwoStepIsLogged() {
+        signUp("testadmin");
+        long id = TestDatabase.number("SELECT id FROM users WHERE username = 'testadmin'");
+        TestDatabase.makeAdminWithoutTwoStep(id);
+        assertEquals(403, server.get("/api/admin/security-log").statusCode());
+
+        TestDatabase.makeAdmin(id);
+        JsonNode refused = null;
+        for (JsonNode event : events("")) {
+            if (event.get("event").asText().equals("admin_access")) {
+                refused = event;
+                break;
+            }
+        }
+        assertTrue(refused != null, "the refused admin access is logged");
+        assertEquals("failure", refused.get("outcome").asText());
+        assertEquals(String.valueOf(id), refused.get("user").asText());
+        assertEquals("two-step verification off", refused.get("detail").asText());
+    }
+
+    @Test
     void newestComesFirstAndLimitIsKept() {
         signUp("testuser1");
         server.clearCookies();

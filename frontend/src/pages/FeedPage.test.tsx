@@ -44,6 +44,13 @@ vi.mock('../api/admin', () => ({
   fetchAdminActions: vi.fn().mockResolvedValue([]),
   fetchReportedQuizzes: vi.fn().mockResolvedValue([]),
   searchReadings: vi.fn().mockResolvedValue([]),
+  isTwoStepRequired: vi.fn(() => false),
+}));
+
+// The admin page checks two-step verification before loading anything; say it's on.
+vi.mock('../api/mfa', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/mfa')>()),
+  fetchMfaStatus: vi.fn().mockResolvedValue({ enabled: true, recoveryCodesLeft: 10 }),
 }));
 
 vi.mock('../api/history', () => ({

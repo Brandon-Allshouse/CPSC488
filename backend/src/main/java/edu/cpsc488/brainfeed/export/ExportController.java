@@ -1,9 +1,9 @@
 package edu.cpsc488.brainfeed.export;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.admin.AdminController;
 import edu.cpsc488.brainfeed.admin.AdminRepository;
 import edu.cpsc488.brainfeed.admin.AdminRepository.AdminAction;
-import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.User;
 import io.javalin.config.RoutesConfig;
@@ -17,7 +17,6 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -25,7 +24,8 @@ import java.util.function.Supplier;
  * File downloads. For now: GET /api/admin/actions/export, the admin audit log as CSV.
  *
  * <p>The route sits under /api/admin/, so AdminController's before-handler already rejects
- * non-admins. This controller checks again anyway, so moving the route can't open it up.
+ * non-admins and admins without two-step verification. This controller runs the same check
+ * again anyway, so moving the route can't open it up.
  */
 public class ExportController {
 
@@ -35,20 +35,24 @@ public class ExportController {
     static final int EXPORT_LIMIT = 10_000;
 
     private final Supplier<List<AdminAction>> loadActions;
-    private final Function<Context, Optional<User>> currentUser;
+    // AdminController.checkAccess: the signed-in admin, or a 401/403
+    private final Function<Context, User> checkAdmin;
     private final Path tempDirectory;
 
-    /** Wired up in App: exports the newest {@link #EXPORT_LIMIT} actions, built in the system temp folder. */
-    public ExportController(AdminRepository admins, AuthController auth) {
-        this(() -> admins.recentActions(EXPORT_LIMIT), auth::currentUser,
+    /**
+     * Wired up in App: exports the newest {@link #EXPORT_LIMIT} actions, built in the system temp
+     * folder, with the admin page's access rule.
+     */
+    public ExportController(AdminRepository admins, AdminController adminAccess) {
+        this(() -> admins.recentActions(EXPORT_LIMIT), adminAccess::checkAccess,
                 Path.of(System.getProperty("java.io.tmpdir")));
     }
 
-    /** For tests: stand-ins for the database, the session lookup and the temp folder. */
-    ExportController(Supplier<List<AdminAction>> loadActions, Function<Context, Optional<User>> currentUser,
+    /** For tests: stand-ins for the database, the access check and the temp folder. */
+    ExportController(Supplier<List<AdminAction>> loadActions, Function<Context, User> checkAdmin,
                      Path tempDirectory) {
         this.loadActions = loadActions;
-        this.currentUser = currentUser;
+        this.checkAdmin = checkAdmin;
         this.tempDirectory = tempDirectory;
     }
 
@@ -57,21 +61,12 @@ public class ExportController {
         routes.get("/api/admin/actions/export", this::handleAuditLog);
     }
 
-    /** 401 for guests, 403 for non-admins: the same rule as AdminController, checked again here. */
-    private User requireAdmin(Context ctx) {
-        User user = currentUser.apply(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
-        if (!user.admin()) {
-            throw ApiException.forbidden("Admins only.");
-        }
-        return user;
-    }
-
     /**
      * GET /api/admin/actions/export: the newest admin actions as a CSV download named
      * brainfeed-audit-log-YYYY-MM-DD.csv, newest first. The download itself is security-logged.
      */
     void handleAuditLog(Context ctx) {
-        User admin = requireAdmin(ctx);
+        User admin = checkAdmin.apply(ctx);
         List<AdminAction> actions = loadActions.get();
 
         // Build the whole file first, then send it. If writing fails halfway, the admin gets a

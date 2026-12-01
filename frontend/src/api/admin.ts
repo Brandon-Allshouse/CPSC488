@@ -5,6 +5,16 @@ import { ApiError, OFFLINE_MESSAGE, request } from './client';
 import { saveFile } from '@/lib/download';
 import { isArticleUrl } from './readings';
 
+// The 403 message every /api/admin request gets from an admin who hasn't turned on two-step
+// verification. Must match AdminController.TWO_STEP_REQUIRED on the backend word for word, since
+// it's the only way to tell it apart from the plain "Admins only." 403.
+export const TWO_STEP_REQUIRED = 'Turn on two-step verification on the Account page to use the admin tools.';
+
+/** True when an admin request was refused only because the admin's two-step verification is off. */
+export function isTwoStepRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && err.message === TWO_STEP_REQUIRED;
+}
+
 export interface AdminStats {
   users: number;
   bannedUsers: number;

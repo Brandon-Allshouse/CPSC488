@@ -95,8 +95,13 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   note text, filters by videos with or without a note, and downloads all notes as a text file; the
   pencil opens a note (up to 2,000 characters, Ctrl+Enter saves, an unsaved draft asks before
   closing it, switching tabs or leaving the page). The progress rules are in [api.md](api.md#learning-progress).
-- **Admin** (Profile menu, admins only): overview numbers (with a line asking admins to turn on
-  two-step verification), user and video search with bans, banned
+- **Admin** (Profile menu, admins only): needs two-step verification. The page checks it first
+  (`fetchMfaStatus`) and, while it's off, shows only a "Turn on two-step verification" card with a
+  "Go to Account" button and asks the backend for nothing admin-only; the backend refuses every
+  `/api/admin/*` request from such an admin anyway (403 with `TWO_STEP_REQUIRED` in `api/admin.ts`,
+  which must match `AdminController.TWO_STEP_REQUIRED`), and the page swaps to the same card if an
+  admin request gets that answer later (say, two-step was turned off in another tab). With it on:
+  overview numbers, user and video search with bans, banned
   videos, AI-added topics, reported quizzes, Quick reads, recent admin actions with a CSV download,
   and the security log. **Reported quizzes** lists videos by report count with the summary, every
   question with its answer marked, the explanation, the reason counts and what reporters typed;
