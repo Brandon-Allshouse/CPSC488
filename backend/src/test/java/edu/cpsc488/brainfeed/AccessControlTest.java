@@ -73,6 +73,9 @@ class AccessControlTest {
             new String[]{"GET", "/api/me/missed-questions", null},
             new String[]{"POST", "/api/me/missed-questions/video000001/answers", "{\"question\":0,\"choice\":1}"},
             new String[]{"DELETE", "/api/me/account", "{\"password\":\"quiet lemon river walk\"}"},
+            new String[]{"PUT", "/api/me/password",
+                    "{\"currentPassword\":\"quiet lemon river walk\",\"newPassword\":\"brave otter sings loudly\"}"},
+            new String[]{"PUT", "/api/me/username", "{\"username\":\"newname\",\"password\":\"quiet lemon river walk\"}"},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(

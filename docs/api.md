@@ -27,7 +27,7 @@ When you add a route, add it here and, for `/api/me` and `/api/admin`, to `Acces
 | POST   | `/api/auth/logout`   | none                            | `204`, and ends the session                        |
 | GET    | `/api/auth/me`       | none                            | `200 { user }`, or `401` if not logged in          |
 | DELETE | `/api/me/account`    | `{ password }` (login required) | `204`; deletes the account for good, ends all its sessions and clears the cookie |
-| PUT    | `/api/me/password`   | `{ currentPassword, newPassword }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password |
+| PUT    | `/api/me/password`   | `{ currentPassword, newPassword }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password. Wrong passwords share the login limits (`429`) |
 | PUT    | `/api/me/username`   | `{ username, password }` (login required) | `200 { user }` with the new username. `403` wrong password, `409` taken |
 
 `user` is `{ id, email, username, createdAt, admin }`. Other error codes: `400` invalid input, `403`

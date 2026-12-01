@@ -98,14 +98,6 @@ public class SessionRepository {
     }
 
     /**
-     * Ends every session of one user, on every device. Used after a password change, so anyone
-     * who knew the old password (or stole a cookie) is signed out.
-     */
-    public void deleteAllForUser(long userId) {
-        execute("DELETE FROM sessions WHERE user_id = ?", ps -> ps.setLong(1, userId));
-    }
-
-    /**
      * Housekeeping: removes dead sessions so the table doesn't grow forever. Expired sessions are
      * already ignored by findUserId, so this is about table size, not security. Called on each login.
      */

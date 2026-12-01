@@ -502,7 +502,8 @@ routes need an admin. By area:
 
 ### Auth API
 
-Sign up, log in, log out and the current user, under `/api/auth`. See
+Sign up, log in, log out and the current user, under `/api/auth`, plus deleting the account and
+changing its password or username under `/api/me`. See
 [docs/api.md](docs/api.md#auth-api).
 
 ### Feed API

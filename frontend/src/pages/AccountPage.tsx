@@ -20,7 +20,7 @@ interface Props extends PageNavigation {
   onUserUpdated?: (user: User) => void;
 }
 
-/** Account: who you're signed in as, and deleting the account for good. Signed-in users only. */
+/** Account: who you're signed in as, changing the username or password, and deleting the account. Signed-in users only. */
 export default function AccountPage({ onAccountDeleted, onUserUpdated, ...navigation }: Props) {
   const { user, onLogout } = navigation;
   const [password, setPassword] = useState('');

@@ -510,5 +510,5 @@ class AuthApiTest {
         assertEquals(409, taken.statusCode());
         assertTrue(server.json(taken).get("error").asText().contains("already taken"));
         assertEquals("otheruser,testuser", TestDatabase.text("SELECT string_agg(username, ',' ORDER BY username) FROM users"));
-    }    
+    }
 }

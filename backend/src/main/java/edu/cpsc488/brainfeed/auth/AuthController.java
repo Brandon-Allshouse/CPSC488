@@ -13,8 +13,9 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Account and login endpoints: register, login, logout, and "who am I" ({@code /api/auth/me}).
- * The request/response shapes are listed in the README's "Auth API" table.
+ * Account and login endpoints: register, login, logout, "who am I" ({@code /api/auth/me}), and
+ * deleting the account or changing its password or username. Request and response shapes are in
+ * docs/api.md ("Auth API").
  *
  * <p>Other controllers should call {@link #currentUser(Context)} to find the logged-in user, and
  * not read the session cookie themselves.
@@ -50,7 +51,7 @@ public class AuthController {
     }
 
     record ChangeUsernameRequest(String username, String password) {
-    }    
+    }
 
     private final UserRepository users;
     private final SessionRepository sessions;
@@ -213,26 +214,7 @@ public class AuthController {
             throw ApiException.badRequest("Enter your password to delete your account.");
         }
 
-        String ip = ctx.ip();
-        String email = user.email();
-        // 403 rather than 401 for a wrong password, so the page doesn't mistake it for a lost session.
-        if (PasswordPolicy.length(password) > PasswordPolicy.MAX_LENGTH) {
-            loginFailures.recordJunk(ip);
-            SecurityLog.failure("account_delete", ctx, user.id(), "oversized input");
-            throw ApiException.forbidden(WRONG_PASSWORD);
-        }
-        if (!loginFailures.tryStart(ip, email)) {
-            SecurityLog.failure("account_delete", ctx, user.id(), "rate limited");
-            throw ApiException.tooManyRequests("Too many wrong passwords. Please try again in "
-                    + loginFailures.window().toMinutes() + " minutes.");
-        }
-        Optional<UserRepository.Credentials> found = users.findByEmail(email);
-        if (found.isEmpty() || found.get().user().id() != user.id()
-                || !hasher.verify(password, found.get().passwordHash())) {
-            SecurityLog.failure("account_delete", ctx, user.id(), "wrong password");
-            throw ApiException.forbidden(WRONG_PASSWORD);
-        }
-        loginFailures.succeeded(ip, email);
+        requireCurrentPassword(ctx, user, password, "account_delete");
 
         switch (users.delete(user.id())) {
             case LAST_ADMIN -> {
@@ -277,10 +259,9 @@ public class AuthController {
             throw ApiException.badRequest(passwordProblem.get());
         }
 
-        users.updatePassword(user.id(), hasher.hash(newPassword));
-        // Sign out everywhere else (someone may have known the old password), then start a fresh
-        // session here so this browser stays logged in.
-        sessions.deleteAllForUser(user.id());
+        // Ends every session in the same statement (someone may have known the old password), then
+        // starts a fresh one here so this browser stays logged in.
+        users.changePassword(user.id(), hasher.hash(newPassword));
         startSession(ctx, user);
         SecurityLog.success("password_change", ctx, user.id());
         ctx.status(204);
@@ -313,10 +294,10 @@ public class AuthController {
     }
 
     /**
-     * Re-checks the signed-in user's password before an account change. Wrong passwords count
-     * against the same limits as failed logins (like deleting the account), so a stolen session
-     * gives no extra guesses. Wrong passwords are 403, not 401, so the page doesn't think the
-     * session ended.
+     * Re-checks the signed-in user's password before deleting the account or changing the password
+     * or username (re-authentication). Wrong passwords count against the same limits as failed
+     * logins, so a stolen session gives no extra guesses. Wrong passwords are 403, not 401, so the
+     * page doesn't think the session ended.
      */
     private void requireCurrentPassword(Context ctx, User user, String password, String event) {
         if (password.isEmpty()) {
@@ -342,7 +323,7 @@ public class AuthController {
         }
         loginFailures.succeeded(ip, email);
     }
-        
+
     private void handleMe(Context ctx) {
         User user = currentUser(ctx)
                 .orElseThrow(() -> ApiException.unauthorized("Not logged in."));

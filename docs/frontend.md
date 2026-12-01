@@ -92,7 +92,10 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
 - **Admin** (Profile menu, admins only): overview numbers, user and video search with bans, banned
   videos, AI-added topics, recent admin actions with a CSV download, and the security log.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
-  joined, and "Delete account". Deleting needs your password and a ticked "I understand" box; the
+  joined, "Change username", "Change password" and "Delete account". Changing the username or
+  password needs your current password; the new username shows in the header straight away, and a
+  new password signs you out on your other devices but keeps you signed in here
+  (`ChangeUsernameCard.tsx`, `ChangePasswordCard.tsx`). Deleting needs your password and a ticked "I understand" box; the
   button sends one request at a time. After it's done the app goes straight to the login page
   (the backend has already ended every session, so there's no logout call). A wrong password shows
   the backend's message and keeps you signed in. Built in `AccountPage.tsx`.
