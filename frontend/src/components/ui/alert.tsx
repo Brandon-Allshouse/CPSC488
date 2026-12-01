@@ -17,6 +17,7 @@ const alertVariants = cva('relative flex w-full items-start gap-3 rounded-lg bor
   },
 });
 
+/** A boxed message; pick `variant` for errors (destructive) or successes. */
 function Alert({ className, variant, ...props }: ComponentProps<'div'> & VariantProps<typeof alertVariants>) {
   return <div data-slot="alert" className={cn(alertVariants({ variant }), className)} {...props} />;
 }

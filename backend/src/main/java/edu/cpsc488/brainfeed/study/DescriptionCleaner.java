@@ -81,6 +81,7 @@ final class DescriptionCleaner {
             "lesson", "video", "tutorial", "learn", "learning", "made", "simple", "easy", "basics", "basic",
             "guide", "full", "best", "top", "new", "finally", "really", "every", "everything", "need", "know");
 
+    /** Static helpers only. */
     private DescriptionCleaner() {
     }
 
@@ -120,6 +121,7 @@ final class DescriptionCleaner {
         return kept;
     }
 
+    /** Step 1 for one line: links, hashtags, @handles, timestamps, emoji and leading bullets removed. */
     static String cleanLine(String line) {
         String cleaned = LINKS.matcher(line).replaceAll(" ");
         cleaned = HASHTAGS.matcher(cleaned).replaceAll(" ");
@@ -134,6 +136,7 @@ final class DescriptionCleaner {
         return cleaned.replaceAll("[\\s:\\-–—|]+$", "").strip();
     }
 
+    /** Step 2: promotion, a short social line, a footer heading, or a line that's mostly not letters. */
     static boolean isJunk(String line) {
         String lower = line.toLowerCase(Locale.ROOT);
         if (PROMOTION.stream().anyMatch(lower::contains)) {
@@ -157,6 +160,7 @@ final class DescriptionCleaner {
         return ".!?:;".indexOf(last) >= 0 ? line : line + ".";
     }
 
+    /** The lines split into sentences, so step 3 can keep or drop each one. */
     private static List<String> sentences(List<String> lines) {
         List<String> sentences = new ArrayList<>();
         for (String line : lines) {
@@ -207,6 +211,7 @@ final class DescriptionCleaner {
         return String.join(" ", kept);
     }
 
+    /** Whether any word in the sentence matches a title or topic keyword once stemmed. */
     private static boolean sharesKeyword(String sentence, Set<String> keywords) {
         return words(sentence).stream().anyMatch(word -> keywords.contains(stem(word)));
     }
@@ -242,6 +247,7 @@ final class DescriptionCleaner {
         return keywords;
     }
 
+    /** Lower-case words, split on anything that isn't a letter or digit. */
     private static List<String> words(String text) {
         String letters = NOT_LETTERS.matcher(text.toLowerCase(Locale.ROOT)).replaceAll(" ").strip();
         return letters.isEmpty() ? List.of() : List.of(letters.split(" "));

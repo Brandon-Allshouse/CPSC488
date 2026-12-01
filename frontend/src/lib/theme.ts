@@ -22,6 +22,7 @@ export function applyTheme(theme: Theme) {
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(getStoredTheme);
 
+  // Flips the theme, saves the choice and repaints the page.
   function toggleTheme() {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
     applyTheme(next);

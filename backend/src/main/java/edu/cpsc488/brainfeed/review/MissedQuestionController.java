@@ -55,29 +55,35 @@ public class MissedQuestionController {
     private final RequestLimit listLimit = RequestLimit.perIp("missed_questions_reads_rate_limited",
             FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
+    /** Wired up in App; the user comes from the session cookie. */
     public MissedQuestionController(MissedQuestionRepository repository, AuthController auth) {
         this(repository, auth::currentUser);
     }
 
+    /** Lets tests stand in for the session lookup. */
     MissedQuestionController(MissedQuestionRepository repository, Function<Context, Optional<User>> currentUser) {
         this.repository = repository;
         this.currentUser = currentUser;
     }
 
+    /** Adds the list and retry routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/me/missed-questions", this::handleList);
         routes.post("/api/me/missed-questions/{youtubeId}/answers", this::handleRetry);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return currentUser.apply(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
 
+    /** GET /api/me/missed-questions: the user's uncleared misses grouped by topic, without answers. */
     private void handleList(Context ctx) {
         listLimit.checkIp(ctx);
         ctx.json(repository.list(requireUser(ctx).id()));
     }
 
+    /** POST /api/me/missed-questions/{youtubeId}/answers: checks a retry; a correct one clears it. */
     private void handleRetry(Context ctx) {
         User user = requireUser(ctx);
         limit(ctx, user);
@@ -113,6 +119,7 @@ public class MissedQuestionController {
         }
     }
 
+    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400. */
     static String youtubeId(String value) {
         if (value == null || !YOUTUBE_ID.matcher(value).matches()) {
             throw ApiException.badRequest("Invalid video id.");

@@ -58,6 +58,7 @@ public class TopicReviewer {
         this(repository, llm, executor, TopicFinder.LIMITS);
     }
 
+    /** Tests pass small limits. */
     TopicReviewer(AiTopicRepository repository, Llm llm, Executor executor, AiTopicRepository.Limits limits) {
         this.repository = repository;
         this.llm = llm;
@@ -178,6 +179,7 @@ public class TopicReviewer {
         return false;
     }
 
+    /** Removes and blocks the topic, and writes a security log line if it was still there. */
     private void remove(AiTopicRepository.Pending topic, String reason) {
         if (repository.removeFlagged(topic.id(), reason)) {
             security.warn("event=topic_flagged outcome=removed user={} detail=\"topic={}\"",

@@ -28,10 +28,12 @@ public class StudyRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public StudyRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
 
+    /** The saved summary and quiz, answers included. Empty if none has been written yet. */
     Optional<StudyMaterial> find(String youtubeId) {
         String sql = "SELECT summary, questions, source FROM video_study WHERE youtube_id = ?";
         try (Connection conn = dataSource.getConnection();

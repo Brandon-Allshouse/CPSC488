@@ -76,6 +76,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     private final Clock clock;
     private volatile Instant pausedUntil = Instant.MIN;
 
+    /** Tests pass a fake runner and clock, so yt-dlp never really runs. */
     TranscriptFetcher(Path binary, ProcessRunner runner, Clock clock) {
         this.binary = binary;
         this.runner = runner;
@@ -123,6 +124,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         }
     }
 
+    /** Both yt-dlp steps in the temp folder dir, then the caption file read and cleaned. */
     private Optional<String> fetch(String youtubeId, Path dir) throws IOException, InterruptedException {
         ProcessRunner.Result listed = runner.run(listCommand(youtubeId), dir, TIMEOUT, MAX_OUTPUT_BYTES);
         if (!listed.ok()) {
@@ -189,6 +191,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         return english(info.path("automatic_captions"), true).map(language -> new Track(language, true));
     }
 
+    /** The best usable English track here; automatic ones only if they're the original speech or "en". */
     private static Optional<String> english(JsonNode tracks, boolean automatic) {
         List<String> found = new ArrayList<>();
         for (Iterator<Map.Entry<String, JsonNode>> it = tracks.fields(); it.hasNext(); ) {
@@ -207,6 +210,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         return found.stream().findFirst();
     }
 
+    /** Whether the track is offered as json3, the only format we parse. */
     private static boolean hasJson3(JsonNode formats) {
         for (JsonNode format : formats) {
             if ("json3".equals(format.path("ext").asText())) {
@@ -216,6 +220,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         return false;
     }
 
+    /** Whether the track is YouTube's machine translation (its URL has tlang=). */
     private static boolean isTranslation(JsonNode formats) {
         for (JsonNode format : formats) {
             if (format.path("url").asText("").contains("tlang=")) {
@@ -250,6 +255,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         return stderr.contains("HTTP Error 429") || stderr.contains("Sign in to confirm");
     }
 
+    /** The file parsed as JSON, or empty if it's missing, too big or not JSON. */
     private static Optional<JsonNode> readJson(Path file, long maxBytes) throws IOException {
         Optional<String> text = readText(file, maxBytes);
         if (text.isEmpty()) {

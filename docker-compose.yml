@@ -102,6 +102,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # The backend stops if it can't reach the database when it starts (it has to bring the schema
+    # up to date first). Docker starts it again, waiting a little longer each time, so it comes
+    # back by itself once the database does. While it runs, a database outage only turns requests
+    # into a 503 and the connection pool reconnects afterwards; nothing needs restarting.
+    restart: unless-stopped
     ports:
       # Only needed to call the API directly (e.g. curl); the frontend reaches it inside Docker.
       - "127.0.0.1:7070:7070"

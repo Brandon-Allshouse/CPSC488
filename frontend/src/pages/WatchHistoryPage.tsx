@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, CircleAlert, History, Loader2, Play, Star, Trash2, Users, X } from 'lucide-react';
 import { countWatchedToday, formatCapped, groupByDay, topCreators } from '@/lib/activity';
 import StatTile from '@/components/StatTile';
@@ -45,7 +45,11 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
   // False until the history arrives, so a failed load isn't mistaken for an empty history.
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
+  // True while a remove or clear is being sent.
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
 
+  // A 401 means the session is gone, so back to login; anything else is shown above the list.
   function handleError(err: unknown, fallback: string) {
     if (err instanceof ApiError && err.status === 401) {
       onLogout();
@@ -54,6 +58,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
     }
   }
 
+  // Loads the history, and again when "Try again" bumps `retry`. `cancelled` drops a late answer.
   useEffect(() => {
     if (!user) {
       setLoading(false);
@@ -81,25 +86,38 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
     };
   }, [user, retry]);
 
-  async function removeVideo(youtubeId: string) {
+  // Runs one remove or clear at a time; the buttons are off while it's sending. The ref catches a
+  // double click that lands before they re-render disabled.
+  async function runChange(change: () => Promise<void>, fallback: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
     setError(null);
     try {
-      await removeFromWatchHistory(youtubeId);
-      setVideos((current) => current.filter((video) => video.youtubeId !== youtubeId));
+      await change();
     } catch (err) {
-      handleError(err, 'Could not remove that video.');
+      handleError(err, fallback);
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
   }
 
-  async function clearAll() {
-    setError(null);
-    try {
+  // Takes one video out of the history, on the server and then on screen.
+  function removeVideo(youtubeId: string) {
+    return runChange(async () => {
+      await removeFromWatchHistory(youtubeId);
+      setVideos((current) => current.filter((video) => video.youtubeId !== youtubeId));
+    }, 'Could not remove that video.');
+  }
+
+  // Deletes the whole history after "Yes, clear".
+  function clearAll() {
+    return runChange(async () => {
       await clearWatchHistory();
       setVideos([]);
       setConfirmingClear(false);
-    } catch (err) {
-      handleError(err, 'Could not clear your watch history.');
-    }
+    }, 'Could not clear your watch history.');
   }
 
   const clearActions =
@@ -107,10 +125,10 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
       confirmingClear ? (
         <div className="flex animate-fade-in-up items-center gap-2">
           <span className="text-sm text-muted-foreground">Clear all?</span>
-          <Button size="sm" variant="destructive" onClick={() => void clearAll()}>
-            Yes, clear
+          <Button size="sm" variant="destructive" disabled={busy} onClick={() => void clearAll()}>
+            {busy ? 'Clearing…' : 'Yes, clear'}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirmingClear(false)}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmingClear(false)}>
             Cancel
           </Button>
         </div>
@@ -122,6 +140,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
       )
     ) : null;
 
+  // The list card's contents: a sign-in note, loading, a retry, an empty state or the grouped list.
   function renderContent() {
     if (!user) {
       return <p className="py-10 text-center text-sm text-muted-foreground">Sign in to keep a watch history.</p>;
@@ -176,6 +195,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
     );
   }
 
+  // One history row: thumbnail, title (opens it in the feed), channel, when, and a remove button.
   function renderVideo(video: WatchedVideo) {
     return (
       <li key={video.youtubeId} className="flex items-center gap-4 px-4 py-3 transition-colors duration-150 hover:bg-muted/40">
@@ -205,6 +225,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
           size="icon"
           aria-label={`Remove ${video.title} from your history`}
           title="Remove from history"
+          disabled={busy}
           onClick={() => void removeVideo(video.youtubeId)}
         >
           <X aria-hidden="true" />

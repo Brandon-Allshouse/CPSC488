@@ -23,6 +23,7 @@ public final class RequestLimit {
     // null when the group is only counted per IP
     private final LoginRateLimiter perUser;
 
+    /** Use {@link #perIp} or {@link #perIpAndUser}. A {@code userPerMinute} of 0 means no account limit. */
     private RequestLimit(String event, String message, int ipPerMinute, int userPerMinute) {
         this.event = event;
         this.message = message;
@@ -65,6 +66,7 @@ public final class RequestLimit {
         }
     }
 
+    /** Logs the refusal as a security event (no user for per-IP refusals) and throws the 429. */
     private void refuse(Context ctx, Long userId) {
         SecurityLog.failure(event, ctx, userId, "too many requests");
         throw ApiException.tooManyRequests(message);

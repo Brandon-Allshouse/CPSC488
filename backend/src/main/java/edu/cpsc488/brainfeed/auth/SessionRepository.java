@@ -109,9 +109,11 @@ public class SessionRepository {
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */
     private interface Binder {
+        /** Sets the parameters on {@code ps}. */
         void bind(PreparedStatement ps) throws SQLException;
     }
 
+    /** Runs one INSERT or DELETE on its own connection. */
     private void execute(String sql, Binder binder) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -133,6 +135,7 @@ public class SessionRepository {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /** Hex SHA-256 of a raw token: the only form tokens are stored or looked up in. */
     static String hash(String token) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")

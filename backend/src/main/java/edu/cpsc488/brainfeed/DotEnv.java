@@ -23,9 +23,11 @@ import java.util.Map;
  */
 final class DotEnv {
 
+    /** Static helpers only. */
     private DotEnv() {
     }
 
+    /** Reads ./.env, or ../.env if that's missing. No file at all is fine: it returns an empty map. */
     static Map<String, String> load() {
         for (Path candidate : List.of(Path.of(".env"), Path.of("..", ".env"))) {
             if (Files.isRegularFile(candidate)) {
@@ -35,6 +37,7 @@ final class DotEnv {
         return Map.of();
     }
 
+    /** Parses one .env file into key/value pairs (see the class comment for the supported syntax). */
     static Map<String, String> parse(Path file) {
         Map<String, String> values = new HashMap<>();
         try {

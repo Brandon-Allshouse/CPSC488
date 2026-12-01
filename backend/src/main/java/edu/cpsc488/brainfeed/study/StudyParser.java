@@ -53,6 +53,7 @@ final class StudyParser {
     // two options different, or make an answer not match its option.
     private static final Pattern OPTION_TRIM = Pattern.compile("^[\"']+|[\"'.!?,;:]+$");
 
+    /** Static helpers only. */
     private StudyParser() {
     }
 
@@ -89,6 +90,7 @@ final class StudyParser {
         return questions.isEmpty() ? Optional.empty() : Optional.of(new StudyMaterial(summary, List.copyOf(questions)));
     }
 
+    /** One question, or empty if any field is bad, two options match, or the answer isn't one of them. */
     private static Optional<StudyMaterial.Question> question(JsonNode item) {
         String question = text(item.get("question"), MAX_QUESTION);
         String explanation = withoutSourceLead(text(item.get("explanation"), MAX_EXPLANATION));
@@ -182,6 +184,7 @@ final class StudyParser {
         return rest.substring(0, 1).toUpperCase(Locale.ROOT) + rest.substring(1);
     }
 
+    /** The form options are compared in: lower case, without wrapping quotes or a trailing mark. */
     static String optionKey(String option) {
         return OPTION_TRIM.matcher(option.toLowerCase(Locale.ROOT)).replaceAll("").strip();
     }
@@ -205,6 +208,7 @@ final class StudyParser {
     static final int ECHO_WORDS = 6;
     private static final Set<String> INSTRUCTION_RUNS = runs(StudyPrompt.SYSTEM);
 
+    /** Every run of ECHO_WORDS words in the text, for the echo check. */
     private static Set<String> runs(String text) {
         String[] words = words(text);
         Set<String> runs = new HashSet<>();
@@ -214,11 +218,13 @@ final class StudyParser {
         return runs;
     }
 
+    /** Lower-case ASCII words; anything else splits them. */
     private static String[] words(String text) {
         String letters = text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").strip();
         return letters.isEmpty() ? new String[0] : letters.split(" ");
     }
 
+    /** Drops a leading thinking block; see {@link UntrustedText#stripThinking}. */
     static String stripThinking(String text) {
         return UntrustedText.stripThinking(text);
     }

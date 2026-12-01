@@ -63,6 +63,10 @@ public final class PasswordPolicy {
         return Optional.empty();
     }
 
+    /**
+     * Whether the lowercased password contains {@code word}, ignoring case. Words under 3 characters
+     * are skipped, since they'd turn down too many good passwords.
+     */
     private static boolean containsWord(String haystack, String word) {
         return word != null && word.length() >= 3 && haystack.contains(word.toLowerCase(Locale.ROOT));
     }

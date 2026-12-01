@@ -31,9 +31,11 @@ final class Totp {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
 
+    /** Static helpers only. */
     private Totp() {
     }
 
+    /** A new random 160-bit secret from a secure generator. */
     static byte[] newSecret() {
         byte[] secret = new byte[SECRET_BYTES];
         RANDOM.nextBytes(secret);

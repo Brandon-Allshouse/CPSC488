@@ -21,6 +21,7 @@ interface Props {
   onLogout: () => void;
 }
 
+/** One row in the Profile menu: an icon and a label that runs `onSelect`. */
 function MenuItem({ icon, onSelect, children, className }: {
   icon: ReactNode;
   onSelect: () => void;
@@ -59,10 +60,13 @@ export default function FeedHeader({
 }: Props) {
   const menuRef = useRef<HTMLDetailsElement>(null);
 
+  // <details> is open while it has the open attribute, so removing it closes the menu.
   function closeMenu() {
     menuRef.current?.removeAttribute('open');
   }
 
+  // Listens on the whole document so Escape or a click anywhere outside closes the menu. Escape
+  // also puts focus back on the Profile button, so keyboard users don't lose their place.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape' && menuRef.current?.open) {

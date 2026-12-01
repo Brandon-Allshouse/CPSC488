@@ -25,6 +25,7 @@ public class AiTopicRepository {
     record Limits(int perUserPerDay, int perDay, int maxSubjects, int maxTopics) {
     }
 
+    /** How {@link AiTopicRepository#add} went. */
     enum Outcome {
         /** the topic was added */
         ADDED,
@@ -32,8 +33,11 @@ public class AiTopicRepository {
         EXISTS,
         /** an admin or the review removed a topic with this name */
         BANNED,
+        /** the user already added their new topics for the day */
         USER_LIMIT,
+        /** everyone together already added the day's new topics */
         DAILY_LIMIT,
+        /** the catalog holds as many topics as it may */
         CATALOG_FULL,
         /** there's no subject to put it under (the Explore subject is missing) */
         NO_SUBJECT
@@ -41,6 +45,7 @@ public class AiTopicRepository {
 
     /** What happened, the topic the user should now have, and how it matched (null when added). */
     record Result(Outcome outcome, Topic topic, TopicMatcher.Kind kind) {
+        /** A result with no topic, for the outcomes that add nothing. */
         static Result of(Outcome outcome) {
             return new Result(outcome, null, null);
         }
@@ -55,6 +60,7 @@ public class AiTopicRepository {
 
     /** What the review decided for a topic that's allowed to stay. subSubject may be null. */
     record Placement(String subject, String subSubject, String searchQuery) {
+        /** No sub-subject. */
         Placement(String subject, String searchQuery) {
             this(subject, null, searchQuery);
         }
@@ -88,6 +94,7 @@ public class AiTopicRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public AiTopicRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -118,6 +125,7 @@ public class AiTopicRepository {
     Result add(long userId, String name, String query, Function<List<Topic>, Optional<TopicMatcher.Match>> match,
                Function<List<Topic>, Optional<Topic>> subjectFor, Limits limits) {
         return Database.inTransaction(dataSource, conn -> {
+            // Taken first, so adds and placements run one at a time (see CREATE_LOCK).
             try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
                 lock.setLong(1, CREATE_LOCK);
                 lock.execute();
@@ -241,6 +249,7 @@ public class AiTopicRepository {
      */
     boolean place(int topicId, Placement placement, Limits limits) {
         return Database.inTransaction(dataSource, conn -> {
+            // Taken first, so adds and placements run one at a time (see CREATE_LOCK).
             try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
                 lock.setLong(1, CREATE_LOCK);
                 lock.execute();
@@ -285,6 +294,7 @@ public class AiTopicRepository {
         static final Move STAY = new Move(true, null);
     }
 
+    /** Turns the review's target into a move, after checking bans and the subject and topic limits. */
     private static Move newParent(Connection conn, Pending topic, Placement placement, Limits limits) throws SQLException {
         if (banned(conn, placement.subject())) {
             return Move.STAY;
@@ -352,12 +362,14 @@ public class AiTopicRepository {
         return !topic.ai() && parent != null && parent.parentId() == null;
     }
 
+    /** The catalog keyed by topic id, for parent lookups. */
     static Map<Integer, Topic> byId(List<Topic> catalog) {
         Map<Integer, Topic> byId = new HashMap<>();
         catalog.forEach(t -> byId.put(t.id(), t));
         return byId;
     }
 
+    /** One row selected with PENDING_COLUMNS. */
     private static Pending pendingFrom(ResultSet rs) throws SQLException {
         return new Pending(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
                 rs.getObject("created_by", Long.class), rs.getBoolean("first_review"));
@@ -420,6 +432,7 @@ public class AiTopicRepository {
         }
     }
 
+    /** Every topic, subjects first, read on this connection (so inside the lock when one is held). */
     private static List<Topic> catalog(Connection conn) throws SQLException {
         String sql = "SELECT id, name, parent_id, source FROM topics ORDER BY parent_id IS NOT NULL, id";
         List<Topic> topics = new ArrayList<>();
@@ -432,6 +445,7 @@ public class AiTopicRepository {
         return topics;
     }
 
+    /** Inserts an AI topic. A new subject (null parent) counts as reviewed; a typed one waits for review. */
     private static Topic insert(Connection conn, Integer parentId, String name, String query, Long userId)
             throws SQLException {
         String sql = """
@@ -455,6 +469,7 @@ public class AiTopicRepository {
         }
     }
 
+    /** Whether any topic sits under this one. */
     private static boolean hasChildren(Connection conn, int topicId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM topics WHERE parent_id = ? LIMIT 1")) {
             ps.setInt(1, topicId);
@@ -464,10 +479,12 @@ public class AiTopicRepository {
         }
     }
 
+    /** How many subjects (top-level topics) there are. */
     private static int subjectCount(Connection conn) throws SQLException {
         return count(conn, "SELECT count(*) FROM topics WHERE parent_id IS NULL", null);
     }
 
+    /** {@link #isBanned} on an open connection. */
     private static boolean banned(Connection conn, String name) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM banned_topic_names WHERE name_lower = ANY (?)")) {
             ps.setArray(1, conn.createArrayOf("text", TopicNames.banKeys(name).toArray()));
@@ -477,6 +494,7 @@ public class AiTopicRepository {
         }
     }
 
+    /** Whether the user already follows this topic. */
     boolean isFollowing(long userId, int topicId) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(
@@ -491,6 +509,7 @@ public class AiTopicRepository {
         }
     }
 
+    /** Runs a count query, binding userId as its only parameter when it isn't null. */
     private static int count(Connection conn, String sql, Long userId) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             if (userId != null) {
@@ -503,10 +522,12 @@ public class AiTopicRepository {
         }
     }
 
+    /** The first max characters, so a long name fits admin_actions.target. */
     private static String cut(String text, int max) {
         return text.length() <= max ? text : text.substring(0, max);
     }
 
+    /** One topics row; ai is true when source is 'ai'. */
     private static Topic map(ResultSet rs) throws SQLException {
         return new Topic(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
                 "ai".equals(rs.getString("source")));

@@ -34,6 +34,7 @@ public class AdminController {
 
     private static final String ADMIN_ATTRIBUTE = "brainfeed.admin";
 
+    /** JSON body of the admin endpoints that take a { reason }. Unknown fields are refused (see App). */
     record BanRequest(String reason) {
     }
 
@@ -42,10 +43,12 @@ public class AdminController {
     // The security log file (logins, failed logins, bans...); null when there isn't one, e.g. in tests.
     private final SecurityLogFile securityLog;
 
+    /** Without a security log file, so GET /api/admin/security-log returns no events (used in tests). */
     public AdminController(AdminRepository admins, AuthController auth) {
         this(admins, auth, null);
     }
 
+    /** Wired up in App, with the same security log file SecurityLog writes to. */
     public AdminController(AdminRepository admins, AuthController auth, SecurityLogFile securityLog) {
         this.admins = admins;
         this.auth = auth;
@@ -107,17 +110,22 @@ public class AdminController {
         return user;
     }
 
+    /** GET /api/admin/stats: user, admin and video counts for the admin overview. */
     private void handleStats(Context ctx) {
         admin(ctx);
         ctx.json(admins.stats());
     }
 
-    /** GET /api/admin/users?q=name — matches username or email; no q lists the newest users. */
+    /** GET /api/admin/users?q=text — matches username, email or IP address; no q lists the newest users. */
     private void handleSearchUsers(Context ctx) {
         admin(ctx);
         ctx.json(Map.of("users", admins.searchUsers(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
     }
 
+    /**
+     * PUT /api/admin/users/{id}/ban with { reason }: bans the user and logs them out everywhere.
+     * 400 for yourself or another admin (see {@link #checkCanBan}).
+     */
     private void handleBanUser(Context ctx) {
         User admin = admin(ctx);
         long userId = parseUserId(ctx.pathParam("id"));
@@ -132,6 +140,7 @@ public class AdminController {
         ctx.status(204);
     }
 
+    /** DELETE /api/admin/users/{id}/ban: lifts a ban. 404 if they weren't banned. */
     private void handleUnbanUser(Context ctx) {
         User admin = admin(ctx);
         long userId = parseUserId(ctx.pathParam("id"));
@@ -148,11 +157,16 @@ public class AdminController {
         ctx.json(Map.of("videos", admins.searchVideos(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
     }
 
+    /** GET /api/admin/banned-videos: the newest video bans, with who banned each and why. */
     private void handleBannedVideos(Context ctx) {
         admin(ctx);
         ctx.json(Map.of("videos", admins.bannedVideos(LIST_LIMIT)));
     }
 
+    /**
+     * PUT /api/admin/banned-videos/{youtubeId} with { reason }: removes the video from the feed for
+     * good. Works for ids we haven't fetched yet, so a bad video can be blocked before it shows up.
+     */
     private void handleBanVideo(Context ctx) {
         User admin = admin(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
@@ -162,6 +176,7 @@ public class AdminController {
         ctx.status(204);
     }
 
+    /** DELETE /api/admin/banned-videos/{youtubeId}: lifts the ban; the video returns on its next refresh. */
     private void handleUnbanVideo(Context ctx) {
         User admin = admin(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
@@ -172,6 +187,7 @@ public class AdminController {
         ctx.status(204);
     }
 
+    /** GET /api/admin/topics: the newest AI-added topics, with who added them and how many picked them. */
     private void handleAiTopics(Context ctx) {
         admin(ctx);
         ctx.json(Map.of("topics", admins.aiTopics(LIST_LIMIT)));
@@ -255,6 +271,7 @@ public class AdminController {
         ctx.status(204);
     }
 
+    /** DELETE /api/admin/readings/{topicId}/hidden: shows the Quick read again. 404 if it wasn't hidden. */
     private void handleUnhideReading(Context ctx) {
         User admin = admin(ctx);
         int topicId = parseTopicId(ctx.pathParam("topicId"));
@@ -265,6 +282,7 @@ public class AdminController {
         ctx.status(204);
     }
 
+    /** GET /api/admin/actions: the most recent admin actions, with the admin's IP. */
     private void handleActions(Context ctx) {
         admin(ctx);
         ctx.json(Map.of("actions", admins.recentActions(SEARCH_LIMIT)));
@@ -327,6 +345,7 @@ public class AdminController {
         return Character.isISOControl(c) || c == ' ' || c == ' ';
     }
 
+    /** A topic id from the URL: a positive whole number, or a 400. */
     static int parseTopicId(String id) {
         try {
             int value = Integer.parseInt(id);
@@ -339,6 +358,7 @@ public class AdminController {
         throw ApiException.badRequest("Invalid topic id.");
     }
 
+    /** A user id from the URL: a positive whole number, or a 400. */
     static long parseUserId(String id) {
         try {
             long value = Long.parseLong(id);

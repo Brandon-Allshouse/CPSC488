@@ -30,11 +30,13 @@ public class TopicFinderController {
     private final FeedController.MissingVideoFetcher videos;
     private final Function<Context, Optional<User>> currentUser;
 
+    /** Wired up in App. videos starts the YouTube search for a topic right after it's added. */
     public TopicFinderController(TopicFinder finder, TopicReviewer reviewer,
                                  FeedController.MissingVideoFetcher videos, AuthController auth) {
         this(finder, reviewer, videos, auth::currentUser);
     }
 
+    /** Lets tests stand in for the session lookup. */
     TopicFinderController(TopicFinder finder, TopicReviewer reviewer, FeedController.MissingVideoFetcher videos,
                           Function<Context, Optional<User>> currentUser) {
         this.finder = finder;
@@ -48,6 +50,7 @@ public class TopicFinderController {
         routes.post("/api/me/topics", this::handleAdd);
     }
 
+    /** POST /api/me/topics: finds or adds the topic and follows it. 201 if just added, else 200. */
     private void handleAdd(Context ctx) {
         User user = currentUser.apply(ctx)
                 .orElseThrow(() -> ApiException.unauthorized("Log in to add topics."));

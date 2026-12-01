@@ -34,6 +34,7 @@ public class IpRetention implements Runnable {
     /** How many IPs one run cleared, per column. */
     public record Cleared(int signupIps, int lastLoginIps, int adminActionIps) {
 
+        /** All IPs cleared in the run, for the log line. */
         int total() {
             return signupIps + lastLoginIps + adminActionIps;
         }
@@ -42,6 +43,7 @@ public class IpRetention implements Runnable {
     private final DataSource dataSource;
     private final Clock clock;
 
+    /** Uses the real UTC clock. */
     public IpRetention(DataSource dataSource) {
         this(dataSource, Clock.systemUTC());
     }
@@ -52,6 +54,7 @@ public class IpRetention implements Runnable {
         this.clock = clock;
     }
 
+    /** The scheduled run: clears old IPs and logs how many. Never throws. */
     @Override
     public void run() {
         // Catch everything: a scheduled task that throws is quietly never run again, and a missed
@@ -82,6 +85,7 @@ public class IpRetention implements Runnable {
                 update(conn, "UPDATE admin_actions SET ip = NULL WHERE ip IS NOT NULL AND created_at < ?", cutoff)));
     }
 
+    /** Runs one UPDATE with the cutoff as its only parameter and returns how many rows changed. */
     private static int update(Connection conn, String sql, OffsetDateTime cutoff) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setObject(1, cutoff);

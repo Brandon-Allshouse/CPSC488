@@ -50,10 +50,12 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
     private final Set<Integer> queued = ConcurrentHashMap.newKeySet();
     private volatile Instant pausedUntil = Instant.MIN;
 
+    /** Wired up in App; {@code executor} is the single feed-refresher thread (see the field). */
     public FeedRefresher(TopicRepository topics, VideoRepository videos, YouTubeClient youtube, Executor executor) {
         this(topics, videos, youtube, executor, Clock.systemUTC());
     }
 
+    /** For tests, with a clock they control (for the pause after errors). */
     FeedRefresher(TopicRepository topics, VideoRepository videos, YouTubeClient youtube, Executor executor, Clock clock) {
         this.topics = topics;
         this.videos = videos;
@@ -92,6 +94,8 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
         }
         boolean alreadyQueued = false;
         List<TopicRepository.SearchTopic> batch = new ArrayList<>();
+        // Topics already queued by an earlier request still count as "being fetched", but aren't queued
+        // again. queued.add guards against another request queueing the same topic at the same moment.
         for (TopicRepository.SearchTopic topic : missing) {
             if (queued.contains(topic.id())) {
                 alreadyQueued = true;
@@ -112,6 +116,10 @@ public class FeedRefresher implements Runnable, FeedController.MissingVideoFetch
         return alreadyQueued || !batch.isEmpty();
     }
 
+    /**
+     * Runs on the worker thread: searches the batch's topics that still have never been searched,
+     * within what's left of the daily budget, then takes them off the queue either way.
+     */
     private void fetchBatch(List<TopicRepository.SearchTopic> batch) {
         try {
             // The hourly run may have searched some of these while they waited in line.

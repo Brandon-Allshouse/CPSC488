@@ -31,6 +31,8 @@ interface Props extends PageNavigation {
   playlists: Playlist[] | null;
   /** Set if the playlists couldn't be loaded, so the Saved tab shows it instead of loading forever. */
   playlistsError?: string | null;
+  /** Loads the playlists again after playlistsError. */
+  onRetryPlaylists?: () => void;
   onCreatePlaylist: (name: string) => Promise<void>;
   onDeletePlaylist: (playlistId: number) => Promise<void>;
   onRemoveFromPlaylist: (playlistId: number, youtubeId: string) => Promise<void>;
@@ -43,6 +45,7 @@ export default function YourVideosPage({
   onRemoveNotebookVideo,
   playlists,
   playlistsError = null,
+  onRetryPlaylists,
   onCreatePlaylist,
   onDeletePlaylist,
   onRemoveFromPlaylist,
@@ -64,7 +67,11 @@ export default function YourVideosPage({
   const [notebookBusy, setNotebookBusy] = useState(false);
   const notebookPending = useRef(false);
   const [notebookDirty, setNotebookDirty] = useState(false);
+  // Bumped by the "Try again" buttons after a failed load, which runs that load again.
+  const [notebookTries, setNotebookTries] = useState(0);
+  const [feedbackTries, setFeedbackTries] = useState(0);
 
+  // Loads the Study notebook's videos. `cancelled` drops a late answer if the page closes first.
   useEffect(() => {
     let cancelled = false;
     setNotebookVideos(null);
@@ -87,8 +94,9 @@ export default function YourVideosPage({
         else setNotebookLoadError(err instanceof Error ? err.message : 'Could not load your study collection.');
       });
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, notebookTries]);
 
+  // Switches to the Saved tab and scrolls to the Study notebook.
   function scrollToNotebook() {
     setTab('saved');
     // After React shows the Saved tab. Focus moves too, so keyboard and screen reader users land there.
@@ -105,6 +113,7 @@ export default function YourVideosPage({
     if (focusNotebook && notebookSettled) scrollToNotebook();
   }, [focusNotebook, notebookSettled]);
 
+  // Takes a video out of the notebook (through FeedPage, so the feed's bookmark updates too).
   async function removeNotebookEntry(youtubeId: string) {
     if (notebookPending.current) return;
     notebookPending.current = true;
@@ -122,6 +131,7 @@ export default function YourVideosPage({
     }
   }
 
+  // Loads the liked and disliked lists. `cancelled` drops a late answer if the page closes first.
   useEffect(() => {
     if (!user) {
       setLoading(false);
@@ -130,6 +140,7 @@ export default function YourVideosPage({
 
     let cancelled = false;
     setLoading(true);
+    setError(null);
     fetchMyVideoFeedback()
       .then((saved) => {
         if (!cancelled) {
@@ -152,7 +163,7 @@ export default function YourVideosPage({
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, feedbackTries]);
 
   // Runs a playlist change and shows its error (e.g. "name already used") on the Saved tab.
   // One at a time: the ref catches a double click that lands before the buttons re-render disabled.
@@ -171,6 +182,7 @@ export default function YourVideosPage({
     }
   }
 
+  // Makes a new, empty playlist from the name box.
   function handleCreate(e: FormEvent) {
     e.preventDefault();
     const name = newName.trim();
@@ -181,6 +193,7 @@ export default function YourVideosPage({
     });
   }
 
+  // A table of videos. Titles open the video in the feed; `action` adds a button per row.
   function renderVideos(videos: SavedVideo[], emptyMessage: string, action?: (video: SavedVideo) => ReactNode) {
     return (
       <Table className="your-videos-table">
@@ -226,10 +239,12 @@ export default function YourVideosPage({
     );
   }
 
+  // What guests see in place of a list.
   function signInMessage(what: string) {
     return <p className="py-6 text-center text-sm text-muted-foreground">Sign in to see your {what}.</p>;
   }
 
+  // A spinner with a line of text, while a list loads.
   function loadingMessage(text: string) {
     return (
       <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
@@ -239,15 +254,22 @@ export default function YourVideosPage({
     );
   }
 
-  function errorAlert(message: string) {
+  // A red alert with the error's message, and a "Try again" button when a failed load can be retried.
+  function errorAlert(message: string, onRetry?: () => void) {
     return (
       <Alert variant="destructive" role="alert">
         <CircleAlert aria-hidden="true" />
-        {message}
+        <span>{message}</span>
+        {onRetry && (
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        )}
       </Alert>
     );
   }
 
+  // One card on the page: an icon, a heading (focusable, for scrolling to it), a count and a body.
   function section(id: string, title: ReactNode, icon: ReactNode, count: number | undefined, body: ReactNode, actions?: ReactNode) {
     return (
       <Card key={id} className="your-videos-section" aria-labelledby={id} role="region">
@@ -265,12 +287,13 @@ export default function YourVideosPage({
     );
   }
 
+  // The Liked or Disliked tab.
   function feedbackSection(kind: 'liked' | 'disliked') {
     const videos = kind === 'liked' ? feedback?.likedVideos : feedback?.dislikedVideos;
     let body: ReactNode;
     if (!user) body = signInMessage(`${kind} videos`);
     else if (loading) body = loadingMessage('Loading saved videos…');
-    else if (error) body = errorAlert(error);
+    else if (error) body = errorAlert(error, () => setFeedbackTries((n) => n + 1));
     else body = renderVideos(videos ?? [], kind === 'liked' ? 'No liked videos yet.' : 'No disliked videos yet.');
     return section(
       `${kind}-videos-title`,
@@ -285,6 +308,7 @@ export default function YourVideosPage({
     );
   }
 
+  // Runs `action`, but asks first if a study note has unsaved edits.
   function leaveNotebook(action: () => void) {
     if (!notebookDirty || window.confirm('Discard your unsaved note changes?')) action();
   }
@@ -303,10 +327,11 @@ export default function YourVideosPage({
     onLogout: () => leaveNotebook(navigation.onLogout),
   };
 
+  // The Study notebook card on the Saved tab (signed-in users only).
   function notebookSection() {
     if (!user) return null;
     let body: ReactNode;
-    if (notebookLoadError) body = errorAlert(notebookLoadError);
+    if (notebookLoadError) body = errorAlert(notebookLoadError, () => setNotebookTries((n) => n + 1));
     else if (notebookVideos === null) body = loadingMessage('Loading study collection.');
     else body = (
       <div className="space-y-3">
@@ -325,11 +350,12 @@ export default function YourVideosPage({
     return section('study-notebook-title', 'Study notebook', <BookOpen aria-hidden="true" className="size-5 shrink-0 text-primary" />, notebookVideos?.length, body);
   }
 
+  // The playlists on the Saved tab: the create form and one card per playlist.
   function playlistSections() {
     if (playlists === null) {
       let body: ReactNode;
       if (!user) body = signInMessage('saved videos');
-      else if (playlistsError) body = errorAlert(playlistsError);
+      else if (playlistsError) body = errorAlert(playlistsError, onRetryPlaylists);
       else body = loadingMessage('Loading playlists…');
       return section('saved-videos-title', 'Saved videos', <Bookmark aria-hidden="true" className="size-5 text-primary" />, undefined, body);
     }
@@ -395,6 +421,7 @@ export default function YourVideosPage({
     );
   }
 
+  // The Saved tab: the notebook, then the playlists.
   function savedTab() {
     return <>{notebookSection()}{playlistSections()}</>;
   }
@@ -448,7 +475,7 @@ export default function YourVideosPage({
         <section aria-label="Your videos summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {/* A dash until each number has loaded, so a slow request never shows a wrong 0. */}
           <StatTile icon={<Bookmark />} label="Saved videos" value={savedCount ?? '–'} hint="notebook and playlists" />
-          <StatTile icon={<BookOpen />} label="Study notebook" value={notebookVideos?.length ?? '–'} hint="videos with notes" />
+          <StatTile icon={<BookOpen />} label="Study notebook" value={notebookVideos?.length ?? '–'} hint="videos to study" />
           <StatTile icon={<ListVideo />} label="Playlists" value={playlists?.length ?? '–'} hint="including Watch later" />
           <StatTile icon={<Heart />} label="Liked" value={feedback?.likedVideos.length ?? '–'} hint="thumbs up" />
         </section>

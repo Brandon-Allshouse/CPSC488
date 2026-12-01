@@ -44,6 +44,7 @@ public class LoginRateLimiter {
     private volatile Instant lastSweep = Instant.now();
     private final AtomicBoolean sweeping = new AtomicBoolean();
 
+    /** At most {@code maxAttempts} per key within any {@code window}. */
     public LoginRateLimiter(int maxAttempts, Duration window) {
         this(maxAttempts, window, MAX_KEYS);
     }
@@ -154,6 +155,10 @@ public class LoginRateLimiter {
         return attempts.size() >= maxKeys;
     }
 
+    /**
+     * Starts a sweep once the map is past the cleanup threshold and has either doubled since the
+     * last sweep or gone a whole window without one (see {@code sweepAtSize}).
+     */
     private void sweepIfDue() {
         int size = attempts.size();
         if (size > CLEANUP_THRESHOLD
@@ -170,6 +175,7 @@ public class LoginRateLimiter {
         }
     }
 
+    /** Removes keys whose attempts have all aged out of the window. Housekeeping only. */
     private void cleanup() {
         // One sweep at a time; anyone else carries on, since the sweep is only housekeeping.
         if (!sweeping.compareAndSet(false, true)) {

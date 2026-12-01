@@ -47,6 +47,7 @@ export function videoCardId(youtubeId: string) {
   return `video-${encodeURIComponent(youtubeId)}`;
 }
 
+/** A thumbs up or down button, with a tooltip that shows on hover and keyboard focus. */
 function FeedbackButton({ kind, label, tooltipId, pressed, disabled, onClick }: {
   kind: VideoFeedback;
   label: string;
@@ -111,6 +112,7 @@ function VideoCard({
   const cardRef = useRef<HTMLElement>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
+  // "Copied" or "Couldn't copy" goes back to "Copy link" after a moment.
   useEffect(() => {
     if (copyState === 'idle') return;
     const timer = setTimeout(() => setCopyState('idle'), COPIED_MS);
@@ -146,6 +148,7 @@ function VideoCard({
   const id = encodeURIComponent(video.youtubeId);
   const watchUrl = `${WATCH_URL}${id}`;
 
+  // Saves a thumbs choice through the feed. Buttons are off while it saves; errors show on this card.
   async function changeFeedback(next: VideoFeedback | null) {
     if (!onFeedbackChange) return;
     setSavingFeedback(true);

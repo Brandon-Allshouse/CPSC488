@@ -20,6 +20,7 @@ import java.util.Optional;
  */
 final class TopicMatcher {
 
+    /** How a match was found. */
     enum Kind {
         /** the same name, maybe in a different case or plural */
         EXACT,
@@ -27,9 +28,11 @@ final class TopicMatcher {
         SIMILAR
     }
 
+    /** The catalog topic found, and how. */
     record Match(Topic topic, Kind kind) {
     }
 
+    /** Static helpers only. */
     private TopicMatcher() {
     }
 
@@ -91,6 +94,7 @@ final class TopicMatcher {
         return length <= 8 ? 1 : 2;
     }
 
+    /** Whether both start with the same character, which a typo match requires. */
     private static boolean sameStart(String a, String b) {
         return !a.isEmpty() && !b.isEmpty() && a.charAt(0) == b.charAt(0);
     }

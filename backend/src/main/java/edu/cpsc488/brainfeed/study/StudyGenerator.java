@@ -122,6 +122,7 @@ public class StudyGenerator {
 
     /** The status, plus the material when it's READY (null otherwise). */
     public record Result(Status status, StudyMaterial material) {
+        /** A result with no material, for every status but READY. */
         static Result of(Status status) {
             return new Result(status, null);
         }
@@ -180,15 +181,18 @@ public class StudyGenerator {
         this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, Clock.systemUTC(), new SecureRandom());
     }
 
+    /** For tests: a fixed clock, descriptions only. */
     StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock) {
         this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, clock, new SecureRandom());
     }
 
+    /** For tests: a fixed clock and a seeded Random, so the option shuffle is predictable. */
     StudyGenerator(StudyRepository repository, Llm llm, Descriptions descriptions, Executor executor, Clock clock,
                    Random random) {
         this(repository, llm, NO_TRANSCRIPTS, descriptions, executor, clock, random);
     }
 
+    /** The full constructor the others call. */
     StudyGenerator(StudyRepository repository, Llm llm, Transcripts transcripts, Descriptions descriptions,
                    Executor executor, Clock clock, Random random) {
         this.random = random;
@@ -340,12 +344,14 @@ public class StudyGenerator {
         }
     }
 
+    /** Whether the video is waiting or being written right now. */
     private boolean isQueued(String youtubeId) {
         synchronized (queued) {
             return queued.containsKey(youtubeId);
         }
     }
 
+    /** How many videos are waiting or being written. */
     private int queuedCount() {
         synchronized (queued) {
             return queued.size();
@@ -444,6 +450,7 @@ public class StudyGenerator {
         }
     }
 
+    /** Writes and saves one video's material, from its transcript if it has one, else its description. */
     private void write(Job job, StudyRepository.VideoInfo video) {
         String youtubeId = job.youtubeId();
         try {
@@ -464,6 +471,8 @@ public class StudyGenerator {
             String prompt = transcript.isPresent()
                     ? StudyPrompt.withTranscript(video, transcript.get())
                     : StudyPrompt.userMessage(video, descriptions.describe(youtubeId).orElse(""));
+            // Up to ATTEMPTS tries. StudyParser refuses a broken reply, a bad summary, or one where no
+            // question passed its checks (a wrong answer key, say).
             for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
                 Optional<StudyMaterial> material = StudyParser.parse(
                         llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
@@ -476,6 +485,8 @@ public class StudyGenerator {
                     return;
                 }
             }
+            // Every try failed. Leave the video alone for a while, and count the model time spent toward
+            // DAILY_LIMIT, since no saved row will.
             failedUntil.put(youtubeId, clock.instant().plus(RETRY_FAILED_AFTER));
             synchronized (failures) {
                 failures.addLast(clock.instant());

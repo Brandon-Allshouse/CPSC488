@@ -38,11 +38,13 @@ public class ExportController {
     private final Function<Context, Optional<User>> currentUser;
     private final Path tempDirectory;
 
+    /** Wired up in App: exports the newest {@link #EXPORT_LIMIT} actions, built in the system temp folder. */
     public ExportController(AdminRepository admins, AuthController auth) {
         this(() -> admins.recentActions(EXPORT_LIMIT), auth::currentUser,
                 Path.of(System.getProperty("java.io.tmpdir")));
     }
 
+    /** For tests: stand-ins for the database, the session lookup and the temp folder. */
     ExportController(Supplier<List<AdminAction>> loadActions, Function<Context, Optional<User>> currentUser,
                      Path tempDirectory) {
         this.loadActions = loadActions;
@@ -50,10 +52,12 @@ public class ExportController {
         this.tempDirectory = tempDirectory;
     }
 
+    /** Adds GET /api/admin/actions/export. */
     public void register(RoutesConfig routes) {
         routes.get("/api/admin/actions/export", this::handleAuditLog);
     }
 
+    /** 401 for guests, 403 for non-admins: the same rule as AdminController, checked again here. */
     private User requireAdmin(Context ctx) {
         User user = currentUser.apply(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
         if (!user.admin()) {
@@ -62,6 +66,10 @@ public class ExportController {
         return user;
     }
 
+    /**
+     * GET /api/admin/actions/export: the newest admin actions as a CSV download named
+     * brainfeed-audit-log-YYYY-MM-DD.csv, newest first. The download itself is security-logged.
+     */
     void handleAuditLog(Context ctx) {
         User admin = requireAdmin(ctx);
         List<AdminAction> actions = loadActions.get();
@@ -86,6 +94,7 @@ public class ExportController {
         SecurityLog.success("audit_log_export", ctx, admin.id(), actions.size() + " rows");
     }
 
+    /** Deletes the temp file if there is one, only logging a failure so it can't spoil the response. */
     private static void deleteQuietly(Path file) {
         if (file == null) {
             return;

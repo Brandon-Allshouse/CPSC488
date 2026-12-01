@@ -34,6 +34,7 @@ public final class SecurityLog {
     private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\"]");
     private static final int MAX_FIELD = 200;
 
+    /** Static helpers only. */
     private SecurityLog() {
     }
 
@@ -44,6 +45,7 @@ public final class SecurityLog {
         repeats = newRepeatLimiter();
     }
 
+    /** Counts each failure event per IP, to mute floods (see {@link #REPEATS_PER_MINUTE}). */
     private static LoginRateLimiter newRepeatLimiter() {
         return new LoginRateLimiter(REPEATS_PER_MINUTE, Duration.ofMinutes(1));
     }
@@ -78,6 +80,7 @@ public final class SecurityLog {
         saveToFile(event, "failure", userId, ctx, reason);
     }
 
+    /** Also appends the event to the security log file, if App set one up. Text fields are cleaned first. */
     private static void saveToFile(String event, String outcome, Long userId, Context ctx, String detail) {
         SecurityLogFile logFile = file;
         if (logFile != null) {
@@ -85,6 +88,10 @@ public final class SecurityLog {
         }
     }
 
+    /**
+     * Makes a value safe to log: control, format and line-separator characters and double quotes
+     * become "_", and it's cut to 200 characters. Null becomes "-".
+     */
     static String clean(String value) {
         if (value == null) {
             return "-";

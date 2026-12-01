@@ -28,6 +28,7 @@ final class TopicDenylist {
             "porn", "hentai", "onlyfans", "nigger", "nigga", "faggot",
             "howtokill", "killpeople", "makeabomb", "bombmaking", "pipebomb", "buydrugs", "suicidemethod");
 
+    /** Static helpers only. */
     private TopicDenylist() {
     }
 

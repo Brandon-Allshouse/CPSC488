@@ -18,6 +18,7 @@ public record FeedVotes(Long userId, Set<String> guestDisliked, Set<String> gues
     /** No votes at all: the plain shuffled feed. */
     public static final FeedVotes NONE = new FeedVotes(null, Set.of(), Set.of());
 
+    /** Copies the sets so they can't change later, and drops liked ids that are also disliked. */
     public FeedVotes {
         guestDisliked = Set.copyOf(guestDisliked);
         // A video can't be both. If a tampered browser sends one in both lists, dislike wins, since
@@ -27,10 +28,12 @@ public record FeedVotes(Long userId, Set<String> guestDisliked, Set<String> gues
         guestLiked = Set.copyOf(liked);
     }
 
+    /** A signed-in user's votes, read from the database by id. */
     public static FeedVotes ofUser(long userId) {
         return new FeedVotes(userId, Set.of(), Set.of());
     }
 
+    /** A guest's votes, from the feed request's query parameters (already checked). */
     public static FeedVotes ofGuest(Set<String> disliked, Set<String> liked) {
         return new FeedVotes(null, disliked, liked);
     }

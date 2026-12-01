@@ -60,6 +60,18 @@ describe('LeaderboardVisibilityCard', () => {
   it('says so when the setting cannot be loaded', async () => {
     vi.mocked(fetchLeaderboardVisibility).mockRejectedValue(new ApiError(500, 'Something went wrong.'));
     render(<LeaderboardVisibilityCard onLogout={onLogout} />);
-    expect((await screen.findByRole('alert')).textContent).toBe('Something went wrong.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong.');
+  });
+
+  it('loads again from Try again after a failed load', async () => {
+    vi.mocked(fetchLeaderboardVisibility).mockRejectedValueOnce(new ApiError(0, 'offline')).mockResolvedValueOnce(false);
+    render(<LeaderboardVisibilityCard onLogout={onLogout} />);
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load this setting.");
+    expect(checkbox().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(checkbox().disabled).toBe(false));
+    expect(checkbox().checked).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetchLeaderboardVisibility).toHaveBeenCalledTimes(2);
   });
 });

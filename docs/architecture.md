@@ -114,7 +114,9 @@ Take `PUT /api/me/playlists/3/videos/dQw4w9WgXcQ` from a signed-in user:
    (at most 10 connections). Anything with a per-user limit runs in `Database.inTransaction` and
    locks the owning row first, so parallel requests can't overshoot the limit.
 7. **Response.** JSON from Jackson. An `ApiException` becomes `{ "error": "..." }` with its status;
-   any other exception is logged and the client gets a generic 500.
+   any other exception is logged and the client gets a generic 500. If the cause is the database
+   being unreachable (`Database.isUnreachable`), it's a 503 with a "try again" message instead;
+   the connection pool waits at most 5 s for a connection and reconnects once the database is back.
 
 The routes and their request and response shapes are in [api.md](api.md).
 

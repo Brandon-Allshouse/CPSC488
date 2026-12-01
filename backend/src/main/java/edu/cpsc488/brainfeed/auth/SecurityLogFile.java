@@ -43,6 +43,10 @@ public final class SecurityLogFile {
     private final Path path;
     private final long maxBytes;
 
+    /**
+     * @param path     where to write, from SECURITY_LOG_FILE; the folder is made on the first write
+     * @param maxBytes size at which the file is rotated to {@code <name>.1}
+     */
     public SecurityLogFile(Path path, long maxBytes) {
         this.path = path;
         this.maxBytes = maxBytes;
@@ -120,6 +124,7 @@ public final class SecurityLogFile {
         }
     }
 
+    /** Renames a full file to {@code <name>.1}, replacing the older one, so the next write starts fresh. */
     private void rotateIfFull() throws IOException {
         if (Files.exists(path) && Files.size(path) >= maxBytes) {
             Path previous = path.resolveSibling(path.getFileName() + ".1");

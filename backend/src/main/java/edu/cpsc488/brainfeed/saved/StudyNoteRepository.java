@@ -14,10 +14,12 @@ import java.util.Optional;
 public class StudyNoteRepository {
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public StudyNoteRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
 
+    /** All the user's notes, newest edit first. */
     public List<StudyNote> list(long userId) {
         String sql = """
                 SELECT youtube_id, note, updated_at
@@ -69,6 +71,7 @@ public class StudyNoteRepository {
         }
     }
 
+    /** One study_notes row. */
     private static StudyNote read(ResultSet result) throws SQLException {
         return new StudyNote(result.getString("youtube_id"), result.getString("note"),
                 result.getObject("updated_at", OffsetDateTime.class));

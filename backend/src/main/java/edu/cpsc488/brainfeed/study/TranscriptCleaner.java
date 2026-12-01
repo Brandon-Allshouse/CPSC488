@@ -44,6 +44,7 @@ final class TranscriptCleaner {
     private static final Pattern CREDITS = Pattern.compile("(?is)^(transcriber|translator|reviewer):.*");
     private static final Pattern SPACES = Pattern.compile("\\s+");
 
+    /** Static helpers only. */
     private TranscriptCleaner() {
     }
 
@@ -82,6 +83,7 @@ final class TranscriptCleaner {
         return isUsable(text) ? Optional.of(text) : Optional.empty();
     }
 
+    /** One caption line without credits, sound tags, speaker marks, music notes or timestamps. */
     static String cleanLine(String line) {
         String cleaned = CREDITS.matcher(line.strip()).replaceAll("");
         cleaned = SOUND_TAGS.matcher(cleaned).replaceAll(" ");
@@ -136,6 +138,7 @@ final class TranscriptCleaner {
         return line;
     }
 
+    /** At least MIN_WORDS words. With fewer, the description is the better source. */
     static boolean isUsable(String text) {
         return text != null && !text.isBlank() && text.strip().split(" ").length >= MIN_WORDS;
     }

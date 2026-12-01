@@ -18,9 +18,11 @@ import java.util.Map;
  */
 final class QrCodes {
 
+    /** Static helpers only. */
     private QrCodes() {
     }
 
+    /** The QR code for {@code text}, top row first, each row a string of '1' (dark) and '0' (light). */
     static List<String> rows(String text) {
         ByteMatrix matrix;
         try {

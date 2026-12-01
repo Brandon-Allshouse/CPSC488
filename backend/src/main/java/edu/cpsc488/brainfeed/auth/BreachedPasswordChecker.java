@@ -77,6 +77,7 @@ public class BreachedPasswordChecker implements Predicate<String> {
         return false;
     }
 
+    /** Uppercase hex SHA-1, the format the Pwned Passwords range API uses. */
     static String sha1Hex(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1").digest(value.getBytes(StandardCharsets.UTF_8));

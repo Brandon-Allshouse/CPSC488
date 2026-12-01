@@ -29,15 +29,18 @@ public class LearningProgressController {
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
 
+    /** Wired up in App; the user comes from the session cookie. */
     public LearningProgressController(LearningProgressService service, AuthController auth) {
         this(service, auth::currentUser);
     }
 
+    /** Lets tests stand in for the session lookup. */
     LearningProgressController(LearningProgressService service, Function<Context, Optional<User>> currentUser) {
         this.service = service;
         this.currentUser = currentUser;
     }
 
+    /** Adds the four learning progress routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/me/learning-progress", this::handleList);
         routes.get("/api/me/learning-progress/export", this::handleExport);
@@ -45,6 +48,7 @@ public class LearningProgressController {
         routes.post("/api/me/learning-progress/{youtubeId}/review", this::handleReview);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context context) {
         return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
@@ -55,6 +59,7 @@ public class LearningProgressController {
         return requireUser(context);
     }
 
+    /** Checks the write limit per IP, then the session, then per account. 401 without a login. */
     private User requireWriter(Context context) {
         String ipKey = writeLimit.checkIp(context);
         User user = requireUser(context);
@@ -62,6 +67,7 @@ public class LearningProgressController {
         return user;
     }
 
+    /** GET /api/me/learning-progress: every notebook video with its status, due reviews first. */
     private void handleList(Context context) {
         context.json(service.snapshot(requireReader(context).id()));
     }
@@ -75,6 +81,7 @@ public class LearningProgressController {
         context.result(csv);
     }
 
+    /** PUT /api/me/learning-progress/{youtubeId}: sets planned, in_progress or completed. 204. */
     private void handleStatus(Context context) {
         User user = requireWriter(context);
         String youtubeId = validateVideoId(context.pathParam("youtubeId"));
@@ -83,6 +90,7 @@ public class LearningProgressController {
         context.status(204);
     }
 
+    /** POST /api/me/learning-progress/{youtubeId}/review: marks a completed video reviewed now. 204. */
     private void handleReview(Context context) {
         User user = requireWriter(context);
         String youtubeId = validateVideoId(context.pathParam("youtubeId"));
@@ -95,6 +103,7 @@ public class LearningProgressController {
         context.status(204);
     }
 
+    /** The body must be exactly {"status": "..."}. Extra fields are a 400 rather than silently ignored. */
     static String readStatus(JsonNode body) {
         if (body == null || !body.isObject() || body.size() != 1 || !body.has("status")
                 || !body.get("status").isTextual()) {
@@ -103,6 +112,7 @@ public class LearningProgressController {
         return LearningProgressService.validateStatus(body.get("status").textValue());
     }
 
+    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400 before any query runs. */
     static String validateVideoId(String youtubeId) {
         if (youtubeId == null || !VIDEO_ID.matcher(youtubeId).matches()) {
             throw ApiException.badRequest("Invalid video id.");

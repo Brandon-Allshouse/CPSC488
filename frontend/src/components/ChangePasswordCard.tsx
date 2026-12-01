@@ -27,6 +27,7 @@ export default function ChangePasswordCard({ onLogout }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // Checks the fields, then asks the backend to change the password. A 401 means the session is gone.
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (saving) return;

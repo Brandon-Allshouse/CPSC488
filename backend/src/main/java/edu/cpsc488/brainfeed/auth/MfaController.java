@@ -20,23 +20,28 @@ public class MfaController {
 
     private static final String WRONG_CODE = "That code isn't right.";
 
+    /** JSON body of POST /api/me/mfa/setup. Unknown fields are refused (see App). */
     record PasswordRequest(String password) {
     }
 
+    /** JSON body of POST /api/me/mfa/enable. */
     record CodeRequest(String code) {
     }
 
+    /** JSON body of POST /api/me/mfa/recovery-codes and DELETE /api/me/mfa. */
     record PasswordAndCodeRequest(String password, String code) {
     }
 
     private final AuthController auth;
     private final Mfa mfa;
 
+    /** Wired up in App; {@code auth} finds the user and re-checks passwords. */
     public MfaController(AuthController auth, Mfa mfa) {
         this.auth = auth;
         this.mfa = mfa;
     }
 
+    /** Adds the /api/me/mfa routes. */
     public void register(RoutesConfig routes) {
         routes.get("/api/me/mfa", this::handleStatus);
         routes.post("/api/me/mfa/setup", this::handleStartSetup);
@@ -45,10 +50,12 @@ public class MfaController {
         routes.delete("/api/me/mfa", this::handleDisable);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }
 
+    /** GET /api/me/mfa: whether it's on and how many recovery codes are left (0 when off). */
     private void handleStatus(Context ctx) {
         User user = requireUser(ctx);
         boolean enabled = mfa.isEnabled(user.id());
@@ -77,6 +84,7 @@ public class MfaController {
         ctx.json(Map.of("recoveryCodes", codes));
     }
 
+    /** POST /api/me/mfa/recovery-codes: 10 new recovery codes, shown once; the old ones stop working. */
     private void handleRegenerate(Context ctx) {
         User user = requireUser(ctx);
         PasswordAndCodeRequest req = RequestBodies.parse(ctx, PasswordAndCodeRequest.class);
@@ -87,6 +95,7 @@ public class MfaController {
         ctx.json(Map.of("recoveryCodes", codes));
     }
 
+    /** DELETE /api/me/mfa: turns two-step verification off and deletes the secret and recovery codes. */
     private void handleDisable(Context ctx) {
         User user = requireUser(ctx);
         PasswordAndCodeRequest req = RequestBodies.parse(ctx, PasswordAndCodeRequest.class);

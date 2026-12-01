@@ -37,11 +37,14 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
   const exportPending = useRef(false);
   const mounted = useRef(false);
 
+  // Tracks whether the panel is still shown, so writes that finish after it closes don't set state.
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  // Loads the plan, and again each time "Retry progress" bumps `retry`. `cancelled` drops the
+  // answer of a load that a newer one replaced.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -57,6 +60,8 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
     return () => { cancelled = true; };
   }, [retry]);
 
+  // Saves one change, then reloads the whole plan so totals and review dates come from the server.
+  // One change at a time (the ref catches double clicks), and never during a download.
   // success can depend on the reloaded data, e.g. the review interval the server uses.
   async function update(youtubeId: string, action: () => Promise<void>, success: string | ((data: LearningSnapshot) => string)) {
     if (pending.current || exportPending.current) return;
@@ -86,6 +91,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
     }
   }
 
+  // Downloads the plan as CSV. Blocked while a change is saving, so the file can't be half-updated.
   async function exportProgress() {
     if (exportPending.current || pending.current) return;
     exportPending.current = true;

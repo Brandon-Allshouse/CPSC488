@@ -19,6 +19,7 @@ public final class AuditLogExport {
 
     static final List<String> HEADER = List.of("id", "time_utc", "admin", "action", "target", "reason", "ip");
 
+    /** Static helpers only. */
     private AuditLogExport() {
     }
 
@@ -62,6 +63,7 @@ public final class AuditLogExport {
         return "brainfeed-audit-log-" + day + ".csv";
     }
 
+    /** Reason and IP are often missing; an empty cell reads better in a spreadsheet than "null". */
     private static String nullToEmpty(String value) {
         return value == null ? "" : value;
     }

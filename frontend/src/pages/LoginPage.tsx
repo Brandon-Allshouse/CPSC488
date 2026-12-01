@@ -50,6 +50,7 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
     setShowPassword(false);
   }
 
+  // Logs in or signs up. With two-step verification on, a right password leads to the code step.
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -92,6 +93,7 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
     }
   }
 
+  // The code step: sends an app code (6 digits) or a recovery code. A wrong one clears the box.
   async function handleCode(e: FormEvent) {
     e.preventDefault();
     if (submitting) return;
@@ -115,6 +117,7 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
     }
   }
 
+  // Back to the email and password form. The pending login on the server simply expires.
   function startOver() {
     setCodeStep(false);
     setCode('');

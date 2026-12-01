@@ -15,6 +15,7 @@ public record Video(String youtubeId, String title, String channelTitle, int top
         this(youtubeId, title, channelTitle, topicId, publishedAt, null);
     }
 
+    /** The same video with its length filled in (null if unknown). */
     public Video withDuration(Integer seconds) {
         return new Video(youtubeId, title, channelTitle, topicId, publishedAt, seconds);
     }

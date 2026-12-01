@@ -12,6 +12,7 @@ public class QuizReportRepository {
 
     private final DataSource dataSource;
 
+    /** Wired up in App. */
     public QuizReportRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }

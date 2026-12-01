@@ -17,6 +17,7 @@ export interface GuestVotes {
   liked: string[];
 }
 
+// Keeps only well-formed video ids, without repeats, and at most the newest MAX_GUEST_VOTES.
 function cleanList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const ids = value.filter((id): id is string => typeof id === 'string' && VIDEO_ID.test(id));

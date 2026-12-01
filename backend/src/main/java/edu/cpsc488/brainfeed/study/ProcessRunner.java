@@ -22,11 +22,13 @@ interface ProcessRunner {
      * never logged as is. timedOut and tooMuchOutput mean we killed it.
      */
     record Result(int exitCode, String stdout, String stderr, boolean timedOut, boolean tooMuchOutput) {
+        /** Exited with 0 on its own, without us killing it. */
         boolean ok() {
             return exitCode == 0 && !timedOut && !tooMuchOutput;
         }
     }
 
+    /** Runs the command in workDir, killing it after timeout or once stdout passes maxOutputBytes. */
     Result run(List<String> command, Path workDir, Duration timeout, int maxOutputBytes)
             throws IOException, InterruptedException;
 
@@ -89,6 +91,7 @@ interface ProcessRunner {
         private final ByteArrayOutputStream kept = new ByteArrayOutputStream();
         private volatile boolean done;
 
+        /** overFlag is null for stderr, where going over the cap only drops the rest. */
         CappedReader(InputStream in, int max, AtomicBoolean overFlag, Process process) {
             this.in = in;
             this.max = max;
@@ -96,6 +99,7 @@ interface ProcessRunner {
             this.process = process;
         }
 
+        /** Reads until the stream ends, the cap is hit, or the pipe closes because the program was killed. */
         @Override
         public void run() {
             byte[] buffer = new byte[8192];

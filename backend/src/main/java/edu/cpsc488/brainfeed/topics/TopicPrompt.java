@@ -70,6 +70,7 @@ final class TopicPrompt {
               "required": ["harmful", "subject", "subSubject", "searchQuery"]
             }""");
 
+    /** Static helpers only. */
     private TopicPrompt() {
     }
 
@@ -104,10 +105,12 @@ final class TopicPrompt {
                 + UntrustedText.forPrompt(topic, TopicNames.MAX_LENGTH) + "</topic>";
     }
 
+    /** A catalog name made safe for the list: cleaned for the prompt, capped at 50, and : ; , removed. */
     private static String clean(String name) {
         return UntrustedText.oneLine(LIST_MARKS.matcher(UntrustedText.forPrompt(name, 50)).replaceAll(" "));
     }
 
+    /** Parses a schema once when the class loads, so a typo in it fails at startup. */
     private static JsonNode readSchema(String json) {
         try {
             return new ObjectMapper().readTree(json);

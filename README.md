@@ -560,6 +560,44 @@ right retry clears one (retries never score). See [docs/api.md](docs/api.md#miss
 
 Everything under `/api/admin`. See [docs/api.md](docs/api.md#admin-api).
 
+## Test logins
+
+With the app running, create a test user and a test admin with one command from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create-test-accounts.ps1   # or, in Git Bash: sh scripts/create-test-accounts.sh
+```
+
+| Role | Email | Username | Password |
+|---|---|---|---|
+| User | `test@sru.edu` | `testuser` | `quiet lemon river walk` |
+| Admin | `admin@sru.edu` | `testadmin` | `brave otter sings loudly` |
+
+These are for your own laptop only: the passwords are public, so never create them on a server
+anyone else can reach. There are no built-in accounts, on purpose (SECURITY.md, "Default credentials").
+
+## Database script
+
+The whole schema plus the seeded subjects and topics is one script,
+[`backend/src/main/resources/db/migration/R__schema.sql`](backend/src/main/resources/db/migration/R__schema.sql).
+The backend runs it on startup, so `docker compose up` is all you need. To build a database from it
+by hand (25 tables, 138 topics), create an empty database and run:
+
+```powershell
+docker compose exec -T db sh -c 'psql -1 -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d brainfeed' < backend/src/main/resources/db/migration/R__schema.sql
+```
+
+It's safe to run again on a database that already has data. Data lives in the `brainfeed-pgdata`
+Docker volume, so it survives restarts and rebuilds; `docker compose down -v` deletes it.
+
+## Libraries
+
+Backend (`backend/pom.xml`): Javalin 7.2.4 (web server), Jackson 2.22.4 (JSON), PostgreSQL JDBC
+42.7.14, HikariCP 7.1.0 (connection pool), Flyway 13.12.2 (runs the schema script), Bouncy Castle
+1.87 (Argon2id password hashing), ZXing 3.5.4 (QR codes), SLF4J 2.0.20 (logging), JUnit 6.1.3 (tests).
+Frontend (`frontend/package.json`): React 19, Vite 8, TypeScript 7, Tailwind CSS 4, lucide-react
+(icons), Vitest 5 and Testing Library (tests). Docker installs all of them; nothing to install by hand.
+
 ## Admin accounts
 
 There's no button or endpoint that makes someone an admin, on purpose: that way a bug or a stolen

@@ -4,9 +4,13 @@
 
 import type { Topic } from '../api/feed';
 
+// Same limits as TopicNames.java: 2-40 characters and at most 3 words per topic name.
 export const MIN_LENGTH = 2;
+// Longest topic name, in characters.
 export const MAX_LENGTH = 40;
+// Most words in a topic name.
 export const MAX_WORDS = 3;
+// How many matching topics the box suggests while typing.
 export const MAX_SUGGESTIONS = 6;
 
 // Letters and digits in any language, spaces and & + ' - . # , starting with a letter or digit.
@@ -55,6 +59,7 @@ function singular(word: string): string {
   return word.slice(0, -1);
 }
 
+// The match key with every word made singular, so "black hole" and "Black Holes" compare equal.
 function singularKey(name: string): string {
   return matchKey(name).split(' ').map(singular).join(' ');
 }

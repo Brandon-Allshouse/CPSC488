@@ -51,6 +51,7 @@ public class WatchHistoryRepository {
                 ps.setString(2, youtubeId);
                 added = ps.executeUpdate();
             }
+            // Keep only the newest `limit` videos. Skipped when the video doesn't exist: nothing changed.
             if (added > 0) {
                 try (PreparedStatement ps = conn.prepareStatement("""
                         DELETE FROM watch_history
@@ -105,10 +106,15 @@ public class WatchHistoryRepository {
         return update("DELETE FROM watch_history WHERE user_id = ? AND youtube_id = ?", userId, youtubeId) > 0;
     }
 
+    /** Deletes the user's whole history. */
     public void clear(long userId) {
         update("DELETE FROM watch_history WHERE user_id = ?", userId, null);
     }
 
+    /**
+     * Runs a DELETE whose first parameter is the user id and, if {@code youtubeId} isn't null, whose
+     * second is the video. Returns how many rows were removed.
+     */
     private int update(String sql, long userId, String youtubeId) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {

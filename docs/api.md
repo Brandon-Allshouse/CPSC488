@@ -6,7 +6,9 @@ Every endpoint the backend serves, with request and response shapes. The package
 ## Rules for every endpoint
 
 - Request and response bodies are JSON. Errors look like `{ "error": "message safe to show the user" }`;
-  anything unexpected is a generic `500` with no details.
+  anything unexpected is a generic `500` with no details. While the database can't be reached,
+  every route that needs it answers `503 { error }` within about 5 seconds ("We can't reach the
+  database right now. Try again in a moment.").
 - Every POST, PUT, PATCH and DELETE must send `Content-Type: application/json`, even with no body
   (`415` otherwise), and an `Origin` header, if present, must be in `ALLOWED_ORIGINS` (`403`
   otherwise). The frontend's `request()` in `api/client.ts` handles this.

@@ -2,10 +2,12 @@
 // The backend re-checks everything (plus the breached-password check); this is for
 // convenience, not security.
 
+// The longest email address accepted, same as the backend (the practical limit from RFC 5321).
 export const MAX_EMAIL = 254;
 // NIST SP 800-63B rev. 4: at least 15 characters when the password is the only factor,
 // and allow at least 64. No composition rules.
 export const MIN_PASSWORD = 15;
+// The longest password accepted, same as PasswordPolicy.java. Plenty for a passphrase.
 export const MAX_PASSWORD = 128;
 
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;

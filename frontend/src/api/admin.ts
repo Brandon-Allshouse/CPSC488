@@ -90,23 +90,28 @@ export interface AiTopic {
   picks: number;
 }
 
+/** The counts for the Overview tiles: users, banned users, admins, videos and banned videos. */
 export async function fetchAdminStats(): Promise<AdminStats> {
   return request<AdminStats>('/api/admin/stats');
 }
 
+/** Users whose username, email or either IP matches `search`, newest first (at most 50). */
 export async function searchUsers(search: string): Promise<AdminUser[]> {
   const { users } = await request<{ users: AdminUser[] }>(`/api/admin/users?${new URLSearchParams({ q: search })}`);
   return users;
 }
 
+/** Bans a user: ends their sessions and blocks their login. The reason goes in the admin log. */
 export async function banUser(userId: number, reason: string): Promise<void> {
   await request<void>(`/api/admin/users/${userId}/ban`, { method: 'PUT', body: JSON.stringify({ reason }) });
 }
 
+/** Lifts a user's ban so they can log in again. */
 export async function unbanUser(userId: number): Promise<void> {
   await request<void>(`/api/admin/users/${userId}/ban`, { method: 'DELETE' });
 }
 
+/** Videos in the feed whose title, channel or id matches `search` (at most 50). */
 export async function searchVideos(search: string): Promise<AdminVideo[]> {
   const { videos } = await request<{ videos: AdminVideo[] }>(
     `/api/admin/videos?${new URLSearchParams({ q: search })}`,
@@ -114,11 +119,13 @@ export async function searchVideos(search: string): Promise<AdminVideo[]> {
   return videos;
 }
 
+/** Every banned video, with who banned it and why. */
 export async function fetchBannedVideos(): Promise<BannedVideo[]> {
   const { videos } = await request<{ videos: BannedVideo[] }>('/api/admin/banned-videos');
   return videos;
 }
 
+/** Bans a video by id: it leaves the feed and is never fetched again. Works for ids not in the feed yet. */
 export async function banVideo(youtubeId: string, reason: string): Promise<void> {
   await request<void>(`/api/admin/banned-videos/${encodeURIComponent(youtubeId)}`, {
     method: 'PUT',
@@ -126,10 +133,12 @@ export async function banVideo(youtubeId: string, reason: string): Promise<void>
   });
 }
 
+/** Unbans a video; it comes back the next time its topic is refreshed. */
 export async function unbanVideo(youtubeId: string): Promise<void> {
   await request<void>(`/api/admin/banned-videos/${encodeURIComponent(youtubeId)}`, { method: 'DELETE' });
 }
 
+/** The 50 newest admin actions (bans, removals, quiz and Quick read fixes). The CSV has them all. */
 export async function fetchAdminActions(): Promise<AdminAction[]> {
   const { actions } = await request<{ actions: AdminAction[] }>('/api/admin/actions');
   return actions;
@@ -164,6 +173,7 @@ export async function downloadAuditLog(): Promise<void> {
   saveFile(await res.blob(), fileName);
 }
 
+/** Topics users added with the topic finder, for the admin page's review table. */
 export async function fetchAiTopics(): Promise<AiTopic[]> {
   const { topics } = await request<{ topics: AiTopic[] }>('/api/admin/topics');
   return topics;
@@ -209,6 +219,7 @@ export interface AdminReading {
   refreshRequested: boolean;
 }
 
+/** Summaries and quizzes users reported, most reported first, answers included. */
 export async function fetchReportedQuizzes(): Promise<ReportedQuiz[]> {
   const { quizzes } = await request<{ quizzes: ReportedQuiz[] }>('/api/admin/quiz-reports');
   return quizzes;
@@ -230,6 +241,7 @@ export async function dismissQuizReports(youtubeId: string, reason: string): Pro
   });
 }
 
+/** Quick reads whose topic matches `search`, including hidden ones and topics with no article. */
 export async function searchReadings(search: string): Promise<AdminReading[]> {
   const { readings } = await request<{ readings: AdminReading[] }>(
     `/api/admin/readings?${new URLSearchParams({ q: search })}`,
@@ -244,10 +256,12 @@ export async function refreshReading(topicId: number): Promise<void> {
   await request<void>(`/api/admin/readings/${topicId}/refresh`, { method: 'POST' });
 }
 
+/** Stops showing a topic's Quick read, even after refreshes. The reason goes in the admin log. */
 export async function hideReading(topicId: number, reason: string): Promise<void> {
   await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'PUT', body: JSON.stringify({ reason }) });
 }
 
+/** Shows a hidden Quick read again. */
 export async function unhideReading(topicId: number): Promise<void> {
   await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'DELETE' });
 }

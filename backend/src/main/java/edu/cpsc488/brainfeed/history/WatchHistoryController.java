@@ -33,6 +33,7 @@ public class WatchHistoryController {
             FeedController.WRITES_PER_IP_PER_MINUTE, FeedController.WRITES_PER_USER_PER_MINUTE,
             FeedController.SLOW_DOWN_CHANGES);
 
+    /** Wired up in App. */
     public WatchHistoryController(WatchHistoryRepository history, AuthController auth) {
         this.history = history;
         this.auth = auth;
@@ -46,6 +47,7 @@ public class WatchHistoryController {
         routes.delete("/api/me/watch-history", this::handleClear);
     }
 
+    /** GET /api/me/watch-history: the user's newest {@link #LIMIT} played videos, newest first. */
     private void handleList(Context ctx) {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
@@ -62,6 +64,7 @@ public class WatchHistoryController {
         ctx.status(204);
     }
 
+    /** DELETE /api/me/watch-history/{youtubeId}: removes one video. 404 if it wasn't in the history. */
     private void handleRemove(Context ctx) {
         User user = requireWriter(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
@@ -71,12 +74,14 @@ public class WatchHistoryController {
         ctx.status(204);
     }
 
+    /** DELETE /api/me/watch-history: clears the user's whole history. */
     private void handleClear(Context ctx) {
         User user = requireWriter(ctx);
         history.clear(user.id());
         ctx.status(204);
     }
 
+    /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
     }

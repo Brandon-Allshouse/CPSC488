@@ -172,6 +172,18 @@ describe('TwoStepCard', () => {
     expect((await screen.findByRole('alert')).textContent).toContain("Couldn't reach BrainFeed");
   });
 
+  it('loads the status again from Try again after a failed load', async () => {
+    vi.mocked(fetchMfaStatus)
+      .mockRejectedValueOnce(new ApiError(0, "Couldn't reach BrainFeed. Check your connection and try again."))
+      .mockResolvedValueOnce({ enabled: false, recoveryCodesLeft: 0 });
+    render(<TwoStepCard onLogout={vi.fn()} />);
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fetchMfaStatus).toHaveBeenCalledTimes(2);
+  });
+
   it('sends only one request on a double click', async () => {
     let finish: (codes: string[]) => void = () => {};
     vi.mocked(regenerateRecoveryCodes).mockReturnValue(new Promise((resolve) => (finish = resolve)));

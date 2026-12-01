@@ -38,6 +38,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
   const menuId = `${idPrefix}-save-menu`;
   const notebookHintId = `${idPrefix}-notebook-hint`;
 
+  // Closes the menu and puts focus back on the bookmark button.
   function closeMenu() {
     setOpen(false);
     triggerRef.current?.focus();
@@ -64,6 +65,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
     };
   }, [open]);
 
+  // Runs one save or unsave and shows the outcome in the menu.
   async function run(action: () => void | Promise<void>, success: string) {
     // A ref as well as busy: a double click lands before React has re-rendered the boxes disabled.
     if (pendingRef.current) return;
@@ -82,6 +84,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
     }
   }
 
+  // Makes a new playlist with this video in it, then clears the name box.
   function handleCreate(event: FormEvent) {
     event.preventDefault();
     const name = newName.trim();

@@ -25,6 +25,7 @@ public record StudyMaterial(String summary, List<Question> questions, Source sou
             return "transcript".equals(value) ? TRANSCRIPT : DESCRIPTION;
         }
 
+        /** The lowercase name stored in video_study.source and sent to the page. */
         String value() {
             return name().toLowerCase(Locale.ROOT);
         }
@@ -35,6 +36,7 @@ public record StudyMaterial(String summary, List<Question> questions, Source sou
         this(summary, questions, Source.DESCRIPTION);
     }
 
+    /** A copy with another source. The parser can't know it, so the generator sets it before saving. */
     StudyMaterial withSource(Source newSource) {
         return new StudyMaterial(summary, questions, newSource);
     }

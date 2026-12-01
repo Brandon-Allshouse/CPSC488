@@ -82,6 +82,7 @@ final class StudyPrompt {
               "required": ["summary", "questions"]
             }""");
 
+    /** Static helpers only. */
     private StudyPrompt() {
     }
 
@@ -107,6 +108,7 @@ final class StudyPrompt {
         return text.append("</video>").toString();
     }
 
+    /** The opening tag and the video's title, channel and topic, each cleaned and capped. */
     private static StringBuilder header(StudyRepository.VideoInfo video) {
         StringBuilder text = new StringBuilder("<video>\n");
         text.append("Title: ").append(untrusted(video.title(), 300)).append('\n');
@@ -123,6 +125,7 @@ final class StudyPrompt {
         return UntrustedText.forPrompt(text, maxLength);
     }
 
+    /** Parses a schema once when the class loads, so a typo in it fails at startup, not on a video. */
     private static JsonNode readSchema(String json) {
         try {
             return new ObjectMapper().readTree(json);

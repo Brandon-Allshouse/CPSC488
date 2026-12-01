@@ -49,15 +49,18 @@ public class QuizReportController {
     private final LoginRateLimiter perUser = new LoginRateLimiter(PER_USER_PER_HOUR, Duration.ofHours(1));
     private final LoginRateLimiter perIp = new LoginRateLimiter(PER_IP_PER_HOUR, Duration.ofHours(1));
 
+    /** Wired up in App. */
     public QuizReportController(QuizReportRepository reports, AuthController auth) {
         this.reports = reports;
         this.auth = auth;
     }
 
+    /** Adds PUT /api/me/quiz-reports/{youtubeId}. */
     public void register(RoutesConfig routes) {
         routes.put("/api/me/quiz-reports/{youtubeId}", this::handleReport);
     }
 
+    /** PUT /api/me/quiz-reports/{youtubeId}: saves or replaces the user's report. Returns {updated}. */
     private void handleReport(Context ctx) {
         User user = auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
         limit(ctx, user);
@@ -91,6 +94,7 @@ public class QuizReportController {
         }
     }
 
+    /** One of {@link #REASONS}, otherwise a 400. */
     static String checkReason(String reason) {
         if (reason == null || !REASONS.contains(reason)) {
             throw ApiException.badRequest("Pick what's wrong with it.");

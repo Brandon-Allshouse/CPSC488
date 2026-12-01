@@ -12,7 +12,9 @@ export const STUDY_POLL_MS = 2000;
 // One still pending after this long is a slow one (a long transcript or a queue), so ask less
 // often: about 45 checks instead of 90 before giving up.
 export const STUDY_SLOW_AFTER_MS = 30 * 1000;
+// How often to ask once a video counts as slow.
 export const STUDY_SLOW_POLL_MS = 5000;
+// Stop asking after this long and offer "Try again" instead of spinning forever.
 export const STUDY_GIVE_UP_MS = 3 * 60 * 1000;
 
 type State =
@@ -52,6 +54,9 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
   // Stop checking when the card goes away.
   useEffect(() => () => void (run.current += 1), []);
 
+  // Asks for the summary and keeps asking while it's still being written: every 2 s, then every 5 s
+  // once it's slow, until it's ready, fails or STUDY_GIVE_UP_MS passes. Each call gets a run id;
+  // a newer call or the card going away changes run.current, which ends the old loop.
   async function load() {
     const id = ++run.current;
     const started = Date.now();
@@ -152,6 +157,10 @@ type QuestionState =
   | { kind: 'checking'; choice: number }
   | { kind: 'done'; choice: number; result: AnswerResult };
 
+/**
+ * The quiz under a summary. Each answer is sent to the backend, which says whether it was right
+ * and scores it. "Retake" only resets this screen; the backend still scores first answers only.
+ */
 function Quiz({
   youtubeId,
   questions,
@@ -168,10 +177,12 @@ function Quiz({
   const signedIn = done.some((s) => s.result.signedIn);
   const prefix = `quiz-${encodeURIComponent(youtubeId)}`;
 
+  // Replaces one question's state, leaving the others as they are.
   function update(qi: number, next: QuestionState) {
     setStates((prev) => prev.map((s, i) => (i === qi ? next : s)));
   }
 
+  // Sends one answer and shows the backend's verdict; on failure the question opens again.
   async function pick(qi: number, choice: number) {
     update(qi, { kind: 'checking', choice });
     try {
