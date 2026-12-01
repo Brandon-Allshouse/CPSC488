@@ -126,7 +126,7 @@ class PersonalListsRateLimitApiTest {
             // A guest asking is a 401, but still counts. Each earlier round already asked once (below).
             int left = FeedController.READS_PER_IP_PER_MINUTE - i;
             int[] flood = burst(left, () -> server.get(list));
-            assertEquals(left, flood[401], list);
+            ApiServer.assertGetBurstLimited(flood, 401, left, left, list);
             HttpResponse<String> refused = server.get(list);
             assertEquals(429, refused.statusCode(), list);
             assertEquals(FeedController.SLOW_DOWN, server.json(refused).get("error").asText());

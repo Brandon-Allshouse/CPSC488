@@ -168,6 +168,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   // The observer can fire once more with an old page number before React replaces it, so check
   // against this to never load the same page twice (which would show duplicate videos).
   const nextPageRef = useRef<number | null>(0);
+  // Set the moment a page fails, before React re-renders. The scroll marker's observer is only
+  // removed after the error shows, so a scroll in between would otherwise ask again straight away
+  // (and hit the rate limit again). Only "Try again" clears it.
+  const failedRef = useRef(false);
   // Goes up with every thumbs vote. A vote reorders the feed (disliked videos leave, their channel
   // moves down), so the pages after it start again from page 0 with the same seed. Videos already
   // shown are skipped, and nothing that moved up past the loaded pages is missed.
@@ -378,6 +382,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     // one so there's only ever one chain of checks.
     clearTimeout(findingTimer.current);
     loadingRef.current = true;
+    failedRef.current = false;
     setLoading(true);
     setError(null);
     const version = votesVersion.current;
@@ -403,6 +408,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
       });
       setNextPage(next);
     } catch (err) {
+      failedRef.current = true;
       setFinding(false);
       setError(err instanceof Error ? err.message : 'Could not load videos.');
     } finally {
@@ -552,7 +558,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     if (!sentinel || nextPage === null || error) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) void loadPage(nextPage);
+        // The refs, not this render's values: the observer can fire after a page has loaded but
+        // before React swaps in the next observer, and the old page number would then be refused.
+        const page = nextPageRef.current;
+        if (entry.isIntersecting && page !== null && !failedRef.current) void loadPage(page);
       },
       { root: listRef.current, rootMargin: '0px 0px 600px 0px' },
     );

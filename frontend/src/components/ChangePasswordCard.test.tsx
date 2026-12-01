@@ -65,6 +65,45 @@ describe('ChangePasswordCard', () => {
     await vi.waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1));
   });
 
+  it('asks for no two-step code when two-step is off', async () => {
+    vi.mocked(changePassword).mockResolvedValue(undefined);
+    render(<ChangePasswordCard onLogout={vi.fn()} />);
+    expect(screen.queryByLabelText('Two-step code')).toBeNull();
+    fillIn();
+    await screen.findByRole('status');
+    expect(changePassword).toHaveBeenCalledWith(OLD, NEW);
+  });
+
+  it('needs a two-step code when two-step is on, and sends it', async () => {
+    vi.mocked(changePassword).mockResolvedValue(undefined);
+    render(<ChangePasswordCard onLogout={vi.fn()} needsCode />);
+    const codeInput = screen.getByLabelText('Two-step code') as HTMLInputElement;
+    expect(codeInput.getAttribute('autocomplete')).toBe('one-time-code');
+    // no number pad: recovery codes have letters
+    expect(codeInput.getAttribute('inputmode')).toBeNull();
+    const button = screen.getByRole('button', { name: /change password/i }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+
+    fireEvent.change(codeInput, { target: { value: '123456' } });
+    expect(button.disabled).toBe(false);
+    fillIn();
+
+    expect((await screen.findByRole('status')).textContent).toContain('Password changed');
+    expect(changePassword).toHaveBeenCalledWith(OLD, NEW, '123456');
+    expect(codeInput.value).toBe('');
+  });
+
+  it('shows the message for a wrong two-step code and clears just the code', async () => {
+    vi.mocked(changePassword).mockRejectedValue(new ApiError(403, "That code isn't right."));
+    render(<ChangePasswordCard onLogout={vi.fn()} needsCode />);
+    fireEvent.change(screen.getByLabelText('Two-step code'), { target: { value: '000000' } });
+    fillIn();
+
+    expect((await screen.findByRole('alert')).textContent).toContain("That code isn't right.");
+    expect((screen.getByLabelText('Two-step code') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Current password') as HTMLInputElement).value).toBe(OLD);
+  });
+
   it('hides the passwords until you ask to see them', () => {
     render(<ChangePasswordCard onLogout={vi.fn()} />);
     expect(screen.getByLabelText('New password').getAttribute('type')).toBe('password');

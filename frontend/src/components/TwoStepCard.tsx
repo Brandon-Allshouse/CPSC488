@@ -21,6 +21,8 @@ import { useStableCallback } from '@/lib/useStableCallback';
 interface Props {
   /** The session ended some other way (401): show the login page. */
   onLogout: () => void;
+  /** Told whether two-step is on once it's loaded and after each change, so other cards can ask for a code. */
+  onEnabledChange?: (enabled: boolean) => void;
 }
 
 // idle: the status and buttons. password/scan: the two setup steps. codes: new recovery codes,
@@ -37,7 +39,7 @@ export function groupSecret(secret: string): string {
  * password, then a code from the app to prove it works; turning it off or getting new recovery
  * codes needs the password and a code. The backend checks all of it again.
  */
-export default function TwoStepCard({ onLogout }: Props) {
+export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
   const [status, setStatus] = useState<MfaStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [view, setView] = useState<View>('idle');
@@ -73,6 +75,14 @@ export default function TwoStepCard({ onLogout }: Props) {
       cancelled = true;
     };
   }, [loggedOut, loadTries]);
+
+  // Every status change (the load, turning on, turning off) goes through setStatus, so watching
+  // `enabled` here catches all of them without each handler having to remember.
+  const enabled = status?.enabled;
+  const enabledChanged = useStableCallback((on: boolean) => onEnabledChange?.(on));
+  useEffect(() => {
+    if (enabled !== undefined) enabledChanged(enabled);
+  }, [enabled, enabledChanged]);
 
   // Switches view and clears every field and message, so a password or code never carries over.
   function show(next: View) {
@@ -133,6 +143,8 @@ export default function TwoStepCard({ onLogout }: Props) {
       setCode('');
       setRecoveryCodes(codes);
       setView('codes');
+      // The backend ends every other session when two-step goes on, so say so.
+      setDone('Two-step verification is on. Your other devices were signed out.');
     }, "Couldn't turn on two-step verification. Try again.");
   }
 
@@ -238,7 +250,7 @@ export default function TwoStepCard({ onLogout }: Props) {
       <div className="flex max-w-md flex-col gap-4">
         <Alert variant="success" role="status">
           <CheckCircle2 aria-hidden="true" />
-          Save these recovery codes somewhere safe. Each one works once if you lose your phone. You won&apos;t see them again.
+          {done && `${done} `}Save these recovery codes somewhere safe. Each one works once if you lose your phone. You won&apos;t see them again.
         </Alert>
         <ul className="grid gap-1 font-mono text-sm sm:grid-cols-2" aria-label="Recovery codes">
           {recoveryCodes.map((c) => (

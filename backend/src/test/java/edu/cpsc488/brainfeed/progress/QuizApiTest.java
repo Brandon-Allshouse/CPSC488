@@ -240,13 +240,11 @@ class QuizApiTest {
             for (int i = 0; i < 60; i++) {
                 results.add(pool.submit(() -> server.get("/api/leaderboard").statusCode()));
             }
-            int served = 0;
+            int[] byStatus = new int[600];
             for (Future<Integer> result : results) {
-                if (result.get() == 200) {
-                    served++;
-                }
+                byStatus[result.get()]++;
             }
-            assertEquals(LeaderboardController.PER_IP_PER_MINUTE, served);
+            ApiServer.assertGetBurstLimited(byStatus, 200, LeaderboardController.PER_IP_PER_MINUTE, 60, "/api/leaderboard");
         } finally {
             pool.shutdownNow();
         }

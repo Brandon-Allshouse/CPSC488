@@ -18,7 +18,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // RequestLimit over real HTTP with production's setup (App.configure). The test picks each
 // request's IP and user with headers, which only this test server reads, so it can check IPv6
@@ -111,14 +110,12 @@ class RequestLimitTest {
         for (int i = 0; i < 40; i++) {
             burst.add(() -> get("/read", "198.51.100.1", 1));
         }
-        int passed = 0;
+        int[] byStatus = new int[600];
         try (ExecutorService pool = Executors.newFixedThreadPool(20)) {
             for (Future<Integer> status : pool.invokeAll(burst)) {
-                int code = status.get();
-                assertTrue(code == 200 || code == 429);
-                passed += code == 200 ? 1 : 0;
+                byStatus[status.get()]++;
             }
         }
-        assertEquals(5, passed);
+        ApiServer.assertGetBurstLimited(byStatus, 200, 5, 40, "/read");
     }
 }

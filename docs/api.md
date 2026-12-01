@@ -32,8 +32,8 @@ When you add a route, add it here and, for `/api/me` and `/api/admin`, to `Acces
 | POST   | `/api/auth/mfa`      | `{ code }` (6-digit app code or a recovery code) | `200 { user }`, and sets session cookie. `401` wrong code, no or expired pending login, or 5 wrong codes |
 | POST   | `/api/auth/logout`   | none                            | `204`, and ends the session                        |
 | GET    | `/api/auth/me`       | none                            | `200 { user }`, or `401` if not logged in          |
-| DELETE | `/api/me/account`    | `{ password }` (login required) | `204`; deletes the account for good, ends all its sessions and clears the cookie |
-| PUT    | `/api/me/password`   | `{ currentPassword, newPassword }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password. Wrong passwords share the login limits (`429`) |
+| DELETE | `/api/me/account`    | `{ password, code? }` (login required) | `204`; deletes the account for good, ends all its sessions and clears the cookie. With two-step verification on, `code` (an app code or a recovery code) is required: `400` missing, `403` wrong, `429` too many |
+| PUT    | `/api/me/password`   | `{ currentPassword, newPassword, code? }` (login required) | `204`; signs out every other device and gives this browser a new session cookie. `403` wrong current password. Wrong passwords share the login limits (`429`). With two-step verification on, `code` is required (`400` missing, `403` wrong); it's checked after the new password passes the rules, so a rejected password doesn't use the code up |
 | PUT    | `/api/me/username`   | `{ username, password }` (login required) | `200 { user }` with the new username. `403` wrong password, `409` taken |
 
 `user` is `{ id, email, username, createdAt, admin }`. Other error codes: `400` invalid input, `403`
@@ -57,7 +57,7 @@ See SECURITY.md, "Two-step verification", for the rules behind it.
 |--------|------------------------------|-------------------------|------------------|
 | GET    | `/api/me/mfa`                | none                    | `200 { enabled, recoveryCodesLeft }` |
 | POST   | `/api/me/mfa/setup`          | `{ password }`          | `200 { secret, uri, qr: { size, rows } }`: the base32 secret, its `otpauth://` link and the QR code as `size` strings of `0`/`1`. Nothing changes for login yet. `403` wrong password, `409` already on |
-| POST   | `/api/me/mfa/enable`         | `{ code }`              | `200 { recoveryCodes }`: turns it on; the 10 codes are only ever in this response. `403` wrong code, `409` setup not started |
+| POST   | `/api/me/mfa/enable`         | `{ code }`              | `200 { recoveryCodes }`: turns it on; the 10 codes are only ever in this response. Signs out every other device (and ends logins waiting for a code) and gives this browser a new session cookie. `403` wrong code, `409` setup not started |
 | POST   | `/api/me/mfa/recovery-codes` | `{ password, code }`    | `200 { recoveryCodes }`: 10 new codes, the old ones stop working. `403` wrong password or code, `409` it's off |
 | DELETE | `/api/me/mfa`                | `{ password, code }`    | `204`: turns it off and deletes the secret and recovery codes. `403` wrong password or code, `409` it's off |
 

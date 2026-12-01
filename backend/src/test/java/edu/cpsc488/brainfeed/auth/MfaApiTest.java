@@ -141,6 +141,15 @@ class MfaApiTest {
         assertTrue(server.json(login).get("mfaRequired").asBoolean());
     }
 
+    String changePassword(String newPassword, String code) {
+        return "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"" + newPassword + "\""
+                + (code == null ? "" : ",\"code\":\"" + code + "\"") + "}";
+    }
+
+    String wrongCode(byte[] secret) {
+        return String.format("%06d", (Integer.parseInt(code(secret)) + 500_000) % 1_000_000);
+    }
+
     HttpResponse<String> codeStep(String code) {
         return server.send("POST", "/api/auth/mfa", codeJson(code));
     }
@@ -568,8 +577,7 @@ class MfaApiTest {
         try {
             HttpResponse<String> theirs = other.send("POST", "/api/auth/login", LOGIN);
             assertTrue(other.json(theirs).get("mfaRequired").asBoolean());
-            assertEquals(204, server.send("PUT", "/api/me/password",
-                    "{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"brave otter sings loudly\"}").statusCode());
+            assertEquals(204, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", code(secret))).statusCode());
             assertEquals(401, other.send("POST", "/api/auth/mfa", codeJson(code(secret))).statusCode());
         } finally {
             other.close();
@@ -592,9 +600,135 @@ class MfaApiTest {
         server.send("POST", "/api/auth/login", LOGIN);
         clock.nextStep();
         assertEquals(200, codeStep(code(secret)).statusCode());
-        assertEquals(204, server.send("DELETE", "/api/me/account", PASSWORD_JSON).statusCode());
+        clock.nextStep();
+        assertEquals(204, server.send("DELETE", "/api/me/account", passwordAndCode(code(secret))).statusCode());
         for (String table : new String[]{"user_mfa", "mfa_recovery_codes", "mfa_pending_logins"}) {
             assertEquals(0, TestDatabase.number("SELECT count(*) FROM " + table), table);
+        }
+    }
+
+    // --- a code for deleting the account and changing the password ---
+
+    @Test
+    void deletingTheAccountNeedsACodeToo() {
+        byte[] secret = signUpWithMfa();
+        HttpResponse<String> noCode = server.send("DELETE", "/api/me/account", PASSWORD_JSON);
+        assertEquals(400, noCode.statusCode());
+        assertTrue(noCode.body().contains("Enter the code from your authenticator app."), noCode.body());
+        HttpResponse<String> wrong = server.send("DELETE", "/api/me/account", passwordAndCode(wrongCode(secret)));
+        assertEquals(403, wrong.statusCode());
+        assertTrue(wrong.body().contains("That code isn't right."), wrong.body());
+        // a right code with the wrong password doesn't get past the password check
+        assertEquals(403, server.send("DELETE", "/api/me/account",
+                "{\"password\":\"not the right password\",\"code\":\"" + code(secret) + "\"}").statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM users"));
+
+        assertEquals(204, server.send("DELETE", "/api/me/account", passwordAndCode(code(secret))).statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void aRecoveryCodeCanDeleteTheAccount() {
+        signUpWithMfa();
+        assertEquals(204, server.send("DELETE", "/api/me/account", passwordAndCode(recoveryCodes.get(0))).statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void changingThePasswordNeedsACodeToo() {
+        byte[] secret = signUpWithMfa();
+        assertEquals(400, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", null)).statusCode());
+        assertEquals(403, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", wrongCode(secret))).statusCode());
+        server.send("POST", "/api/auth/logout", null);
+        // still the old password
+        assertTrue(server.json(server.send("POST", "/api/auth/login", LOGIN)).get("mfaRequired").asBoolean());
+    }
+
+    @Test
+    void aRejectedNewPasswordDoesntUseUpTheCode() {
+        byte[] secret = signUpWithMfa();
+        String code = code(secret);
+        assertEquals(400, server.send("PUT", "/api/me/password", changePassword("short", code)).statusCode());
+        assertEquals(204, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", code)).statusCode());
+    }
+
+    @Test
+    void theSameCodeCantBeUsedTwiceForAccountChanges() {
+        byte[] secret = signUpWithMfa();
+        String code = code(secret);
+        assertEquals(204, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", code)).statusCode());
+        assertEquals(403, server.send("DELETE", "/api/me/account",
+                "{\"password\":\"brave otter sings loudly\",\"code\":\"" + code + "\"}").statusCode());
+    }
+
+    @Test
+    void wrongCodesForAccountChangesCountTowardsTheSameLimit() {
+        byte[] secret = signUpWithMfa();
+        for (int i = 0; i < 10; i++) {
+            assertEquals(403, server.send("DELETE", "/api/me/account", passwordAndCode(wrongCode(secret))).statusCode());
+        }
+        assertEquals(429, server.send("DELETE", "/api/me/account", passwordAndCode(code(secret))).statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM users"));
+    }
+
+    @Test
+    void withTwoStepOffNoCodeIsNeededAndASentOneIsIgnored() {
+        server.send("POST", "/api/auth/register", AuthApiTest.REGISTER);
+        assertEquals(204, server.send("PUT", "/api/me/password", changePassword("brave otter sings loudly", "123456")).statusCode());
+        assertEquals(204, server.send("DELETE", "/api/me/account", "{\"password\":\"brave otter sings loudly\"}").statusCode());
+    }
+
+    // --- turning it on signs out other devices ---
+
+    @Test
+    void turningItOnSignsOutEveryOtherDevice() {
+        server.send("POST", "/api/auth/register", AuthApiTest.REGISTER);
+        ApiServer other = start(false);
+        ApiServer halfway = start(false);
+        try {
+            // another device signed in with only the password, and one that's partway into a login
+            assertTrue(other.json(other.send("POST", "/api/auth/login", LOGIN)).has("user"));
+            assertEquals(200, other.get("/api/auth/me").statusCode());
+
+            byte[] secret = turnOn();
+            assertEquals(401, other.get("/api/auth/me").statusCode());
+            assertEquals(200, server.get("/api/auth/me").statusCode());
+            assertEquals(1, TestDatabase.number("SELECT count(*) FROM sessions"));
+
+            // signing back in on the other device now needs a code
+            assertTrue(halfway.json(halfway.send("POST", "/api/auth/login", LOGIN)).get("mfaRequired").asBoolean());
+            assertEquals(200, halfway.send("POST", "/api/auth/mfa", codeJson(code(secret))).statusCode());
+        } finally {
+            other.close();
+            halfway.close();
+        }
+    }
+
+    @Test
+    void turningItOnGivesThisBrowserANewSessionCookie() {
+        HttpResponse<String> register = server.send("POST", "/api/auth/register", AuthApiTest.REGISTER);
+        String before = cookie(register, "brainfeed_session");
+        HttpResponse<String> setup = server.send("POST", "/api/me/mfa/setup", PASSWORD_JSON);
+        byte[] secret = TotpTest.fromBase32(server.json(setup).get("secret").asText());
+        HttpResponse<String> enable = server.send("POST", "/api/me/mfa/enable", codeJson(code(secret)));
+        String after = cookie(enable, "brainfeed_session");
+        assertTrue(after.contains("HttpOnly"), after);
+        assertNotEquals(before.split(";")[0], after.split(";")[0]);
+    }
+
+    @Test
+    void aWrongFirstCodeSignsNobodyOut() {
+        server.send("POST", "/api/auth/register", AuthApiTest.REGISTER);
+        ApiServer other = start(false);
+        try {
+            other.send("POST", "/api/auth/login", LOGIN);
+            HttpResponse<String> setup = server.send("POST", "/api/me/mfa/setup", PASSWORD_JSON);
+            byte[] secret = TotpTest.fromBase32(server.json(setup).get("secret").asText());
+            assertEquals(403, server.send("POST", "/api/me/mfa/enable", codeJson(wrongCode(secret))).statusCode());
+            assertEquals(200, other.get("/api/auth/me").statusCode());
+            assertEquals(2, TestDatabase.number("SELECT count(*) FROM sessions"));
+        } finally {
+            other.close();
         }
     }
 
@@ -613,7 +747,8 @@ class MfaApiTest {
 
         String log = Files.readString(logFile);
         for (String event : new String[]{"mfa_setup_started", "mfa_enabled", "login_password", "login_mfa",
-                "code reused", "mfa_recovery_code_used", "mfa_recovery_codes_replaced", "mfa_disabled"}) {
+                "code reused", "mfa_recovery_code_used", "mfa_recovery_codes_replaced", "mfa_disabled",
+                "other sessions ended"}) {
             assertTrue(log.contains(event), event);
         }
         assertFalse(log.contains(Totp.base32(secret)));

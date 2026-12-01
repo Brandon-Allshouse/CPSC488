@@ -12,7 +12,7 @@ import {
 } from '../api/feed';
 import { fetchWatchHistory, recordWatch } from '../api/history';
 import { fetchReadings, type Reading } from '../api/readings';
-import { scrollInto, useFakeIntersectionObserver } from '../test/fakeIntersectionObserver';
+import { scrollInto, useFakeIntersectionObserver, keepObserversOf } from '../test/fakeIntersectionObserver';
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import FeedPage, { suggestSubjects } from './FeedPage';
@@ -725,6 +725,22 @@ describe('FeedPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Test video 2')).toBeTruthy();
+  });
+
+  it("doesn't ask again for a scroll that arrives just as the page fails", async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false })
+      .mockRejectedValueOnce(new ApiError(429, 'Too many requests. Wait a minute and try again.'));
+    const { scrollToBottom, container } = renderFeed();
+    scrollToBottom();
+    await screen.findByText('Test video 1');
+    const lateScroll = keepObserversOf(container.querySelector('.feed-sentinel')!);
+    scrollToBottom();
+    await screen.findByRole('alert');
+
+    lateScroll();
+    await settle();
+    expect(fetchFeed).toHaveBeenCalledTimes(2);
   });
 
   it('shows the username and sign out action in the profile menu', () => {

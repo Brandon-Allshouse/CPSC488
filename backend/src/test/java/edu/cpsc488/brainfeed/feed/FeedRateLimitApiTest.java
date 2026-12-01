@@ -103,8 +103,8 @@ class FeedRateLimitApiTest {
     void theFeedIsLimitedPerIp() throws Exception {
         // pages without topics are a 400, but still count
         int[] flood = burst(FeedController.FEED_PER_IP_PER_MINUTE + 50, () -> server.get("/api/feed"));
-        assertEquals(FeedController.FEED_PER_IP_PER_MINUTE, flood[400]);
-        assertEquals(50, flood[429]);
+        ApiServer.assertGetBurstLimited(flood, 400, FeedController.FEED_PER_IP_PER_MINUTE,
+                FeedController.FEED_PER_IP_PER_MINUTE + 50, "/api/feed");
 
         HttpResponse<String> refused = server.get("/api/feed?topics=" + math);
         assertEquals(429, refused.statusCode());
@@ -117,7 +117,8 @@ class FeedRateLimitApiTest {
     void topicsInterestsAndFeedbackListsAreLimitedPerIp() throws Exception {
         // a guest asking for someone's interests is a 401, but still counts
         int[] flood = burst(FeedController.READS_PER_IP_PER_MINUTE, () -> server.get("/api/me/interests"));
-        assertEquals(FeedController.READS_PER_IP_PER_MINUTE, flood[401]);
+        ApiServer.assertGetBurstLimited(flood, 401, FeedController.READS_PER_IP_PER_MINUTE,
+                FeedController.READS_PER_IP_PER_MINUTE, "/api/me/interests");
 
         assertEquals(429, server.get("/api/topics").statusCode());
         assertEquals(429, server.get("/api/me/video-feedback").statusCode());
@@ -171,7 +172,8 @@ class FeedRateLimitApiTest {
     @Test
     void playlistListsAreLimitedPerIp() throws Exception {
         int[] flood = burst(FeedController.READS_PER_IP_PER_MINUTE, () -> server.get("/api/me/playlists"));
-        assertEquals(FeedController.READS_PER_IP_PER_MINUTE, flood[401]);
+        ApiServer.assertGetBurstLimited(flood, 401, FeedController.READS_PER_IP_PER_MINUTE,
+                FeedController.READS_PER_IP_PER_MINUTE, "/api/me/playlists");
         assertEquals(429, server.get("/api/me/playlists").statusCode());
     }
 }
