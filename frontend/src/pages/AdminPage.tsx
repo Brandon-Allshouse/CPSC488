@@ -8,6 +8,8 @@ import {
   Film,
   Flag,
   History,
+  KeyRound,
+  Loader2,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -29,6 +31,7 @@ import {
   fetchReportedQuizzes,
   fetchSecurityLog,
   hideReading,
+  isTwoStepRequired,
   refreshReading,
   removeAiTopic,
   rewriteQuiz,
@@ -49,6 +52,7 @@ import {
   type SecurityEvent,
 } from '../api/admin';
 import { ApiError } from '../api/client';
+import { fetchMfaStatus } from '../api/mfa';
 import { parseYoutubeId } from '../validation';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
@@ -245,6 +249,24 @@ function DateAndIp({ date, ip }: { date: string | null; ip: string | null }) {
   );
 }
 
+/** Shown instead of the admin tools while the admin's two-step verification is off. */
+function TwoStepRequired({ onShowAccount }: { onShowAccount?: () => void }) {
+  return (
+    <AdminSection
+      id="admin-two-step"
+      title="Turn on two-step verification"
+      icon={<KeyRound />}
+      description="Admin accounts can see every user's email and ban people, so a password alone isn't enough to protect them. Turn on two-step verification on your Account page, then come back here."
+    >
+      {onShowAccount && (
+        <div>
+          <Button onClick={onShowAccount}>Go to Account</Button>
+        </div>
+      )}
+    </AdminSection>
+  );
+}
+
 /** A full-width row for an empty table ("No users found." or "Loading…"). */
 function EmptyRow({ columns, children }: { columns: number; children: ReactNode }) {
   return (
@@ -287,10 +309,18 @@ export default function AdminPage(navigation: PageNavigation) {
   const [loaded, setLoaded] = useState(false);
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
+  // The backend refuses every admin request until two-step verification is on, so the page checks
+  // that first and shows what to do instead of a wall of errors. 'failed': the check itself failed.
+  const [twoStep, setTwoStep] = useState<'checking' | 'on' | 'off' | 'failed'>('checking');
+  // Bumped by "Try again" after a failed check, which runs the check again.
+  const [checkTries, setCheckTries] = useState(0);
 
-  // 401: the session is gone, so back to login. 403: not an admin (anymore). Anything else: its message.
+  // 401: the session is gone, so back to login. 403: two-step got turned off (say, in another tab)
+  // or not an admin (anymore). Anything else: its message.
   function handleError(err: unknown) {
-    if (err instanceof ApiError && err.status === 401) {
+    if (isTwoStepRequired(err)) {
+      setTwoStep('off');
+    } else if (err instanceof ApiError && err.status === 401) {
       onLogout();
     } else if (err instanceof ApiError && err.status === 403) {
       setError('You need admin access to use this page.');
@@ -332,17 +362,44 @@ export default function AdminPage(navigation: PageNavigation) {
 
   const shownEvents = failuresOnly ? securityEvents.filter((e) => e.outcome === 'failure') : securityEvents;
 
-  // Loads every table at once when the page opens. One failure shows an error but doesn't stop
-  // the other tables from filling in.
+  // Checks two-step verification, then loads every table at once. Nothing admin-only is asked for
+  // while two-step is off. One table failing shows an error but doesn't stop the others filling in.
+  // `cancelled` drops the answer if the page is gone or the check was started again.
   useEffect(() => {
     if (!user?.admin) return;
-    void Promise.allSettled([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).then((results) => {
-      const failed = results.find((result) => result.status === 'rejected');
-      if (failed) handleError(failed.reason);
-      setLoaded(true);
-    });
-    // Runs once when the page opens; the user doesn't change while it's open.
-  }, [user]);
+    let cancelled = false;
+    setTwoStep('checking');
+    setError(null);
+    fetchMfaStatus().then(
+      (status) => {
+        if (cancelled) return;
+        if (!status.enabled) {
+          setTwoStep('off');
+          return;
+        }
+        setTwoStep('on');
+        void Promise.allSettled([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).then((results) => {
+          if (cancelled) return;
+          const failed = results.find((result) => result.status === 'rejected');
+          if (failed) handleError(failed.reason);
+          setLoaded(true);
+        });
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onLogout();
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Couldn't check your two-step verification.");
+        setTwoStep('failed');
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Runs when the page opens and on "Try again"; the user doesn't change while it's open.
+  }, [user, checkTries]);
 
   // Until the first load is done, an empty table means "still loading", not "nothing there".
   const shown = (empty: string) => (loaded ? empty : 'Loading…');
@@ -451,6 +508,29 @@ export default function AdminPage(navigation: PageNavigation) {
     );
   }
 
+  if (twoStep !== 'on') {
+    return (
+      <PageLayout {...navigation} name="admin" title="Admin">
+        {twoStep === 'checking' && (
+          <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            Loading…
+          </p>
+        )}
+        {twoStep === 'failed' && (
+          <Alert variant="destructive" role="alert">
+            <CircleAlert aria-hidden="true" />
+            <span>{error}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => setCheckTries((n) => n + 1)}>
+              Try again
+            </Button>
+          </Alert>
+        )}
+        {twoStep === 'off' && <TwoStepRequired onShowAccount={navigation.onShowAccount} />}
+      </PageLayout>
+    );
+  }
+
   const statTiles: [string, number | undefined, ReactNode][] = [
     ['Users', stats?.users, <Users key="users" />],
     ['Banned users', stats?.bannedUsers, <UserX key="banned-users" />],
@@ -475,9 +555,6 @@ export default function AdminPage(navigation: PageNavigation) {
       )}
 
       <AdminSection id="admin-overview" title="Overview" icon={<ShieldCheck />}>
-        <p className="admin-mfa-tip mb-3 text-sm text-muted-foreground">
-          Admin accounts are the ones most worth stealing. Turn on two-step verification on your Account page.
-        </p>
         <dl className="admin-stats grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {statTiles.map(([label, value, icon]) => (
             <div key={label} className="rounded-lg border bg-background/50 p-4 transition-colors duration-150 hover:border-primary/50">

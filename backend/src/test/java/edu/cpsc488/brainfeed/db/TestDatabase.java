@@ -99,7 +99,19 @@ public final class TestDatabase {
                 username.toLowerCase() + "@sru.edu", username, FAKE_HASH);
     }
 
+    /**
+     * Makes the user an admin with two-step verification on, which the admin routes require
+     * (AdminController.checkAccess). The secret is filler: only {@code enabled_at} is checked
+     * there. Use {@link #makeAdminWithoutTwoStep} to test the refusal.
+     */
     public static void makeAdmin(long userId) {
+        makeAdminWithoutTwoStep(userId);
+        exec("INSERT INTO user_mfa (user_id, secret_encrypted, enabled_at) VALUES (?, ?, now()) "
+                + "ON CONFLICT (user_id) DO UPDATE SET enabled_at = now()", userId, new byte[49]);
+    }
+
+    /** Sets only the admin flag, as psql would: the admin routes refuse this user until two-step is on. */
+    public static void makeAdminWithoutTwoStep(long userId) {
         exec("UPDATE users SET is_admin = true WHERE id = ?", userId);
     }
 

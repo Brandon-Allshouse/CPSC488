@@ -10,7 +10,8 @@ to about 8 minutes; the "if short on time" notes bring it down to 5.
   get `testuser` and the admin `testadmin`.
 - Open one video's summary and quiz beforehand, so it's already saved. The first summary after a
   restart can take 20 to 40 seconds on a laptop CPU.
-- Have an authenticator app on your phone if you'll show two-step verification.
+- Have an authenticator app on your phone, and turn on two-step verification for `testadmin`
+  (Account page) before you present: the admin page only opens for admins who have it.
 - Have your editor open on the repo, and a terminal in the repo folder.
 
 ## 1. What BrainFeed is (30 seconds)

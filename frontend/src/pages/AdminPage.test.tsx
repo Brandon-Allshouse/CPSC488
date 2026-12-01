@@ -22,13 +22,17 @@ import {
   unbanUser,
   unbanVideo,
   unhideReading,
+  TWO_STEP_REQUIRED,
   type AdminUser,
   type ReportedQuiz,
 } from '../api/admin';
 import { ApiError } from '../api/client';
+import { fetchMfaStatus } from '../api/mfa';
 import AdminPage from './AdminPage';
 
-vi.mock('../api/admin', () => ({
+// The real TWO_STEP_REQUIRED and isTwoStepRequired stay, so the page's check is the one tested.
+vi.mock('../api/admin', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/admin')>()),
   fetchAdminStats: vi.fn(),
   searchUsers: vi.fn(),
   banUser: vi.fn(),
@@ -50,6 +54,8 @@ vi.mock('../api/admin', () => ({
   hideReading: vi.fn(),
   unhideReading: vi.fn(),
 }));
+
+vi.mock('../api/mfa', () => ({ fetchMfaStatus: vi.fn() }));
 
 function reportedQuiz(overrides: Partial<ReportedQuiz> = {}): ReportedQuiz {
   return {
@@ -94,6 +100,7 @@ const handlers = {
   onShowLikedVideos: vi.fn(),
   onShowLeaderboard: vi.fn(),
   onShowAdmin: vi.fn(),
+  onShowAccount: vi.fn(),
   onLogout: vi.fn(),
 };
 
@@ -105,8 +112,17 @@ function usersTable() {
   return screen.getByRole('region', { name: 'Users' });
 }
 
+// The sections appear once the two-step check has answered, so wait for them.
+function findSection(name: string) {
+  return screen.findByRole('region', { name });
+}
+
+// Every admin request the page can make when it opens.
+const ADMIN_LOADS = [fetchAdminStats, searchUsers, searchVideos, fetchBannedVideos, fetchAdminActions, fetchAiTopics, fetchSecurityLog, fetchReportedQuizzes, searchReadings];
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: true, recoveryCodesLeft: 10 });
   vi.mocked(fetchSecurityLog).mockResolvedValue([]);
   vi.mocked(fetchAdminStats).mockResolvedValue({ users: 3, bannedUsers: 0, admins: 1, videos: 12, bannedVideos: 1 });
   vi.mocked(searchUsers).mockResolvedValue([
@@ -177,6 +193,7 @@ describe('AdminPage', () => {
     expect(screen.getByRole('alert').textContent).toBe('You need admin access to use this page.');
     expect(fetchAdminStats).not.toHaveBeenCalled();
     expect(searchUsers).not.toHaveBeenCalled();
+    expect(fetchMfaStatus).not.toHaveBeenCalled();
   });
 
   it('turns away guests too', () => {
@@ -194,9 +211,72 @@ describe('AdminPage', () => {
     expect(screen.getByText('Banned video')).toBeTruthy();
   });
 
-  it('recommends two-step verification to admins', () => {
-    renderPage();
-    expect(screen.getByText(/Turn on two-step verification on your Account page/)).toBeTruthy();
+  describe('two-step verification', () => {
+    it('asks for two-step verification first and loads nothing admin-only without it', async () => {
+      vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: false, recoveryCodesLeft: 0 });
+      renderPage();
+      const card = await findSection('Turn on two-step verification');
+      expect(within(card).getByText(/a password alone isn't enough/)).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Users' })).toBeNull();
+      for (const load of ADMIN_LOADS) expect(load).not.toHaveBeenCalled();
+
+      fireEvent.click(within(card).getByRole('button', { name: 'Go to Account' }));
+      expect(handlers.onShowAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows Loading… while it checks', async () => {
+      vi.mocked(fetchMfaStatus).mockReturnValue(new Promise(() => undefined));
+      renderPage();
+      expect((await screen.findByRole('status')).textContent).toBe('Loading…');
+      expect(screen.queryByRole('region', { name: 'Users' })).toBeNull();
+      expect(fetchAdminStats).not.toHaveBeenCalled();
+    });
+
+    it('loads the admin tools when it is on', async () => {
+      renderPage();
+      expect(await screen.findByText('testuser')).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Turn on two-step verification' })).toBeNull();
+      for (const load of ADMIN_LOADS) expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends the user to log in again when the check says the session is gone', async () => {
+      vi.mocked(fetchMfaStatus).mockRejectedValue(new ApiError(401, 'Not logged in.'));
+      renderPage();
+      await vi.waitFor(() => expect(handlers.onLogout).toHaveBeenCalledTimes(1));
+      expect(fetchAdminStats).not.toHaveBeenCalled();
+    });
+
+    it('shows the error with Try again, which checks again', async () => {
+      vi.mocked(fetchMfaStatus)
+        .mockRejectedValueOnce(new ApiError(503, 'The database is busy. Try again in a moment.'))
+        .mockResolvedValue({ enabled: true, recoveryCodesLeft: 10 });
+      renderPage();
+      expect((await screen.findByRole('alert')).textContent).toContain('The database is busy.');
+      expect(fetchAdminStats).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('testuser')).toBeTruthy();
+      expect(fetchMfaStatus).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('shows the card when the backend says two-step got turned off', async () => {
+      vi.mocked(fetchAdminStats).mockRejectedValue(new ApiError(403, TWO_STEP_REQUIRED));
+      renderPage();
+      expect(await findSection('Turn on two-step verification')).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Users' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('shows the card when an action is refused because two-step got turned off', async () => {
+      vi.mocked(banUser).mockRejectedValue(new ApiError(403, TWO_STEP_REQUIRED));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Ban testuser' }));
+      fireEvent.change(screen.getByLabelText('Reason for banning testuser'), { target: { value: 'Spamming' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm ban' }));
+      expect(await findSection('Turn on two-step verification')).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Users' })).toBeNull();
+    });
   });
 
   it('asks for a reason before banning a user', async () => {
@@ -256,7 +336,7 @@ describe('AdminPage', () => {
   it('says the tables are loading until the first answers arrive', async () => {
     vi.mocked(searchUsers).mockReturnValue(new Promise(() => undefined));
     renderPage();
-    expect(within(usersTable()).getByText('Loading…')).toBeTruthy();
+    expect(await within(await findSection('Users')).findByText('Loading…')).toBeTruthy();
     expect(within(usersTable()).queryByText('No users found.')).toBeNull();
   });
 
@@ -387,7 +467,7 @@ describe('AdminPage', () => {
 
   it('shows where each user signed up and last logged in from', async () => {
     renderPage();
-    const row = (await within(usersTable()).findByText('testuser')).closest('tr')!;
+    const row = (await within(await findSection('Users')).findByText('testuser')).closest('tr')!;
     expect(within(row).getByText('192.0.2.10')).toBeTruthy();
     expect(within(row).getByText('198.51.100.7')).toBeTruthy();
   });
@@ -395,7 +475,7 @@ describe('AdminPage', () => {
   it('says when an older account has no recorded IPs', async () => {
     vi.mocked(searchUsers).mockResolvedValue([userRow({ signupIp: null, lastLoginIp: null, lastLoginAt: null })]);
     renderPage();
-    const row = (await within(usersTable()).findByText('testuser')).closest('tr')!;
+    const row = (await within(await findSection('Users')).findByText('testuser')).closest('tr')!;
     expect(within(row).getAllByText('Unknown IP')).toHaveLength(2);
     expect(within(row).getByText('Never')).toBeTruthy();
   });
@@ -428,7 +508,7 @@ describe('AdminPage', () => {
 
   it('lists AI-added topics with who added them and how many picked them', async () => {
     renderPage();
-    const section = screen.getByRole('region', { name: 'AI-added topics' });
+    const section = await findSection('AI-added topics');
     expect(await within(section).findByText('Black Holes')).toBeTruthy();
     expect(within(section).getByText('otheruser')).toBeTruthy();
     expect(within(section).getByText('3')).toBeTruthy();
@@ -439,7 +519,7 @@ describe('AdminPage', () => {
 
   it('asks for a reason before removing an AI topic', async () => {
     renderPage();
-    const section = screen.getByRole('region', { name: 'AI-added topics' });
+    const section = await findSection('AI-added topics');
     fireEvent.click(await within(section).findByRole('button', { name: 'Remove Black Holes' }));
     const confirm = within(section).getByRole('button', { name: 'Confirm removal' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
@@ -585,10 +665,6 @@ describe('AdminPage', () => {
   });
 
   describe('reported quizzes', () => {
-    function quizSection() {
-      return screen.getByRole('region', { name: 'Reported quizzes' });
-    }
-
     it('shows each reported quiz with its answer key and what reporters said, as plain text', async () => {
       vi.mocked(fetchReportedQuizzes).mockResolvedValue([reportedQuiz({ details: ['<b>It is sunlight</b>'] })]);
       const { container } = renderPage();
@@ -606,7 +682,7 @@ describe('AdminPage', () => {
 
     it('says when nothing is reported', async () => {
       renderPage();
-      expect(await within(quizSection()).findByText('No reported quizzes.')).toBeTruthy();
+      expect(await within(await findSection('Reported quizzes')).findByText('No reported quizzes.')).toBeTruthy();
     });
 
     it('asks for a reason, then rewrites the quiz', async () => {
@@ -642,9 +718,13 @@ describe('AdminPage', () => {
       return screen.getByRole('region', { name: 'Quick reads' });
     }
 
+    function findReadingsTable() {
+      return findSection('Quick reads');
+    }
+
     it('lists readings with their state', async () => {
       renderPage();
-      expect(await within(readingsTable()).findByText('Algebra 2')).toBeTruthy();
+      expect(await within(await findReadingsTable()).findByText('Algebra 2')).toBeTruthy();
       const link = within(readingsTable()).getByRole('link', { name: 'Algebra' });
       expect(link.getAttribute('href')).toBe('https://en.wikipedia.org/?curid=2');
       expect(link.getAttribute('rel')).toBe('noopener noreferrer');
@@ -655,7 +735,7 @@ describe('AdminPage', () => {
 
     it('searches by topic name', async () => {
       renderPage();
-      await within(readingsTable()).findByText('Algebra 2');
+      await within(await findReadingsTable()).findByText('Algebra 2');
       fireEvent.change(screen.getByLabelText('Search Quick reads'), { target: { value: 'alg' } });
       fireEvent.submit(screen.getByLabelText('Search Quick reads').closest('form')!);
       await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('alg'));
@@ -695,7 +775,7 @@ describe('AdminPage', () => {
         { id: 3, admin: 'testadmin', action: 'rewrite_quiz', target: 'video000001', reason: 'Wrong', ip: null, createdAt: '2026-11-30T00:00:00Z' },
       ]);
       renderPage();
-      const log = screen.getByRole('region', { name: 'Recent admin actions' });
+      const log = await findSection('Recent admin actions');
       expect(await within(log).findByText('Hid Quick read')).toBeTruthy();
       expect(within(log).getByText('Rewrote quiz')).toBeTruthy();
     });

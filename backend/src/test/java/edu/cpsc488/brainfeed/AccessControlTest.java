@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 
@@ -131,8 +132,9 @@ class AccessControlTest {
             new FeedController(topics, videos, auth, ids -> false).register(routes);
             new SavedVideoController(new SavedVideoRepository(data), auth).register(routes);
             new StudyNoteController(new StudyNoteRepository(data), auth).register(routes);
-            new AdminController(new AdminRepository(data), auth).register(routes);
-            new ExportController(new AdminRepository(data), auth).register(routes);
+            AdminController admin = new AdminController(new AdminRepository(data), auth);
+            admin.register(routes);
+            new ExportController(new AdminRepository(data), admin).register(routes);
             new WatchHistoryController(new WatchHistoryRepository(data, WatchHistoryController.LIMIT), auth).register(routes);
             new PlaylistController(new PlaylistRepository(data), auth).register(routes);
             new LearningProgressController(
@@ -172,6 +174,26 @@ class AccessControlTest {
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM users WHERE banned_at IS NOT NULL"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
+    }
+
+    @Test
+    void adminsWithoutTwoStepGet403OnEveryAdminRoute() {
+        server.send("POST", "/api/auth/register",
+                "{\"email\":\"admin@sru.edu\",\"username\":\"testadmin\",\"password\":\"quiet lemon river walk\"}");
+        long id = TestDatabase.number("SELECT id FROM users WHERE username = 'testadmin'");
+        TestDatabase.makeAdminWithoutTwoStep(id);
+        for (String[] route : ADMIN_ROUTES) {
+            HttpResponse<String> refused = server.send(route[0], route[1], route[2]);
+            assertEquals(403, refused.statusCode(), route[0] + " " + route[1]);
+            assertEquals(AdminController.TWO_STEP_REQUIRED, server.json(refused).get("error").asText());
+        }
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
+
+        // with two-step on, the same admin gets in
+        TestDatabase.makeAdmin(id);
+        assertEquals(200, server.get("/api/admin/stats").statusCode());
+        assertEquals(200, server.get("/api/admin/actions/export").statusCode());
     }
 
     @Test

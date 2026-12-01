@@ -49,6 +49,7 @@ import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
 import edu.cpsc488.brainfeed.progress.QuizAttemptRepository;
 import edu.cpsc488.brainfeed.review.MissedQuestionController;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
+import edu.cpsc488.brainfeed.study.LatexCleanup;
 import edu.cpsc488.brainfeed.study.QuizReportController;
 import edu.cpsc488.brainfeed.study.QuizReportRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
@@ -226,7 +227,7 @@ public class App {
         TopicFinderController topicFinder = new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth);
         AdminRepository adminRepository = new AdminRepository(dataSource);
         AdminController admin = new AdminController(adminRepository, auth, securityLogFile);
-        ExportController exports = new ExportController(adminRepository, auth);
+        ExportController exports = new ExportController(adminRepository, admin);
         WatchHistoryController history = new WatchHistoryController(
                 new WatchHistoryRepository(dataSource, WatchHistoryController.LIMIT), auth);
         PlaylistController playlists = new PlaylistController(new PlaylistRepository(dataSource), auth);
@@ -256,6 +257,9 @@ public class App {
             return thread;
         });
         retentionWorker.scheduleWithFixedDelay(new IpRetention(dataSource), 0, 1, TimeUnit.DAYS);
+        // Quizzes saved with LaTeX before the parser refused it are removed once at startup, so
+        // they're written again when opened. Same thread: it's one quick pass over video_study.
+        retentionWorker.execute(new LatexCleanup(new StudyRepository(dataSource)));
 
         Javalin app = Javalin.create(config -> {
             configure(config, secureCookies, allowedOrigins);

@@ -14,7 +14,9 @@ Every endpoint the backend serves, with request and response shapes. The package
   otherwise). The frontend's `request()` in `api/client.ts` handles this.
 - Bodies are at most 16 KB, and unknown JSON fields are a `400`.
 - `/api/me/...` routes need a login (`401` otherwise) and always act on the user from the session
-  cookie. `/api/admin/...` routes also need an admin (`403` otherwise).
+  cookie. `/api/admin/...` routes also need an admin with two-step verification on (`403 { error: "Admins only." }`
+  for others, and `403 { error: "Turn on two-step verification on the Account page to use the admin
+  tools." }` for an admin without it).
 - Going over a rate limit is a `429` with a message saying to wait a minute. Each endpoint's limit
   is listed with it; they're counted per IP address (an IPv6 address by its /64), some per account
   too, and before the request is checked, so bad requests count as well.

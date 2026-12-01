@@ -573,6 +573,10 @@ powershell -ExecutionPolicy Bypass -File scripts\create-test-accounts.ps1   # or
 | User | `test@sru.edu` | `testuser` | `quiet lemon river walk` |
 | Admin | `admin@sru.edu` | `testadmin` | `brave otter sings loudly` |
 
+Admins need two-step verification for the admin page, so the first time you sign in as
+`testadmin`, open **Account** and turn it on with an authenticator app on your phone (Google
+Authenticator, Microsoft Authenticator and the like all work). Save the recovery codes it shows.
+
 These are for your own laptop only: the passwords are public, so never create them on a server
 anyone else can reach. There are no built-in accounts, on purpose (SECURITY.md, "Default credentials").
 
@@ -609,11 +613,12 @@ UPDATE users SET is_admin = true WHERE username = 'testuser';
 ```
 
 The change takes effect on that user's next request; reload the page and **Admin** appears in the
-Profile menu. Set it back to `false` the same way to remove access. An admin can't be banned, so
+Profile menu. The admin tools only open once the account has two-step verification on (Account
+page); until then the admin page says so and every `/api/admin` request is refused. Set it back to `false` the same way to remove access. An admin can't be banned, so
 remove admin access first if you ever need to. Admins can delete their own account like anyone
 else, except the last one: make someone else an admin first, so there's always someone who can
-moderate. Every admin should turn on two-step verification (Account page), since admin accounts
-are the most valuable ones to steal; it isn't forced yet (SECURITY.md, gap 12).
+moderate. An admin who loses their phone signs in with a recovery code; one who loses both is
+helped the same way as any user (SECURITY.md, gap 1).
 
 ## Security
 

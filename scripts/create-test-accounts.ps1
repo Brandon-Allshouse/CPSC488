@@ -39,4 +39,5 @@ Register-TestAccount 'admin@sru.edu' 'testadmin' 'brave otter sings loudly'
 # quotes from arguments it passes to other programs.
 "UPDATE users SET is_admin = true WHERE email = 'admin@sru.edu';" |
     docker compose exec -T db sh -c 'psql -q -U $POSTGRES_USER -d $POSTGRES_DB'
-Write-Output 'testadmin is an admin. Log in at http://localhost:5173'
+Write-Output 'testadmin is an admin. Log in at http://localhost:5173, then turn on two-step verification'
+Write-Output 'on the Account page: the admin tools need it.'
