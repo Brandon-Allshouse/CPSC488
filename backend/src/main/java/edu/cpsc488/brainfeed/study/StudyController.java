@@ -8,6 +8,8 @@ import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.feed.NumberInput;
 import edu.cpsc488.brainfeed.progress.QuizAttemptRepository;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
@@ -18,7 +20,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * A video's summary and quiz (see "Study API" and "How scoring works" in docs/api.md).
@@ -34,15 +35,13 @@ import java.util.regex.Pattern;
  */
 public class StudyController {
 
-    private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     // Answering takes reading a question and clicking, so 30 a minute is far more than a person
     // does. It stops a script from hammering the endpoint. The IP limit is higher because a class
     // on one network shares an IP.
     static final int ANSWERS_PER_USER_PER_MINUTE = 30;
     static final int ANSWERS_PER_IP_PER_MINUTE = 120;
-    // Matches StudyParser.MAX_QUESTIONS and StudyParser.OPTIONS (and the quiz_attempts CHECKs in R__schema.sql).
-    private static final int MAX_QUESTIONS = 3;
-    private static final int OPTIONS = 4;
+    static final String NO_QUIZ_YET = "This video has no quiz yet.";
+    public static final String ANSWERING_TOO_FAST = "You're answering very fast. Wait a minute and try again.";
 
     /** The answer body: {"question": 0-2, "choice": 0-3}. Read as JSON nodes so "1", 1.5 and null are refused. */
     record AnswerRequest(JsonNode question, JsonNode choice) {
@@ -75,7 +74,7 @@ public class StudyController {
         String youtubeId = youtubeId(ctx);
         StudyGenerator.Result result = generator.request(youtubeId, ctx.ip());
         if (result.status() == StudyGenerator.Status.NOT_FOUND) {
-            throw ApiException.notFound("Video not found.");
+            throw ApiException.notFound(FeedController.VIDEO_NOT_FOUND);
         }
         ctx.json(body(result));
     }
@@ -105,11 +104,25 @@ public class StudyController {
 
         String youtubeId = youtubeId(ctx);
         AnswerRequest request = RequestBodies.parse(ctx, AnswerRequest.class);
-        int questionIndex = smallInt(request.question(), MAX_QUESTIONS, "question");
-        int choice = smallInt(request.choice(), OPTIONS, "choice");
+        int questionIndex = NumberInput.index(request.question(), StudyMaterial.MAX_QUESTIONS, "Question");
+        int choice = NumberInput.index(request.choice(), StudyMaterial.OPTIONS, "Choice");
 
+        StudyMaterial.Question question = findQuestion(youtubeId, questionIndex, choice);
+        boolean correct = choice == question.answerIndex();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("correct", correct);
+        body.put("answerIndex", question.answerIndex());
+        body.put("explanation", question.explanation());
+        body.put("signedIn", user.isPresent());
+        body.putAll(score(user, youtubeId, questionIndex, choice, correct));
+        ctx.json(body);
+    }
+
+    /** The saved question being answered. 404 without a quiz, 400 for a question or option it doesn't have. */
+    private StudyMaterial.Question findQuestion(String youtubeId, int questionIndex, int choice) {
         StudyMaterial material = repository.find(youtubeId)
-                .orElseThrow(() -> ApiException.notFound("This video has no quiz yet."));
+                .orElseThrow(() -> ApiException.notFound(NO_QUIZ_YET));
         List<StudyMaterial.Question> questions = material.questions();
         if (questionIndex >= questions.size()) {
             throw ApiException.badRequest("That question doesn't exist.");
@@ -118,26 +131,29 @@ public class StudyController {
         if (choice >= question.options().size()) {
             throw ApiException.badRequest("That option doesn't exist.");
         }
-        boolean correct = choice == question.answerIndex();
+        return question;
+    }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("correct", correct);
-        body.put("answerIndex", question.answerIndex());
-        body.put("explanation", question.explanation());
-        body.put("signedIn", user.isPresent());
+    /**
+     * Saves a signed-in user's answer and says what it earned. Guests' answers aren't saved, so
+     * they never count. LinkedHashMap because streak is null for guests, which Map.of refuses.
+     */
+    private Map<String, Object> score(Optional<User> user, String youtubeId, int questionIndex, int choice,
+                                      boolean correct) {
+        Map<String, Object> score = new LinkedHashMap<>();
         if (user.isEmpty()) {
-            body.put("counted", false);
-            body.put("pointsEarned", 0);
-            body.put("streak", null);
-        } else {
-            QuizAttemptRepository.Recorded recorded = attempts
-                    .record(user.get().id(), youtubeId, questionIndex, choice, correct)
-                    .orElseThrow(() -> ApiException.notFound("This video has no quiz yet."));
-            body.put("counted", recorded.counted());
-            body.put("pointsEarned", recorded.pointsEarned());
-            body.put("streak", recorded.streak());
+            score.put("counted", false);
+            score.put("pointsEarned", 0);
+            score.put("streak", null);
+            return score;
         }
-        ctx.json(body);
+        QuizAttemptRepository.Recorded recorded = attempts
+                .record(user.get().id(), youtubeId, questionIndex, choice, correct)
+                .orElseThrow(() -> ApiException.notFound(NO_QUIZ_YET));
+        score.put("counted", recorded.counted());
+        score.put("pointsEarned", recorded.pointsEarned());
+        score.put("streak", recorded.streak());
+        return score;
     }
 
     // Counted before the input is checked, so a flood of bad requests is limited too. Each limit is
@@ -153,25 +169,12 @@ public class StudyController {
         if (!allowed) {
             SecurityLog.failure("quiz_answer_rate_limited", ctx, user.map(User::id).orElse(null),
                     "too many quiz answers");
-            throw ApiException.tooManyRequests("You're answering very fast. Wait a minute and try again.");
+            throw ApiException.tooManyRequests(ANSWERING_TOO_FAST);
         }
     }
 
     /** The path's video id. Anything but 11 letters, digits, - or _ is a 400. */
     private static String youtubeId(Context ctx) {
-        String youtubeId = ctx.pathParam("youtubeId");
-        if (!YOUTUBE_ID.matcher(youtubeId).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
-        }
-        return youtubeId;
-    }
-
-    /** A whole number from 0 to below {@code limit}. Strings, decimals, null and big numbers are a 400. */
-    static int smallInt(JsonNode node, int limit, String name) {
-        if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()
-                || node.intValue() < 0 || node.intValue() >= limit) {
-            throw ApiException.badRequest("Invalid " + name + ".");
-        }
-        return node.intValue();
+        return FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
     }
 }

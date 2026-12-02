@@ -11,6 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+// CSV cell escaping, including the apostrophe that stops formulas from running in a spreadsheet.
 class CsvFileTest {
 
     @TempDir

@@ -1,8 +1,7 @@
 // Typed wrappers around the backend's /api/admin endpoints (see the README's "Admin API" table).
 // Every one of them returns 403 unless the logged-in user is an admin.
 
-import { ApiError, OFFLINE_MESSAGE, request } from './client';
-import { saveFile } from '@/lib/download';
+import { ApiError, downloadFile, HttpStatus, request } from './client';
 import { isArticleUrl } from './readings';
 
 // The 403 message every /api/admin request gets from an admin who hasn't turned on two-step
@@ -12,7 +11,7 @@ export const TWO_STEP_REQUIRED = 'Turn on two-step verification on the Account p
 
 /** True when an admin request was refused only because the admin's two-step verification is off. */
 export function isTwoStepRequired(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 403 && err.message === TWO_STEP_REQUIRED;
+  return err instanceof ApiError && err.status === HttpStatus.Forbidden && err.message === TWO_STEP_REQUIRED;
 }
 
 export interface AdminStats {
@@ -154,8 +153,11 @@ export async function fetchAdminActions(): Promise<AdminAction[]> {
   return actions;
 }
 
+// How many security log entries the admin page asks for, same as AdminController.SECURITY_LOG_DEFAULT.
+export const SECURITY_LOG_SHOWN = 100;
+
 /** The newest entries of the security log file, newest first (the server sends at most 500). */
-export async function fetchSecurityLog(limit = 100): Promise<SecurityEvent[]> {
+export async function fetchSecurityLog(limit = SECURITY_LOG_SHOWN): Promise<SecurityEvent[]> {
   const { events } = await request<{ events: SecurityEvent[] }>(`/api/admin/security-log?limit=${limit}`);
   return events;
 }
@@ -164,23 +166,11 @@ export async function fetchSecurityLog(limit = 100): Promise<SecurityEvent[]> {
 const SAFE_FILE_NAME = /filename="([A-Za-z0-9._-]{1,100})"/;
 
 /**
- * Downloads the whole admin audit log as a CSV file. This can't use request() because the answer
- * is a file, not JSON, but errors come back as the usual {"error": "..."} and become an ApiError.
+ * Downloads the whole admin audit log as a CSV file. The name comes from the backend when it's one
+ * of ours, else a fixed one.
  */
-export async function downloadAuditLog(): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch('/api/admin/actions/export', { headers: { Accept: 'text/csv' }, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, OFFLINE_MESSAGE);
-  }
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    const message = data && typeof data.error === 'string' && data.error.length <= 300 ? data.error : `Download failed (${res.status})`;
-    throw new ApiError(res.status, message);
-  }
-  const fileName = SAFE_FILE_NAME.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'brainfeed-audit-log.csv';
-  saveFile(await res.blob(), fileName);
+export function downloadAuditLog(): Promise<void> {
+  return downloadFile('/api/admin/actions/export', 'text/csv', 'brainfeed-audit-log.csv', (header) => SAFE_FILE_NAME.exec(header)?.[1]);
 }
 
 /** Topics users added with the topic finder, for the admin page's review table. */

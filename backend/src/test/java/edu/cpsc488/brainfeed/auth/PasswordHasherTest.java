@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Argon2id hashing with the pepper (SECURITY.md): right passwords match, nothing leaks into the hash.
 class PasswordHasherTest {
 
     private static final String PASSWORD = "simple test password";

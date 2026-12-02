@@ -138,6 +138,30 @@ class OllamaClientTest {
     }
 
     @Test
+    void aHugeReplyIsRefusedInsteadOfReadIntoMemory() throws Exception {
+        // a fake Ollama that answers with more than MAX_REPLY_BYTES of JSON
+        com.sun.net.httpserver.HttpServer fake = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        byte[] huge = ("{\"message\":{\"content\":\"" + "x".repeat((int) OllamaClient.MAX_REPLY_BYTES) + "\"}}")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        fake.createContext("/api/chat", exchange -> {
+            exchange.sendResponseHeaders(200, huge.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(huge);
+            } catch (IOException e) {
+                // the client hung up once it had read enough, which is the point
+            }
+        });
+        fake.start();
+        try {
+            OllamaClient client = new OllamaClient("http://127.0.0.1:" + fake.getAddress().getPort(), "gemma4:e4b");
+            assertThrows(IOException.class, () -> client.chat("s", "u", schema));
+        } finally {
+            fake.stop(0);
+        }
+    }
+
+    @Test
     void trailingSlashInTheUrlIsFine() {
         // doesn't throw, and the model name is kept for saving with the summary
         assertEquals("qwen3:4b", new OllamaClient("http://ollama:11434/", "qwen3:4b").model());

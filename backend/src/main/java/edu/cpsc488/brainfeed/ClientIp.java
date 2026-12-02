@@ -29,6 +29,8 @@ public final class ClientIp {
     // Proxy hostnames (like "frontend" in Docker) are looked up again after this long, in case the
     // container was recreated with a new address.
     static final long HOSTNAME_CACHE_MS = 30_000;
+    // The longest IP text there is: a full IPv6 address with an IPv4 tail (45) plus [brackets].
+    static final int MAX_IP_TEXT = 47;
 
     /** An IP address or CIDR range like 172.16.0.0/12. */
     record Range(byte[] network, int prefixLength) {
@@ -206,7 +208,7 @@ public final class ClientIp {
      * names by putting them in a header. Returns null if it isn't an IP address.
      */
     static InetAddress parseIp(String value) {
-        if (value == null || value.isEmpty() || value.length() > 47) {
+        if (value == null || value.isEmpty() || value.length() > MAX_IP_TEXT) {
             return null;
         }
         // IPv6 sometimes comes in brackets, like [::1]

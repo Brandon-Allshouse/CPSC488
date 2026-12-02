@@ -111,7 +111,7 @@ Take `PUT /api/me/playlists/3/videos/dQw4w9WgXcQ` from a signed-in user:
    session cookie, never from the request), validates path params, and parses any body with
    `RequestBodies.parse`, which turns bad JSON and unknown fields into a 400.
 6. **Repository.** SQL runs as `PreparedStatement`s with `?` placeholders on the HikariCP pool
-   (at most 10 connections). Anything with a per-user limit runs in `Database.inTransaction` and
+   (at most `DB_POOL_SIZE` connections, 10 by default). Anything with a per-user limit runs in `Database.inTransaction` and
    locks the owning row first, so parallel requests can't overshoot the limit.
 7. **Response.** JSON from Jackson. An `ApiException` becomes `{ "error": "..." }` with its status;
    any other exception is logged and the client gets a generic 500. If the cause is the database
@@ -198,8 +198,10 @@ matching page, passing each one the same `navigation` callbacks.
 |---|---|
 | `src/pages/` | One component per screen: `LoginPage`, `InterestsPage`, `FeedPage`, `YourVideosPage`, `WatchHistoryPage`, `LeaderboardPage`, `AdminPage`, `AccountPage` |
 | `src/components/` | Pieces used by the pages (`VideoCard`, `StudyBox`, `SaveMenu`, `TopicFinder`, `StudyNotebook`, `LearningProgressPanel`, ...) |
+| `src/components/admin/` | Pieces of the admin page: section boxes, forms, reported-quiz card, security log |
 | `src/components/layout/` | `PageLayout` (every signed-in page) and `AuthLayout` (login and interests) |
 | `src/components/ui/` | shadcn/ui building blocks, copied in as source |
+| `src/hooks/` | One-job data hooks the feed uses (`useFeedPages`, `usePlaylists`, `useSavedVideos`, ...) |
 | `src/api/` | One typed module per backend area, all calling `request()` in `client.ts` |
 | `src/lib/` | Small helpers: dates, progress numbers, theme, notebook search and download, topic matching |
 | `src/styles/index.css` | Color tokens, fonts and animations |

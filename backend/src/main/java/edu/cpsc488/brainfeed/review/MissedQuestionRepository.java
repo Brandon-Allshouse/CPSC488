@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -29,8 +30,8 @@ public class MissedQuestionRepository {
     // A cap so one request can't build a huge list. 200 is weeks of quizzes for anyone; past that
     // only the newest show, and the older ones come back into view as the user clears these.
     static final int LIMIT = 200;
-    // Matches StudyParser: every saved question has exactly 4 options.
-    private static final int OPTIONS = 4;
+    // Every saved question has exactly this many options (StudyParser makes sure).
+    private static final int OPTIONS = StudyMaterial.OPTIONS;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

@@ -13,7 +13,7 @@ way as below. The comments in that file explain each constraint; this is the ove
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only and cleared after 90 days (see "IP addresses"). `show_on_leaderboard` (default true) is "Show me on the leaderboard" | `UserRepository`, `AdminRepository`, `LeaderboardRepository`, `IpRetention` |
-| `sessions` | Login sessions | Only the SHA-256 hash of the cookie token (`sessions_token_is_sha256`). Valid while `expires_at` is in the future and `last_seen_at` is within the idle timeout | `SessionRepository` |
+| `sessions` | Login sessions | Only the SHA-256 hash of the cookie token (`sessions_token_is_sha256`). Valid while `expires_at` is in the future and `last_seen_at` is within the idle timeout. All of a user's rows are deleted on a ban, a password change and when two-step verification is turned on (for the last two, the browser that asked gets a new one) | `SessionRepository`; `AdminRepository`, `UserRepository` and `MfaRepository` delete them |
 
 ### Topics and interests
 
@@ -64,7 +64,7 @@ written out in the schema file so every database gets the same ones.
 | `quiz_reports` | Users' reports that a summary or quiz is wrong | One per user and video (primary key), so reporting again replaces it. `reason` is one of four values, `details` is optional one-line text up to 200 characters. Foreign key to `video_study`, so a rewritten or banned quiz takes its reports with it; deleted with the user | `QuizReportRepository`, `AdminRepository` |
 
 **What deleting a quiz does.** Banning a video or rewriting its quiz from the admin page deletes the
-`video_study` row. Its `quiz_reports` and `missed_question_clears` are deleted with it (`ON DELETE
+`video_study` row, and so does `LatexCleanup` at startup for any saved quiz with LaTeX in it. Its `quiz_reports` and `missed_question_clears` are deleted with it (`ON DELETE
 CASCADE`). Its `quiz_attempts` stay, with their points, but `youtube_id` becomes null (`ON DELETE
 SET NULL`): the leaderboard still counts them, they leave "Review what you missed" (which joins
 `video_study`), and since nulls never clash in `quiz_attempts_one_per_question`, the new quiz can be
@@ -109,7 +109,7 @@ one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
 |---|---|---|---|
 | `user_mfa` | Each user's authenticator app secret | One row per user. `secret_encrypted` is AES-256-GCM with `MFA_ENCRYPTION_KEY` (49 bytes: version, nonce, secret, tag; `user_mfa_secret_size`); the key is never in the database. `enabled_at` null means setup is waiting for its first code. `last_used_step` is the newest 30-second step a code was accepted for, so a code can't be used twice | `MfaRepository`; `UserRepository` reads `enabled_at` in the login lookup |
 | `mfa_recovery_codes` | One-time recovery codes | Only an HMAC-SHA-256 of each code (`mfa_recovery_codes_hash_is_hmac`). `used_at` is set when one is used. Replaced as a set | `MfaRepository` |
-| `mfa_pending_logins` | Logins whose password was right, waiting for the code | Only the SHA-256 of the cookie token, 5 minutes, deleted when used, after 5 wrong codes (`failed_attempts`), on a password change or when two-step verification is turned off. Expired rows are cleaned up whenever a password asks for a code | `MfaRepository` |
+| `mfa_pending_logins` | Logins whose password was right, waiting for the code | Only the SHA-256 of the cookie token, 5 minutes, deleted when used, after 5 wrong codes (`failed_attempts`), on a password change or when two-step verification is turned on or off. Expired rows are cleaned up whenever a password asks for a code | `MfaRepository` |
 
 Turning two-step verification off deletes the user's rows in all three tables. Changing the
 password keeps it on.
@@ -257,6 +257,7 @@ Repository and API tests run against a real Postgres through `db/TestDatabase`:
   `docker-compose.yml` and CI set. Without `TEST_DB_URL` (say, one test run from an IDE) the
   database tests are skipped, unless `REQUIRE_DB_TESTS=true`.
 - Call `TestDatabase.reset()` in `@BeforeEach`. It empties everything tests write but keeps the
-  seeded topics. Helpers like `addUser("testuser")` and `addVideo(...)` set up rows.
+  seeded topics. Helpers like `addUser("testuser")`, `makeAdmin(id)` (with two-step verification on, as the admin
+  routes need) and `addVideo(...)` set up rows.
 
 See [testing.md](testing.md) for running them.

@@ -33,6 +33,7 @@ public class ExportController {
 
     /** Most actions in one export. Keeps the file small enough to build in one request. */
     static final int EXPORT_LIMIT = 10_000;
+    static final String CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
 
     private final Supplier<List<AdminAction>> loadActions;
     // AdminController.checkAccess: the signed-in admin, or a 401/403
@@ -75,7 +76,7 @@ public class ExportController {
         try {
             file = AuditLogExport.writeTempFile(tempDirectory, actions);
             byte[] csv = Files.readAllBytes(file);
-            ctx.contentType("text/csv; charset=utf-8");
+            ctx.contentType(CSV_CONTENT_TYPE);
             ctx.header("Content-Disposition",
                     "attachment; filename=\"" + AuditLogExport.fileName(LocalDate.now(ZoneOffset.UTC)) + "\"");
             ctx.result(csv);

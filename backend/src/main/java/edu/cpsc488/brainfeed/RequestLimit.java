@@ -17,6 +17,9 @@ import java.time.Duration;
  */
 public final class RequestLimit {
 
+    // Every group is counted per minute, so the limits in each controller read as "N a minute".
+    static final Duration WINDOW = Duration.ofMinutes(1);
+
     private final String event;
     private final String message;
     private final LoginRateLimiter perIp;
@@ -27,8 +30,8 @@ public final class RequestLimit {
     private RequestLimit(String event, String message, int ipPerMinute, int userPerMinute) {
         this.event = event;
         this.message = message;
-        this.perIp = new LoginRateLimiter(ipPerMinute, Duration.ofMinutes(1));
-        this.perUser = userPerMinute > 0 ? new LoginRateLimiter(userPerMinute, Duration.ofMinutes(1)) : null;
+        this.perIp = new LoginRateLimiter(ipPerMinute, WINDOW);
+        this.perUser = userPerMinute > 0 ? new LoginRateLimiter(userPerMinute, WINDOW) : null;
     }
 
     /** Counted per IP only, for reads that guests can make too. */

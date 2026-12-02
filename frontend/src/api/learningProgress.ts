@@ -1,5 +1,4 @@
-import { ApiError, OFFLINE_MESSAGE, request } from './client';
-import { saveFile } from '@/lib/download';
+import { downloadFile, request } from './client';
 
 export type LearningStatus = 'planned' | 'in_progress' | 'completed';
 export interface LearningItem {
@@ -46,21 +45,7 @@ export function markLearningReviewed(youtubeId: string): Promise<void> {
   return request<void>(`/api/me/learning-progress/${encodeURIComponent(youtubeId)}/review`, { method: 'POST' });
 }
 
-/**
- * Downloads the notebook's progress as a CSV file. Can't use request() because the answer is a
- * file, not JSON, but errors still come back as {"error": "..."} and become an ApiError.
- */
-export async function downloadLearningProgress(): Promise<void> {
-  let response: Response;
-  try {
-    response = await fetch('/api/me/learning-progress/export', { headers: { Accept: 'text/csv' }, credentials: 'same-origin' });
-  } catch {
-    throw new ApiError(0, OFFLINE_MESSAGE);
-  }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const error = body && typeof body.error === 'string' ? body.error.trim() : '';
-    throw new ApiError(response.status, error && error.length <= 300 ? error : `Download failed (${response.status})`);
-  }
-  saveFile(await response.blob(), 'brainfeed-learning-progress.csv');
+/** Downloads the notebook's progress as a CSV file. */
+export function downloadLearningProgress(): Promise<void> {
+  return downloadFile('/api/me/learning-progress/export', 'text/csv', 'brainfeed-learning-progress.csv');
 }

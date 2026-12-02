@@ -131,9 +131,46 @@ class AdminControllerTest {
 
     @Test
     void securityLogLimitMustBeAPositiveWholeNumber() {
-        for (String bad : new String[]{"0", "-3", "abc", "1.5"}) {
+        for (String bad : new String[]{"0", "-3", "abc", "1.5", "000", "+5", "1e3", "NaN", "٥", "5 5"}) {
             ApiException e = assertThrows(ApiException.class, () -> AdminController.parseLimit(bad));
-            assertEquals(400, e.status());
+            assertEquals(400, e.status(), bad);
         }
+    }
+
+    @Test
+    void securityLogLimitTooBigForANumberStillMeans500() {
+        assertEquals(500, AdminController.parseLimit("99999999999999999999"));
+        assertEquals(500, AdminController.parseLimit("9".repeat(200)));
+    }
+
+    @Test
+    void securityLogLimitIgnoresLeadingZerosAndSpaces() {
+        assertEquals(7, AdminController.parseLimit("007"));
+        assertEquals(25, AdminController.parseLimit(" 25 "));
+        assertEquals(1, AdminController.parseLimit("0000000000000000000000001"));
+    }
+
+    @Test
+    void idsMustBePlainDigits() {
+        // Java's parseInt would take all of these; none of them is in a link we make
+        for (String bad : new String[]{"+5", "٥", "１", " 5", "5 ", "", "1.0", "1e3", "0x1F", "NaN", "Infinity"}) {
+            assertBadRequest(() -> AdminController.parseUserId(bad));
+            assertBadRequest(() -> AdminController.parseTopicId(bad));
+        }
+    }
+
+    @Test
+    void idsTooBigForTheirColumnAreA400() {
+        assertBadRequest(() -> AdminController.parseUserId("99999999999999999999"));
+        assertBadRequest(() -> AdminController.parseTopicId("2147483648"));
+        assertEquals(2147483647, AdminController.parseTopicId("2147483647"));
+    }
+
+    @Test
+    void aBadIdSaysWhichKindOfId() {
+        ApiException user = assertThrows(ApiException.class, () -> AdminController.parseUserId("abc"));
+        assertEquals("Invalid user id.", user.getMessage());
+        ApiException topic = assertThrows(ApiException.class, () -> AdminController.parseTopicId("abc"));
+        assertEquals("Invalid topic id.", topic.getMessage());
     }
 }

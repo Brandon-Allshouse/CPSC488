@@ -41,6 +41,15 @@ public class OllamaClient implements Llm {
     // How long Ollama keeps the model in memory after a request. Sent with every request so it
     // holds no matter how the ollama container is set up; loading it again takes ~10 seconds.
     static final String KEEP_ALIVE = "30m";
+    // Ollama runs next to the backend, so if it doesn't answer within this it isn't running.
+    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
+    // Low, so the model stays close to the text it was given instead of making things up.
+    static final double TEMPERATURE = 0.3;
+    // MAX_REPLY_TOKENS of text is about 10 KB, plus Ollama's own fields. Anything near this is a
+    // broken reply, and reading it all would only fill memory.
+    static final long MAX_REPLY_BYTES = 1_000_000;
+    // Ollama's error text is a sentence; anything longer is cut before it reaches the log.
+    static final int MAX_ERROR_MESSAGE = 200;
 
     /**
      * Ollama's timings for one reply (durations in nanoseconds, as Ollama sends them).
@@ -62,7 +71,7 @@ public class OllamaClient implements Llm {
     private final String model;
     private final ObjectMapper mapper = new ObjectMapper();
     private final HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(3))
+            .connectTimeout(CONNECT_TIMEOUT)
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
@@ -126,9 +135,10 @@ public class OllamaClient implements Llm {
                 .build();
         HttpResponse<String> response;
         try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            response = client.send(request,
+                    HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofString(), MAX_REPLY_BYTES));
         } catch (IOException e) {
-            // Usually means the ollama container isn't running.
+            // Usually means the ollama container isn't running (or the reply was over MAX_REPLY_BYTES).
             throw new IOException("Ollama request failed: " + e.getClass().getSimpleName());
         }
         JsonNode body;
@@ -157,8 +167,7 @@ public class OllamaClient implements Llm {
         // Ollama only lets the model produce JSON matching this schema.
         body.set("format", schema);
         ObjectNode options = (ObjectNode) body.get("options");
-        // Low temperature keeps it close to the description instead of making things up.
-        options.put("temperature", 0.3);
+        options.put("temperature", TEMPERATURE);
         // Never above the overall cap, and at least 1, since Ollama reads 0 or less as "no limit".
         options.put("num_predict", Math.clamp(maxReplyTokens, 1, MAX_REPLY_TOKENS));
         var messages = body.putArray("messages");
@@ -205,9 +214,9 @@ public class OllamaClient implements Llm {
         return content.textValue();
     }
 
-    /** Ollama's error text on one line, at most 200 characters, so it's safe to put in a log. */
+    /** Ollama's error text on one line, at most {@link #MAX_ERROR_MESSAGE} characters, so it's safe to log. */
     static String errorMessage(JsonNode body) {
         String message = body.path("error").asText("unknown error").replaceAll("\\p{Cntrl}", " ").strip();
-        return message.length() > 200 ? message.substring(0, 200) : message;
+        return message.length() > MAX_ERROR_MESSAGE ? message.substring(0, MAX_ERROR_MESSAGE) : message;
     }
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { parseYoutubeId, passwordLength, validateEmail, validateNewPassword, validateUsername } from './validation';
+import {
+  MAX_CODE_INPUT,
+  parseYoutubeId,
+  passwordLength,
+  validateAppCode,
+  validateEmail,
+  validateNewPassword,
+  validateRecoveryCode,
+  validateTwoStepCode,
+  validateUsername,
+} from './validation';
 
 describe('passwordLength', () => {
   it('counts each emoji as one character', () => {
@@ -100,3 +110,72 @@ describe('parseYoutubeId', () => {
     expect(parseYoutubeId('https://notyoutube.com/watch?v=dQw4w9WgXcQ')).toBeNull();
   });
 });
+
+describe('validateAppCode', () => {
+  it('accepts 6 digits, with the space apps show in the middle', () => {
+    expect(validateAppCode('123456')).toBeNull();
+    expect(validateAppCode('123 456')).toBeNull();
+    expect(validateAppCode(' 012345 ')).toBeNull();
+  });
+
+  it.each([
+    ['empty', ''],
+    ['only spaces', '   '],
+    ['letters', 'abcdef'],
+    ['a letter among digits', '12o456'],
+    ['a decimal', '123.45'],
+    ['a minus sign', '-12345'],
+    ['too short', '12345'],
+    ['too long', '1234567'],
+    ['a huge number', '9'.repeat(400)],
+    ['an exponent', '1e5000'],
+    ['full-width digits', '１２３４５６'],
+  ])('refuses %s', (_, typed) => {
+    expect(validateAppCode(typed)).toBe('Enter the 6-digit code from your app.');
+  });
+});
+
+describe('validateRecoveryCode', () => {
+  it('accepts a code however it was typed: dashes, spaces or none, any case', () => {
+    expect(validateRecoveryCode('abcd-efgh-ijkl-mnop-qrst-uvwx')).toBeNull();
+    expect(validateRecoveryCode('ABCD EFGH IJKL MNOP QRST UVWX')).toBeNull();
+    expect(validateRecoveryCode('abcdefghijklmnopqrstuvwx')).toBeNull();
+    expect(validateRecoveryCode('2345-6723-4567-2345-6723-4567')).toBeNull();
+  });
+
+  it('asks for one when the box is empty or only spaces', () => {
+    expect(validateRecoveryCode('')).toBe('Enter one of your recovery codes.');
+    expect(validateRecoveryCode('   ')).toBe('Enter one of your recovery codes.');
+  });
+
+  it.each([
+    ['too short', 'abcd-efgh'],
+    ['digits outside 2-7', 'abcd-efgh-ijkl-mnop-qrst-uvw1'],
+    ['symbols', 'abcd-efgh-ijkl-mnop-qrst-uv!x'],
+    ['longer than the backend reads', `abcd-efgh-ijkl-mnop-qrst-uvwx${' '.repeat(MAX_CODE_INPUT)}`],
+  ])('refuses one that is %s, with an example', (_, typed) => {
+    expect(validateRecoveryCode(typed)).toContain('abcd-efgh-ijkl-mnop-qrst-uvwx');
+  });
+});
+
+describe('validateTwoStepCode', () => {
+  it('takes either kind of code', () => {
+    expect(validateTwoStepCode('123 456')).toBeNull();
+    expect(validateTwoStepCode('abcd-efgh-ijkl-mnop-qrst-uvwx')).toBeNull();
+  });
+
+  it('asks for a code when there is none', () => {
+    expect(validateTwoStepCode('  ')).toBe('Enter the code from your authenticator app, or a recovery code.');
+  });
+
+  it('checks digits as an app code', () => {
+    expect(validateTwoStepCode('12345')).toBe('Enter the 6-digit code from your app.');
+  });
+
+  it.each(['12.456', '-123456', '12a456', 'hello'])('refuses %j and says what either kind looks like', (typed) => {
+    const problem = validateTwoStepCode(typed);
+    expect(problem).toContain('6-digit code from your app');
+    expect(problem).toContain('abcd-efgh-ijkl-mnop-qrst-uvwx');
+  });
+});
+

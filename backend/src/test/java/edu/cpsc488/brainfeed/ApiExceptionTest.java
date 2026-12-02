@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
+// Each ApiException helper sends the HTTP status its name promises, with the message untouched.
 class ApiExceptionTest {
 
     @Test
@@ -29,6 +30,14 @@ class ApiExceptionTest {
         ApiException busy = new ApiException(503, "The server is busy.");
         assertEquals(503, busy.status());
         assertEquals("The server is busy.", busy.getMessage());
+    }
+
+    @Test
+    void notLoggedInIsTheUsual401() {
+        // every controller sends the same text, so the pages can rely on it
+        ApiException e = ApiException.notLoggedIn();
+        assertEquals(401, e.status());
+        assertEquals("Not logged in.", e.getMessage());
     }
 
     @Test

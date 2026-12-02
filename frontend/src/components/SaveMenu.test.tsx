@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Playlist } from '../api/playlists';
 import SaveMenu from './SaveMenu';
+import { MAX_PLAYLIST_NAME } from '../validation';
 
 const playlists: Playlist[] = [
   { id: 1, name: 'Watch later', watchLater: true, videos: [] },
@@ -63,6 +64,18 @@ describe('SaveMenu', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'New playlist name' }), { target: { value: ' Biology ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create playlist' }));
     await vi.waitFor(() => expect(props.onCreate).toHaveBeenCalledWith('Biology'));
+  });
+
+  it('will not make a playlist named only spaces, and caps names at the backend limit', () => {
+    const props = renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: 'Saved. Change playlists' }));
+    const name = screen.getByRole('textbox', { name: 'New playlist name' });
+    expect(name.getAttribute('maxlength')).toBe(String(MAX_PLAYLIST_NAME));
+    fireEvent.change(name, { target: { value: '    ' } });
+    const create = screen.getByRole<HTMLButtonElement>('button', { name: 'Create playlist' });
+    expect(create.disabled).toBe(true);
+    fireEvent.submit(name.closest('form') as HTMLFormElement);
+    expect(props.onCreate).not.toHaveBeenCalled();
   });
 
   it('shows the error when saving fails', async () => {

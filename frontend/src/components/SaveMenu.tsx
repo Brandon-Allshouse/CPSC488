@@ -4,6 +4,7 @@ import type { Playlist } from '../api/playlists';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { MAX_PLAYLIST_NAME } from '../validation';
 
 interface Props {
   youtubeId: string;
@@ -181,7 +182,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
                   className="h-8 min-w-0"
                   placeholder="New playlist"
                   aria-label="New playlist name"
-                  maxLength={50}
+                  maxLength={MAX_PLAYLIST_NAME}
                   disabled={busy}
                   value={newName}
                   onChange={(event) => setNewName(event.target.value)}

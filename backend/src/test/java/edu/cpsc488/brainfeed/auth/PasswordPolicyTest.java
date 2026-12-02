@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// The sign-up password rules from NIST SP 800-63B: length, no forced symbols, no obvious picks.
 class PasswordPolicyTest {
 
     // stand in for the real breach check so the tests don't call the internet

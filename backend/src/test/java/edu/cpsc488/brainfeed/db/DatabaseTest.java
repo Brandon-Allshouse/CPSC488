@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Transactions commit or roll back as they should, and a database outage is told apart from a bug.
 class DatabaseTest {
 
     // Stand-ins for a real connection pool: they just write down which calls were made, in order.

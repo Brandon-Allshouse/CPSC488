@@ -40,7 +40,12 @@ public class YouTubeClient {
 
     private static final String SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
     private static final String VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
-    static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+    /** What a YouTube video id looks like. Every place that takes one from outside checks it against this. */
+    public static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+    /** A video's public page; the id goes on the end. Only ever used with ids that match VIDEO_ID. */
+    public static final String WATCH_URL = "https://www.youtube.com/watch?v=";
+    // The most search.list and videos.list return per call, and one call costs the same however many.
+    static final int RESULTS_PER_CALL = 50;
     static final int MAX_TITLE = 300;
     static final int MAX_CHANNEL = 200;
     // YouTube allows 5,000; StudyPrompt cuts it down much further before it reaches the LLM
@@ -50,11 +55,16 @@ public class YouTubeClient {
     // A search reply for 50 videos is about 50 KB, so anything near this is wrong.
     static final int MAX_REPLY_BYTES = 1_000_000;
     static final Duration REPLY_TIMEOUT = Duration.ofSeconds(20);
+    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    // How long to wait for the reply's headers; REPLY_TIMEOUT then covers the whole body.
+    static final Duration HEADERS_TIMEOUT = Duration.ofSeconds(10);
+    // YouTube's error reasons are short words like "quotaExceeded"; anything longer is cut for the log.
+    static final int MAX_ERROR_REASON = 100;
 
     private final String apiKey;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private final HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
+            .connectTimeout(CONNECT_TIMEOUT)
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
@@ -64,7 +74,7 @@ public class YouTubeClient {
     }
 
     /**
-     * Gets up to 50 embeddable videos of any length for the search query, with their lengths.
+     * Gets up to {@link #RESULTS_PER_CALL} embeddable videos of any length for the search query, with their lengths.
      *
      * @throws IOException if YouTube can't be reached or sends back an error. The message never
      *                     has the API key in it, so it's fine to log.
@@ -92,7 +102,7 @@ public class YouTubeClient {
     /** GETs a YouTube API URL and parses the JSON reply, with the size and time limits of {@link #send}. */
     private JsonNode get(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(10))
+                .timeout(HEADERS_TIMEOUT)
                 .header("Accept", "application/json")
                 .GET()
                 .build();
@@ -184,7 +194,7 @@ public class YouTubeClient {
      */
     static String searchUrl(String query, String apiKey) {
         return SEARCH_URL
-                + "?part=snippet&type=video&maxResults=50"
+                + "?part=snippet&type=video&maxResults=" + RESULTS_PER_CALL
                 + "&videoEmbeddable=true&safeSearch=strict"
                 + "&relevanceLanguage=en"
                 + "&q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
@@ -194,7 +204,7 @@ public class YouTubeClient {
     /** videos.list for just the lengths of these ids (all already checked against VIDEO_ID). */
     static String durationsUrl(List<String> videoIds, String apiKey) {
         return VIDEOS_URL
-                + "?part=contentDetails&maxResults=50"
+                + "?part=contentDetails&maxResults=" + RESULTS_PER_CALL
                 + "&id=" + URLEncoder.encode(String.join(",", videoIds), StandardCharsets.UTF_8)
                 + "&fields=" + URLEncoder.encode("items(id,contentDetails(duration))", StandardCharsets.UTF_8)
                 + "&key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8);
@@ -254,7 +264,7 @@ public class YouTubeClient {
     /** The short reason YouTube gives for an error, like "quotaExceeded" or "keyInvalid". */
     static String errorReason(JsonNode body) {
         String reason = body.path("error").path("errors").path(0).path("reason").asText("unknown");
-        return clean(reason, 100);
+        return clean(reason, MAX_ERROR_REASON);
     }
 
     /**

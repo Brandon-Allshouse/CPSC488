@@ -1,5 +1,7 @@
 package edu.cpsc488.brainfeed.learning;
 
+import edu.cpsc488.brainfeed.feed.YouTubeClient;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -39,7 +41,7 @@ public final class LearningProgressCsv {
                     progress.completedAt() == null ? "" : progress.completedAt().toString(),
                     progress.reviewedAt() == null ? "" : progress.reviewedAt().toString(),
                     item.reviewDueAt() == null ? "" : item.reviewDueAt().toString(),
-                    Boolean.toString(item.dueForReview()), "https://www.youtube.com/watch?v=" + progress.youtubeId()));
+                    Boolean.toString(item.dueForReview()), YouTubeClient.WATCH_URL + progress.youtubeId()));
         }
     }
 

@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Finding a topic's Wikipedia article with a fake HTTP transport: right page, safe URLs, polite pacing.
 class WikipediaClientTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -276,6 +277,20 @@ class WikipediaClientTest {
         // a few KB zipped, 5 MB unzipped
         assertTrue(zipped.size() < 20_000);
         assertThrows(IOException.class, () -> WikipediaClient.readBody(new ByteArrayInputStream(zipped.toByteArray()), true));
+    }
+
+    @Test
+    void aReplyThatIsNotRealGzipStillHasItsStreamClosed() {
+        boolean[] closed = {false};
+        ByteArrayInputStream raw = new ByteArrayInputStream("not zipped at all".getBytes(StandardCharsets.UTF_8)) {
+            @Override
+            public void close() throws IOException {
+                closed[0] = true;
+                super.close();
+            }
+        };
+        assertThrows(IOException.class, () -> WikipediaClient.readBody(raw, true));
+        assertTrue(closed[0], "the reply stream was left open");
     }
 
     @Test

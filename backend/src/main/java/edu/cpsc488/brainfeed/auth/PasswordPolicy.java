@@ -18,6 +18,10 @@ public final class PasswordPolicy {
 
     public static final int MIN_LENGTH = 15;
     public static final int MAX_LENGTH = 128;
+    // Fewer different characters than this ("aaaaaaaaaaaaaaab") is too repetitive.
+    static final int MIN_DISTINCT_CHARS = 4;
+    // Usernames and email names shorter than this are allowed inside a password.
+    static final int MIN_WORD_TO_CHECK = 3;
 
     private static final String[] SERVICE_WORDS = {"brainfeed", "brain feed"};
 
@@ -54,7 +58,7 @@ public final class PasswordPolicy {
                 return Optional.of("Password can't contain the name of this site.");
             }
         }
-        if (lower.codePoints().distinct().count() < 4) {
+        if (lower.codePoints().distinct().count() < MIN_DISTINCT_CHARS) {
             return Optional.of("Password is too repetitive. Try a few unrelated words.");
         }
         if (isBreached.test(password)) {
@@ -64,10 +68,10 @@ public final class PasswordPolicy {
     }
 
     /**
-     * Whether the lowercased password contains {@code word}, ignoring case. Words under 3 characters
+     * Whether the lowercased password contains {@code word}, ignoring case. Shorter words
      * are skipped, since they'd turn down too many good passwords.
      */
     private static boolean containsWord(String haystack, String word) {
-        return word != null && word.length() >= 3 && haystack.contains(word.toLowerCase(Locale.ROOT));
+        return word != null && word.length() >= MIN_WORD_TO_CHECK && haystack.contains(word.toLowerCase(Locale.ROOT));
     }
 }

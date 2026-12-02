@@ -349,6 +349,26 @@ class StudyGeneratorTest {
     }
 
     @Test
+    void oldFailuresAreForgottenSoTheListCantGrowForever() {
+        String other = "video000002";
+        repository.videos.put(other, new StudyRepository.VideoInfo("Limits", "Test Channel", "Calculus"));
+        StudyGenerator generator = generator();
+        llm.replies.add("not json");
+        llm.replies.add("still not json");
+        generator.request(VIDEO);
+        runJobs();
+        assertEquals(1, generator.failedCount());
+
+        // a later failure, after the first one's wait is over, drops the first from the list
+        clock.now = clock.now.plus(StudyGenerator.RETRY_FAILED_AFTER).plusSeconds(1);
+        llm.replies.add("not json");
+        llm.replies.add("still not json");
+        generator.request(other);
+        runJobs();
+        assertEquals(1, generator.failedCount());
+    }
+
+    @Test
     void pausesAfterOllamaFails() {
         llm.replies.add(new IOException("Ollama request failed: ConnectException"));
         StudyGenerator generator = generator();

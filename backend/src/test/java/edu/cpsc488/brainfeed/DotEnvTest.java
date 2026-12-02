@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Reading .env: the key=value lines people actually write, comments and Windows line endings included.
 class DotEnvTest {
 
     @TempDir

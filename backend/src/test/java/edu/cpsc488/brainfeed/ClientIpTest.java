@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Which address counts as the client's, so the rate limits can't be dodged with a fake header.
 class ClientIpTest {
 
     // the Vite container in Docker, as our one trusted proxy

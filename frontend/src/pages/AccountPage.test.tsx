@@ -151,6 +151,17 @@ describe('AccountPage', () => {
     expect(deleteAccount).toHaveBeenCalledWith('quiet lemon river walk', '123456');
   });
 
+  it('refuses letters in an app code next to the form and keeps the account', async () => {
+    await renderWithTwoStep();
+    fillIn();
+    fireEvent.change(document.getElementById('delete-code') as HTMLInputElement, { target: { value: '12o456' } });
+    fireEvent.click(deleteButton());
+
+    const form = deleteButton().closest('form') as HTMLFormElement;
+    expect(within(form).getByRole('alert').textContent).toContain('6-digit code from your app');
+    expect(deleteAccount).not.toHaveBeenCalled();
+  });
+
   it('shows the message for a wrong two-step code and clears just the code', async () => {
     vi.mocked(deleteAccount).mockRejectedValue(new ApiError(403, "That code isn't right."));
     await renderWithTwoStep();

@@ -10,6 +10,9 @@ import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.User;
 import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.feed.NumberInput;
+import edu.cpsc488.brainfeed.study.StudyController;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -18,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 /**
  * "Review what you missed" (endpoints and rules: "Missed questions API" in docs/api.md).
@@ -32,14 +34,10 @@ import java.util.regex.Pattern;
  */
 public class MissedQuestionController {
 
-    private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     // Same budget as first answers (StudyController), but counted separately, so reviewing doesn't
     // eat into answering new quizzes.
     static final int RETRIES_PER_USER_PER_MINUTE = 30;
     static final int RETRIES_PER_IP_PER_MINUTE = 120;
-    // Matches the CHECKs on question_index and choice in R__schema.sql.
-    private static final int MAX_QUESTIONS = 3;
-    private static final int OPTIONS = 4;
     // One message for every reason, so nobody can tell someone else's miss from a missing one.
     static final String NOT_IN_LIST = "That question isn't in your review list.";
 
@@ -74,7 +72,7 @@ public class MissedQuestionController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
-        return currentUser.apply(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return currentUser.apply(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
     /** GET /api/me/missed-questions: the user's uncleared misses grouped by topic, without answers. */
@@ -88,10 +86,10 @@ public class MissedQuestionController {
         User user = requireUser(ctx);
         limit(ctx, user);
 
-        String youtubeId = youtubeId(ctx.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
         AnswerRequest request = RequestBodies.parse(ctx, AnswerRequest.class);
-        int questionIndex = smallInt(request.question(), MAX_QUESTIONS, "question");
-        int choice = smallInt(request.choice(), OPTIONS, "choice");
+        int questionIndex = NumberInput.index(request.question(), StudyMaterial.MAX_QUESTIONS, "Question");
+        int choice = NumberInput.index(request.choice(), StudyMaterial.OPTIONS, "Choice");
 
         MissedQuestionRepository.Retry retry = repository.retry(user.id(), youtubeId, questionIndex, choice)
                 .orElseThrow(() -> ApiException.notFound(NOT_IN_LIST));
@@ -115,24 +113,7 @@ public class MissedQuestionController {
         }
         if (!allowed) {
             SecurityLog.failure("missed_question_retry_rate_limited", ctx, user.id(), "too many retries");
-            throw ApiException.tooManyRequests("You're answering very fast. Wait a minute and try again.");
+            throw ApiException.tooManyRequests(StudyController.ANSWERING_TOO_FAST);
         }
-    }
-
-    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400. */
-    static String youtubeId(String value) {
-        if (value == null || !YOUTUBE_ID.matcher(value).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
-        }
-        return value;
-    }
-
-    /** A whole number from 0 to below {@code limit}. Strings, decimals, null and big numbers are a 400. */
-    static int smallInt(JsonNode node, int limit, String name) {
-        if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()
-                || node.intValue() < 0 || node.intValue() >= limit) {
-            throw ApiException.badRequest("Invalid " + name + ".");
-        }
-        return node.intValue();
     }
 }

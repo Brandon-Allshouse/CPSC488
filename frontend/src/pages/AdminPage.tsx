@@ -8,11 +8,7 @@ import {
   Film,
   Flag,
   History,
-  KeyRound,
   Loader2,
-  RefreshCw,
-  Search,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   ShieldOff,
@@ -51,233 +47,21 @@ import {
   type ReportedQuiz,
   type SecurityEvent,
 } from '../api/admin';
-import { ApiError } from '../api/client';
+import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import { fetchMfaStatus } from '../api/mfa';
-import { parseYoutubeId } from '../validation';
+import { MAX_ADMIN_REASON, parseYoutubeId } from '../validation';
+import { AdminSection, BanReasonForm, DateAndIp, EmptyRow, SearchForm, TwoStepRequired } from '@/components/admin/AdminParts';
+import { ACTION_LABELS, formatDate, MILD_ACTIONS } from '@/components/admin/adminLabels';
+import ReportedQuizCard from '@/components/admin/ReportedQuizCard';
+import SecurityLogSection from '@/components/admin/SecurityLogSection';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-// Same limit as AdminController.MAX_REASON on the backend.
-const MAX_REASON = 200;
-
-const ACTION_LABELS: Record<AdminAction['action'], string> = {
-  ban_user: 'Banned user',
-  unban_user: 'Unbanned user',
-  ban_video: 'Banned video',
-  unban_video: 'Unbanned video',
-  remove_topic: 'Removed topic',
-  rewrite_quiz: 'Rewrote quiz',
-  dismiss_quiz_reports: 'Dismissed reports',
-  refresh_reading: 'Refreshed Quick read',
-  hide_reading: 'Hid Quick read',
-  unhide_reading: 'Unhid Quick read',
-};
-
-// Actions that undo or keep things rather than take them away get the quieter badge.
-const MILD_ACTIONS: AdminAction['action'][] = ['unban_user', 'unban_video', 'dismiss_quiz_reports', 'refresh_reading', 'unhide_reading'];
-
-const REPORT_REASON_LABELS: [keyof ReportedQuiz['reasons'], string][] = [
-  ['wrongAnswer', 'Wrong answer'],
-  ['confusing', 'Confusing'],
-  ['notAboutVideo', 'Not about the video'],
-  ['other', 'Other'],
-];
-
-// What each reason form says: the words for its label and its confirm button.
-const VERBS = {
-  ban: ['banning', 'Confirm ban'],
-  remove: ['removing', 'Confirm removal'],
-  rewrite: ['rewriting the quiz for', 'Confirm rewrite'],
-  dismiss: ['dismissing the reports on', 'Confirm dismiss'],
-  hide: ['hiding the Quick read for', 'Confirm hide'],
-} as const;
-
-// A date in the admin's own locale, without the time.
-function formatDate(value: string) {
-  return new Date(value).toLocaleDateString();
-}
-
-// Asks for the reason before a ban goes through, so a stray click can't ban anyone and the
-// admin log always says why.
-function BanReasonForm({ label, onConfirm, onCancel, verb = 'ban' }: {
-  label: string;
-  onConfirm: (reason: string) => Promise<void>;
-  onCancel: () => void;
-  /** 'remove' for AI topics, which are removed rather than banned, and so on */
-  verb?: keyof typeof VERBS;
-}) {
-  const [verbing, confirmLabel] = VERBS[verb];
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  // Sends the reason. onConfirm (runAction) shows any error itself, so this only tracks busy.
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await onConfirm(reason.trim());
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="admin-ban-form flex min-w-64 animate-fade-in-up items-center gap-2" onSubmit={submit}>
-      <Input
-        aria-label={`Reason for ${verbing} ${label}`}
-        placeholder="Reason"
-        className="h-8"
-        value={reason}
-        maxLength={MAX_REASON}
-        onChange={(e) => setReason(e.target.value)}
-        autoFocus
-      />
-      <Button type="submit" size="sm" variant="destructive" disabled={busy || reason.trim() === ''}>
-        {confirmLabel}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={onCancel}>
-        Cancel
-      </Button>
-    </form>
-  );
-}
-
-// Friendlier names for the events in the security log (SecurityLog.java). Anything not listed is
-// shown as it's written in the log.
-const SECURITY_EVENT_LABELS: Record<string, string> = {
-  login: 'Log in',
-  logout: 'Log out',
-  register: 'Sign up',
-  admin_access: 'Admin page access',
-  cross_site_write: 'Cross-site request blocked',
-  admin_ban_user: 'Ban user',
-  admin_unban_user: 'Unban user',
-  admin_ban_video: 'Ban video',
-  admin_unban_video: 'Unban video',
-  admin_remove_topic: 'Remove topic',
-  admin_rewrite_quiz: 'Rewrite quiz',
-  admin_dismiss_quiz_reports: 'Dismiss quiz reports',
-  admin_refresh_reading: 'Refresh Quick read',
-  admin_hide_reading: 'Hide Quick read',
-  admin_unhide_reading: 'Unhide Quick read',
-  login_password: 'Password OK, code next',
-  account_delete: 'Delete account',
-  account_deleted: 'Account deleted',
-  password_change: 'Change password',
-  username_change: 'Change username',
-  mfa_setup_started: 'Two-step setup started',
-  mfa_enable: 'Turn on two-step',
-  mfa_enabled: 'Two-step turned on',
-  mfa_disabled: 'Two-step turned off',
-  mfa_recovery_code_used: 'Recovery code used',
-  mfa_recovery_codes_replaced: 'New recovery codes',
-  leaderboard_visibility: 'Leaderboard setting changed',
-  audit_log_export: 'Audit log downloaded',
-  topic_add: 'Add topic',
-  topic_added: 'AI topic added',
-  quiz_report: 'Quiz reported',
-  quiz_answer_rate_limited: 'Too many quiz answers',
-  quiz_report_rate_limited: 'Too many quiz reports',
-  missed_question_retry_rate_limited: 'Too many retries',
-  leaderboard_rate_limited: 'Too many leaderboard requests',
-};
-
-// One boxed section of the page with a heading. role="region" + the heading make it a landmark
-// screen reader users can jump to.
-function AdminSection({ id, title, description, icon, children }: {
-  id: string;
-  title: string;
-  description?: string;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <Card role="region" aria-labelledby={id} className="admin-section">
-      <CardHeader>
-        <h2 id={id} className="flex items-center gap-2 text-lg [&_svg]:size-5 [&_svg]:text-muted-foreground">
-          {icon}
-          {title}
-        </h2>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">{children}</CardContent>
-    </Card>
-  );
-}
-
-/** A search box with a Search button, used above the users, videos and Quick reads tables. */
-function SearchForm({ label, placeholder, value, onChange, onSubmit }: {
-  label: string;
-  placeholder: string;
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: (e: FormEvent) => void;
-}) {
-  return (
-    <form className="admin-search flex gap-2" onSubmit={onSubmit} role="search">
-      <div className="relative flex-1">
-        <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          aria-label={label}
-          placeholder={placeholder}
-          className="pl-9"
-          value={value}
-          maxLength={100}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </div>
-      <Button type="submit" variant="secondary">
-        Search
-      </Button>
-    </form>
-  );
-}
-
-// A date with the IP address it came from underneath. Either can be missing for accounts created
-// before IPs were recorded.
-function DateAndIp({ date, ip }: { date: string | null; ip: string | null }) {
-  return (
-    <div className="flex flex-col gap-0.5 whitespace-nowrap">
-      <span className="text-muted-foreground">{date ? formatDate(date) : 'Never'}</span>
-      <span className="font-mono text-xs text-muted-foreground/80">{ip ?? 'Unknown IP'}</span>
-    </div>
-  );
-}
-
-/** Shown instead of the admin tools while the admin's two-step verification is off. */
-function TwoStepRequired({ onShowAccount }: { onShowAccount?: () => void }) {
-  return (
-    <AdminSection
-      id="admin-two-step"
-      title="Turn on two-step verification"
-      icon={<KeyRound />}
-      description="Admin accounts can see every user's email and ban people, so a password alone isn't enough to protect them. Turn on two-step verification on your Account page, then come back here."
-    >
-      {onShowAccount && (
-        <div>
-          <Button onClick={onShowAccount}>Go to Account</Button>
-        </div>
-      )}
-    </AdminSection>
-  );
-}
-
-/** A full-width row for an empty table ("No users found." or "Loading…"). */
-function EmptyRow({ columns, children }: { columns: number; children: ReactNode }) {
-  return (
-    <TableRow>
-      <TableCell colSpan={columns} className="py-8 text-center text-muted-foreground">
-        {children}
-      </TableCell>
-    </TableRow>
-  );
-}
-
+// The page's state and requests live here; the pieces it's drawn with are in components/admin.
 // Only reachable from the profile menu when user.admin is true. Hiding the menu item is just
 // convenience: every request here is checked again by the backend, which answers 403 to non-admins.
 export default function AdminPage(navigation: PageNavigation) {
@@ -294,7 +78,6 @@ export default function AdminPage(navigation: PageNavigation) {
   const [readingSearch, setReadingSearch] = useState('');
   const [readings, setReadings] = useState<AdminReading[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
-  const [failuresOnly, setFailuresOnly] = useState(false);
   // Which row's "Ban" button was pressed, e.g. "user:5" or "video:dQw4w9WgXcQ".
   const [pendingBan, setPendingBan] = useState<string | null>(null);
   const [videoLink, setVideoLink] = useState('');
@@ -307,6 +90,9 @@ export default function AdminPage(navigation: PageNavigation) {
   const videoSearchRun = useRef(0);
   const readingSearchRun = useRef(0);
   const [loaded, setLoaded] = useState(false);
+  // A table failed on the first load, so its "nothing found" row can't be trusted: the error
+  // gets a "Try again" that loads every table again.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
   // The backend refuses every admin request until two-step verification is on, so the page checks
@@ -320,9 +106,9 @@ export default function AdminPage(navigation: PageNavigation) {
   function handleError(err: unknown) {
     if (isTwoStepRequired(err)) {
       setTwoStep('off');
-    } else if (err instanceof ApiError && err.status === 401) {
+    } else if (isSessionExpired(err)) {
       onLogout();
-    } else if (err instanceof ApiError && err.status === 403) {
+    } else if (err instanceof ApiError && err.status === HttpStatus.Forbidden) {
       setError('You need admin access to use this page.');
     } else {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
@@ -360,8 +146,6 @@ export default function AdminPage(navigation: PageNavigation) {
     }
   }
 
-  const shownEvents = failuresOnly ? securityEvents.filter((e) => e.outcome === 'failure') : securityEvents;
-
   // Checks two-step verification, then loads every table at once. Nothing admin-only is asked for
   // while two-step is off. One table failing shows an error but doesn't stop the others filling in.
   // `cancelled` drops the answer if the page is gone or the check was started again.
@@ -370,6 +154,8 @@ export default function AdminPage(navigation: PageNavigation) {
     let cancelled = false;
     setTwoStep('checking');
     setError(null);
+    setLoaded(false);
+    setLoadFailed(false);
     fetchMfaStatus().then(
       (status) => {
         if (cancelled) return;
@@ -381,13 +167,18 @@ export default function AdminPage(navigation: PageNavigation) {
         void Promise.allSettled([refreshSummary(), reloadUsers(), reloadVideos(), reloadReadings()]).then((results) => {
           if (cancelled) return;
           const failed = results.find((result) => result.status === 'rejected');
-          if (failed) handleError(failed.reason);
+          if (failed) {
+            handleError(failed.reason);
+            // Trying again won't help a lost session or lost admin access.
+            const refused = isSessionExpired(failed.reason) || (failed.reason instanceof ApiError && failed.reason.status === HttpStatus.Forbidden);
+            if (!refused) setLoadFailed(true);
+          }
           setLoaded(true);
         });
       },
       (err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
+        if (isSessionExpired(err)) {
           onLogout();
           return;
         }
@@ -544,7 +335,12 @@ export default function AdminPage(navigation: PageNavigation) {
       {error && (
         <Alert variant="destructive" role="alert">
           <CircleAlert aria-hidden="true" />
-          {error}
+          <span>{error}</span>
+          {loadFailed && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setCheckTries((n) => n + 1)}>
+              Try again
+            </Button>
+          )}
         </Alert>
       )}
       {notice && (
@@ -666,7 +462,7 @@ export default function AdminPage(navigation: PageNavigation) {
             placeholder="Reason"
             className="sm:flex-1"
             value={videoLinkReason}
-            maxLength={MAX_REASON}
+            maxLength={MAX_ADMIN_REASON}
             onChange={(e) => setVideoLinkReason(e.target.value)}
           />
           <Button type="submit" variant="destructive" disabled={acting || videoLink.trim() === '' || videoLinkReason.trim() === ''}>
@@ -834,92 +630,20 @@ export default function AdminPage(navigation: PageNavigation) {
         description="Summaries and quizzes users said are wrong, most reported first. Rewrite deletes it so the AI writes a new one the next time the video is opened; points already earned stay. Dismiss keeps it and clears the reports."
       >
         {reportedQuizzes.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{shown('No reported quizzes.')}</p>}
-        {/* Written by the LLM and by users: plain JSX text only. */}
         {reportedQuizzes.map((quiz) => (
-          <article key={quiz.youtubeId} aria-label={quiz.title} className="admin-quiz-report flex flex-col gap-3 rounded-lg border p-4">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex flex-col gap-1">
-                <p className="font-medium">{quiz.title}</p>
-                <p className="text-xs text-muted-foreground">
-                  {quiz.reports} {quiz.reports === 1 ? 'report' : 'reports'}, last on {formatDate(quiz.lastReportedAt)}
-                  {' · '}
-                  <span className="font-mono">{quiz.youtubeId}</span>
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  {REPORT_REASON_LABELS.filter(([key]) => quiz.reasons[key] > 0).map(([key, label]) => (
-                    <Badge key={key} variant="outline">{`${label}: ${quiz.reasons[key]}`}</Badge>
-                  ))}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {pendingBan === `rewrite:${quiz.youtubeId}` ? (
-                  <BanReasonForm
-                    verb="rewrite"
-                    label={quiz.title}
-                    onCancel={() => setPendingBan(null)}
-                    onConfirm={(reason) =>
-                      runAction(() => rewriteQuiz(quiz.youtubeId, reason), `The quiz for "${quiz.title}" will be written again.`, async () => {})
-                    }
-                  />
-                ) : pendingBan === `dismiss:${quiz.youtubeId}` ? (
-                  <BanReasonForm
-                    verb="dismiss"
-                    label={quiz.title}
-                    onCancel={() => setPendingBan(null)}
-                    onConfirm={(reason) =>
-                      runAction(() => dismissQuizReports(quiz.youtubeId, reason), `Dismissed the reports on "${quiz.title}".`, async () => {})
-                    }
-                  />
-                ) : (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="destructive-outline"
-                      aria-label={`Rewrite the quiz for ${quiz.title}`}
-                      onClick={() => setPendingBan(`rewrite:${quiz.youtubeId}`)}
-                    >
-                      Rewrite
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Dismiss the reports on ${quiz.title}`}
-                      onClick={() => setPendingBan(`dismiss:${quiz.youtubeId}`)}
-                    >
-                      Dismiss
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-            {quiz.details.length > 0 && (
-              <ul className="flex flex-col gap-1 border-l-2 pl-3 text-sm text-muted-foreground" aria-label="What reporters said">
-                {quiz.details.map((detail, index) => (
-                  <li key={index}>{detail}</li>
-                ))}
-              </ul>
-            )}
-            <p className="text-sm leading-relaxed">{quiz.summary}</p>
-            <ol className="flex flex-col gap-2 text-sm">
-              {quiz.questions.map((q, qi) => (
-                <li key={qi} className="flex flex-col gap-1">
-                  <span className="font-medium">{`${qi + 1}. ${q.question}`}</span>
-                  <ul className="grid gap-x-4 gap-y-0.5 pl-4 sm:grid-cols-2">
-                    {q.options.map((option, oi) => (
-                      <li key={oi} className={oi === q.answerIndex ? 'font-medium text-success' : 'text-muted-foreground'}>
-                        {option}
-                        {oi === q.answerIndex && ' (answer)'}
-                      </li>
-                    ))}
-                  </ul>
-                  <span className="pl-4 text-xs text-muted-foreground">{q.explanation}</span>
-                </li>
-              ))}
-            </ol>
-            <p className="text-xs text-muted-foreground">
-              {`Written ${formatDate(quiz.writtenAt)} from the video's ${quiz.source === 'transcript' ? 'captions' : 'title and description'}.`}
-            </p>
-          </article>
+          <ReportedQuizCard
+            key={quiz.youtubeId}
+            quiz={quiz}
+            pending={pendingBan === `rewrite:${quiz.youtubeId}` ? 'rewrite' : pendingBan === `dismiss:${quiz.youtubeId}` ? 'dismiss' : null}
+            onAsk={(kind) => setPendingBan(`${kind}:${quiz.youtubeId}`)}
+            onCancel={() => setPendingBan(null)}
+            onRewrite={(reason) =>
+              runAction(() => rewriteQuiz(quiz.youtubeId, reason), `The quiz for "${quiz.title}" will be written again.`, async () => {})
+            }
+            onDismiss={(reason) =>
+              runAction(() => dismissQuizReports(quiz.youtubeId, reason), `Dismissed the reports on "${quiz.title}".`, async () => {})
+            }
+          />
         ))}
       </AdminSection>
 
@@ -1072,62 +796,7 @@ export default function AdminPage(navigation: PageNavigation) {
         </Table>
       </AdminSection>
 
-      <AdminSection
-        id="admin-security-log"
-        title="Security log"
-        description="The latest 100 security events from the server's log file: sign ups, logins, failed logins, blocked requests and admin actions. User is the account id."
-        icon={<ShieldAlert />}
-      >
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="size-4 accent-primary"
-              checked={failuresOnly}
-              onChange={(e) => setFailuresOnly(e.target.checked)}
-            />
-            Failures only
-          </label>
-          <Button variant="outline" size="sm" className="ml-auto" disabled={reloadingLog} onClick={() => void reloadSecurityLog()}>
-            <RefreshCw aria-hidden="true" className={reloadingLog ? 'animate-spin' : undefined} />
-            {reloadingLog ? 'Refreshing…' : 'Refresh'}
-          </Button>
-        </div>
-        <div className="max-h-[28rem] overflow-y-auto rounded-md border">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-card">
-              <TableRow>
-                <TableHead scope="col">Time</TableHead>
-                <TableHead scope="col">Event</TableHead>
-                <TableHead scope="col">Result</TableHead>
-                <TableHead scope="col">User</TableHead>
-                <TableHead scope="col">IP</TableHead>
-                <TableHead scope="col">Details</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shownEvents.length === 0 && (
-                <EmptyRow columns={6}>{shown(failuresOnly ? 'No failures logged.' : 'Nothing logged yet.')}</EmptyRow>
-              )}
-              {/* Everything here comes from the log file and partly from users (e.g. reasons): text only. */}
-              {shownEvents.map((event, index) => (
-                <TableRow key={`${event.time}-${index}`}>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{new Date(event.time).toLocaleString()}</TableCell>
-                  <TableCell>{SECURITY_EVENT_LABELS[event.event] ?? event.event}</TableCell>
-                  <TableCell>
-                    <Badge variant={event.outcome === 'failure' ? 'destructive' : 'secondary'}>
-                      {event.outcome === 'failure' ? 'Failed' : 'OK'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{event.user}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{event.ip}</TableCell>
-                  <TableCell className="text-muted-foreground">{event.detail === '-' ? '' : event.detail}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </AdminSection>
+      <SecurityLogSection events={securityEvents} loaded={loaded} refreshing={reloadingLog} onRefresh={() => void reloadSecurityLog()} />
     </PageLayout>
   );
 }

@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// The admin audit log CSV: one row per action, safe to open in Excel, cleaned up on failure.
 class AuditLogExportTest {
 
     @TempDir

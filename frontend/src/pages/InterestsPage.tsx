@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchTopics, type Topic } from '../api/feed';
-import { ApiError } from '../api/client';
+import { isRateLimited } from '../api/client';
 import { Check, ChevronRight, CircleAlert, Sparkles } from 'lucide-react';
 import AuthLayout from '@/components/layout/AuthLayout';
 import { Alert } from '@/components/ui/alert';
@@ -79,7 +79,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
       })
       // A rate limit says to wait first; trying again straight away would only be refused again.
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof ApiError && err.status === 429 ? err.message : 'Could not load topics.');
+        if (!cancelled) setError(isRateLimited(err) ? err.message : 'Could not load topics.');
       });
     return () => {
       cancelled = true;

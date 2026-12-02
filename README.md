@@ -58,10 +58,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   security log (logins, failed logins, blocked requests)
 - Account page (Profile menu → Account): see your sign-in details, choose whether you show on the
   leaderboard, change your username or password, turn on two-step verification, and delete your
-  account and everything in it for good (asks for your password again)
+  account and everything in it for good (asks for your password again, plus a code if two-step
+  verification is on)
 - Two-step verification: turn it on from the Account page with an authenticator app (Google
   Authenticator, Microsoft Authenticator and the like), and logging in asks for a 6-digit code from
-  the app after your password. You get 10 one-time recovery codes in case you lose your phone
+  the app after your password. You get 10 one-time recovery codes in case you lose your phone.
+  Admins must have it on to use the admin page
 
 ## Stack (subject to change)
 
@@ -217,7 +219,7 @@ Other useful commands:
 docker compose up --build -d         # start in the background instead
 docker compose logs -f backend       # follow one part's logs (backend, frontend or db)
 docker compose down                  # stop and remove the containers (data is kept)
-docker compose down -v               # ERASES the local database and cached packages
+docker compose down -v               # ERASES the local database, the AI model and cached packages
 ```
 
 ### Database migrations
@@ -449,8 +451,8 @@ Then start your next change from step 1.
 ## Configuration
 
 Settings are read from `.env` in the repo root, and real environment variables override it.
-Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`,
-`PASSWORD_PEPPER`, `MFA_ENCRYPTION_KEY`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`,
+Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`, `DB_POOL_SIZE`,
+`PASSWORD_PEPPER`, `MFA_ENCRYPTION_KEY`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`, `SECURITY_LOG_MAX_MB`,
 `YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 Inside Docker, `docker-compose.yml` overrides `DB_URL`, `TRUSTED_PROXIES` and `OLLAMA_URL` for you.
 The test runner also reads an optional `TEST_DB_NAME` (see [docs/testing.md](docs/testing.md)).
@@ -508,13 +510,14 @@ PowerShell and some useful queries are in
 
 The full reference, with request and response shapes and error codes, is in
 [docs/api.md](docs/api.md). Writes must be JSON, `/api/me` routes need a login, and `/api/admin`
-routes need an admin. By area:
+routes need an admin with two-step verification on. By area:
 
 ### Auth API
 
 Sign up, log in (with the two-step code step), log out and the current user, under `/api/auth`, plus
 deleting the account, changing its password or username, and two-step verification under
-`/api/me`. See
+`/api/me`. With two-step verification on, deleting the account and changing the password also need
+a code, and turning it on signs out every other device. See
 [docs/api.md](docs/api.md#auth-api).
 
 ### Feed API
@@ -583,24 +586,77 @@ anyone else can reach. There are no built-in accounts, on purpose (SECURITY.md, 
 ## Database script
 
 The whole schema plus the seeded subjects and topics is one script,
-[`backend/src/main/resources/db/migration/R__schema.sql`](backend/src/main/resources/db/migration/R__schema.sql).
-The backend runs it on startup, so `docker compose up` is all you need. To build a database from it
-by hand (25 tables, 138 topics), create an empty database and run:
+[`backend/src/main/resources/db/migration/R__schema.sql`](backend/src/main/resources/db/migration/R__schema.sql)
+(25 tables, 138 topics: 23 subjects, 114 sub-subjects and Explore). It's the only schema file. The
+backend runs it on startup (Flyway), so `docker compose up` is all you need for a working database.
+Data lives in the `brainfeed-pgdata` Docker volume, so it survives restarts and rebuilds.
+
+**Database configuration.** The only setting you have to fill in is `DB_PASSWORD` in `.env` (step 1
+of "Running locally"). On its first start the `db` container creates the `brainfeed` database and
+the `DB_USER` login (default `brainfeed`) with that password, and the backend connects with the
+same two values; inside Docker, `docker-compose.yml` points `DB_URL` at the `db` service for you.
+Postgres listens on `localhost:5432` only.
+
+**Recreate the database from scratch** (erases every account and all local data):
 
 ```powershell
-docker compose exec -T db sh -c 'psql -1 -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d brainfeed' < backend/src/main/resources/db/migration/R__schema.sql
+docker compose down
+docker volume rm brainfeed_brainfeed-pgdata
+docker compose up --build
 ```
 
-It's safe to run again on a database that already has data. Data lives in the `brainfeed-pgdata`
-Docker volume, so it survives restarts and rebuilds; `docker compose down -v` deletes it.
+Postgres starts with an empty `brainfeed` database and the backend runs the script into it.
+`docker compose down -v` works too, but it also deletes the downloaded AI model (6.6 GB) and the
+cached npm and Maven packages, so the next start is slow.
+
+**Run it by hand with psql** (the `db` service must be running). This builds a fresh copy in a new
+database, `brainfeed_copy`, without touching the app's own:
+
+```powershell
+docker compose exec -T db sh -c 'createdb -U $POSTGRES_USER brainfeed_copy'
+Get-Content -Raw backend/src/main/resources/db/migration/R__schema.sql | docker compose exec -T db sh -c 'psql -1 -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d brainfeed_copy'
+```
+
+In Git Bash, use `< backend/src/main/resources/db/migration/R__schema.sql` at the end of the second
+command instead of `Get-Content ... |`. The script is safe to run again on a database that already
+has its tables and data. Remove the copy with
+`docker compose exec db sh -c 'dropdb -U $POSTGRES_USER brainfeed_copy'`.
 
 ## Libraries
 
-Backend (`backend/pom.xml`): Javalin 7.2.4 (web server), Jackson 2.22.4 (JSON), PostgreSQL JDBC
-42.7.14, HikariCP 7.1.0 (connection pool), Flyway 13.12.2 (runs the schema script), Bouncy Castle
-1.87 (Argon2id password hashing), ZXing 3.5.4 (QR codes), SLF4J 2.0.20 (logging), JUnit 6.1.3 (tests).
-Frontend (`frontend/package.json`): React 19, Vite 8, TypeScript 7, Tailwind CSS 4, lucide-react
-(icons), Vitest 5 and Testing Library (tests). Docker installs all of them; nothing to install by hand.
+Docker installs all of these; there's nothing to install by hand. Versions are pinned in
+`backend/pom.xml` and `frontend/package.json` (exact installed versions in `package-lock.json`).
+
+**Backend** (`backend/pom.xml`, Java 25):
+
+| Library | Version | Used for |
+|---|---|---|
+| Javalin | 7.2.4 | Web server and routing |
+| Jackson (`jackson-databind`, `jackson-datatype-jsr310`) | 2.22.4 | JSON |
+| PostgreSQL JDBC driver | 42.7.14 | Talking to the database |
+| HikariCP | 7.1.0 | Database connection pool |
+| Flyway (`flyway-core`, `flyway-database-postgresql`) | 13.12.2 | Runs `R__schema.sql` on startup |
+| Bouncy Castle (`bcprov-jdk18on`) | 1.87 | Argon2id password hashing |
+| ZXing (`core`) | 3.5.4 | QR codes for two-step verification setup |
+| SLF4J (`slf4j-simple`) | 2.0.20 | Logging |
+| JUnit Jupiter | 6.1.3 | Tests |
+
+**Frontend** (`frontend/package.json`, Node 24):
+
+| Library | Version | Used for |
+|---|---|---|
+| React, React DOM | 19.3.0 | UI |
+| TypeScript | 7.0.2 | Types |
+| Vite, `@vitejs/plugin-react` | 8.3.5, 6.1.1 | Dev server and build |
+| Tailwind CSS, `@tailwindcss/vite` | 4.3.3 | Styling |
+| `class-variance-authority`, `clsx`, `tailwind-merge` | 0.7.1, 2.1.1, 3.7.0 | Helpers for the shadcn/ui components (copied into `src/components/ui`, not a package) |
+| lucide-react | 1.52.0 | Icons |
+| `@fontsource-variable/inter` | 5.3.0 | The Inter font, served locally |
+| Vitest, jsdom, `@testing-library/react` | 5.0.3, 30.1.2, 16.3.3 | Tests |
+
+**Services** (Docker images in `docker-compose.yml` and `backend/Dockerfile`): PostgreSQL 18,
+Ollama 0.40.11 (runs `gemma4:e4b`), Maven 3.9.15 with Eclipse Temurin 25, and yt-dlp 2026.10.26
+(reads video captions, see SECURITY.md gap 20).
 
 ## Admin accounts
 

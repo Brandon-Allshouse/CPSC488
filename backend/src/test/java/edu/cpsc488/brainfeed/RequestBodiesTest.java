@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+// Bad or missing JSON bodies give a 400 (or keep their 413), never a 500.
 class RequestBodiesTest {
 
     record Body(String name) {
@@ -56,7 +57,7 @@ class RequestBodiesTest {
                 }),
                 Body.class));
         assertEquals(400, e.status());
-        assertEquals("Malformed request body.", e.getMessage());
+        assertEquals(RequestBodies.BAD_FORMAT, e.getMessage());
     }
 
     @Test

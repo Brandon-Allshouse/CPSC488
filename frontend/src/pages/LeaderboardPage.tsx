@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Flame, Loader2, Medal, RefreshCw, Star, Trophy } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { messageFromServer } from '../api/client';
 import { fetchLeaderboard, type Leaderboard, type LeaderboardBoard } from '../api/leaderboard';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import StatTile from '@/components/StatTile';
@@ -45,7 +45,7 @@ export default function LeaderboardPage(navigation: PageNavigation) {
     } catch (err) {
       if (id !== run.current) return;
       const message =
-        err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't load the leaderboard. Check your connection and try again.";
+        messageFromServer(err) ?? "Couldn't load the leaderboard. Check your connection and try again.";
       setState((current) => (current.kind === 'ready' ? { kind: 'ready', board: current.board, error: message } : { kind: 'error', message }));
     } finally {
       if (id === run.current) setRefreshing(false);

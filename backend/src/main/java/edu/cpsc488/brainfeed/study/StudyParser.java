@@ -29,8 +29,8 @@ final class StudyParser {
     static final int MAX_QUESTION = 300;
     static final int MAX_OPTION = 200;
     static final int MAX_EXPLANATION = 500;
-    static final int OPTIONS = 4;
-    static final int MAX_QUESTIONS = 3;
+    static final int OPTIONS = StudyMaterial.OPTIONS;
+    static final int MAX_QUESTIONS = StudyMaterial.MAX_QUESTIONS;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // "A) ", "b. ", "3: " at the start of an option

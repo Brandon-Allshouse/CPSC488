@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
+import java.util.Set;
 
 /** Creates the Postgres connection pool and keeps the schema up to date. */
 public final class Database {
@@ -20,13 +21,28 @@ public final class Database {
     /** How long a request waits for a free database connection before giving up. */
     public static final Duration CONNECTION_TIMEOUT = Duration.ofSeconds(5);
 
-    /** Opens the connection pool (at most 10 connections). */
+    /** Connections in the pool unless DB_POOL_SIZE says otherwise. Plenty for a class-sized site. */
+    public static final int DEFAULT_POOL_SIZE = 10;
+
+    // A cause chain longer than this is treated as looping back on itself.
+    private static final int MAX_CAUSE_DEPTH = 20;
+    // Postgres SQLSTATEs for "can't talk to the database": class 08 is a connection problem, and
+    // 57P01-57P03 are the server shutting down or not accepting connections yet.
+    private static final String CONNECTION_EXCEPTION_CLASS = "08";
+    private static final Set<String> SERVER_GOING_AWAY = Set.of("57P01", "57P02", "57P03");
+
+    /** Opens the connection pool with {@link #DEFAULT_POOL_SIZE} connections. */
     public static HikariDataSource connect(String url, String user, String password) {
+        return connect(url, user, password, DEFAULT_POOL_SIZE);
+    }
+
+    /** Opens the connection pool with at most {@code poolSize} connections (DB_POOL_SIZE). */
+    public static HikariDataSource connect(String url, String user, String password, int poolSize) {
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(url);
         config.setUsername(user);
         config.setPassword(password);
-        config.setMaximumPoolSize(10);
+        config.setMaximumPoolSize(poolSize);
         config.setPoolName("brainfeed");
         // Hikari's default is to wait 30 s for a connection. When the database is down that left
         // every request hanging for half a minute; 5 s is plenty for a healthy pool and fails fast
@@ -64,15 +80,15 @@ public final class Database {
      * codes, which is what a stopped or restarting database gives.
      */
     public static boolean isUnreachable(Throwable error) {
-        // at most 20 levels, so a cause chain that loops back on itself can't spin forever
+        // a depth cap, so a cause chain that loops back on itself can't spin forever
         Throwable e = error;
-        for (int depth = 0; e != null && depth < 20; depth++, e = e.getCause()) {
+        for (int depth = 0; e != null && depth < MAX_CAUSE_DEPTH; depth++, e = e.getCause()) {
             if (e instanceof SQLTransientConnectionException) {
                 return true;
             }
             if (e instanceof SQLException sql && sql.getSQLState() != null) {
                 String state = sql.getSQLState();
-                if (state.startsWith("08") || state.equals("57P01") || state.equals("57P02") || state.equals("57P03")) {
+                if (state.startsWith(CONNECTION_EXCEPTION_CLASS) || SERVER_GOING_AWAY.contains(state)) {
                     return true;
                 }
             }

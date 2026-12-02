@@ -119,6 +119,16 @@ describe('StudyBox', () => {
     expect(fetchVideoStudy).toHaveBeenCalledTimes(1);
   });
 
+  it('clears its waiting timer when the card goes away, so none are left behind', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ status: 'pending' });
+    const { unmount } = render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    await act(async () => {});
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([
     ['unavailable', /isn't running right now/],
     ['busy', /Lots of videos are waiting/],

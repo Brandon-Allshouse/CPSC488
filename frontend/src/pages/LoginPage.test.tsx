@@ -206,6 +206,23 @@ describe('LoginPage', () => {
       expect(verifyLoginCode).not.toHaveBeenCalled();
     });
 
+    it.each(['12a456', '12.456', '-12345', '1234567', '      '])('refuses %j as an app code without sending it', async (typed) => {
+      await passwordStep();
+      type('Code', typed);
+      submit('Verify');
+      expect(screen.getByRole('alert').textContent).toBe('Enter the 6-digit code from your app.');
+      expect(verifyLoginCode).not.toHaveBeenCalled();
+    });
+
+    it('refuses a recovery code with the wrong shape, with an example of the right one', async () => {
+      await passwordStep();
+      fireEvent.click(screen.getByRole('button', { name: 'Lost your phone? Use a recovery code' }));
+      type('Recovery code', 'abcd-1234');
+      submit('Verify');
+      expect(screen.getByRole('alert').textContent).toContain('abcd-efgh-ijkl-mnop-qrst-uvwx');
+      expect(verifyLoginCode).not.toHaveBeenCalled();
+    });
+
     it('takes a recovery code instead', async () => {
       vi.mocked(verifyLoginCode).mockResolvedValue(testUser);
       await passwordStep();

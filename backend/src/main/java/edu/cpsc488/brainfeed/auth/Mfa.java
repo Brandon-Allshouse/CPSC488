@@ -28,6 +28,8 @@ public class Mfa {
 
     /** How long the browser has to enter the code after a right password. */
     static final Duration PENDING_LOGIN = Duration.ofMinutes(5);
+    /** Size of MFA_ENCRYPTION_KEY: exactly 32 bytes, an AES-256 key. */
+    public static final int KEY_BYTES = SecretCipher.KEY_BYTES;
     /** Wrong codes allowed on one pending login before the password is needed again. */
     static final int PENDING_LOGIN_ATTEMPTS = 5;
 
@@ -51,9 +53,16 @@ public class Mfa {
     // 15 minutes. Getting this far needs the right password, so the strict per-account limits can
     // only be used against an account by someone who already knows its password. A day of maximum
     // guessing has about a 1 in 3,000 chance (NIST SP 800-63B §3.2.2 caps failures at 100).
-    private final LoginRateLimiter perAccount = new LoginRateLimiter(10, Duration.ofMinutes(15));
-    private final LoginRateLimiter perAccountDaily = new LoginRateLimiter(100, Duration.ofDays(1));
-    private final LoginRateLimiter perIp = new LoginRateLimiter(20, Duration.ofMinutes(15));
+    static final Duration SHORT_WINDOW = Duration.ofMinutes(15);
+    static final int PER_ACCOUNT_CODES = 10;
+    static final int PER_ACCOUNT_DAILY_CODES = 100;
+    static final int PER_IP_CODES = 20;
+    // Anything longer can't be an app code or a recovery code, so it isn't looked at.
+    static final int MAX_CODE_INPUT = RecoveryCodes.MAX_INPUT;
+
+    private final LoginRateLimiter perAccount = new LoginRateLimiter(PER_ACCOUNT_CODES, SHORT_WINDOW);
+    private final LoginRateLimiter perAccountDaily = new LoginRateLimiter(PER_ACCOUNT_DAILY_CODES, Duration.ofDays(1));
+    private final LoginRateLimiter perIp = new LoginRateLimiter(PER_IP_CODES, SHORT_WINDOW);
 
     /**
      * @param encryptionKey MFA_ENCRYPTION_KEY, exactly 32 bytes
@@ -244,7 +253,7 @@ public class Mfa {
         if (typed.isEmpty()) {
             throw ApiException.badRequest("Enter the code from your authenticator app.");
         }
-        if (typed.length() > 64) {
+        if (typed.length() > MAX_CODE_INPUT) {
             throw ApiException.badRequest("That doesn't look like a code.");
         }
         return typed;
@@ -254,12 +263,13 @@ public class Mfa {
     private void limit(Context ctx, long userId, String event) {
         String ip = ipKey(ctx);
         String account = accountKey(userId);
+        String waitShort = "Please wait " + SHORT_WINDOW.toMinutes() + " minutes and try again.";
         if (!perIp.tryRecord(ip)) {
-            throw tooMany(ctx, userId, event, "Please wait 15 minutes and try again.");
+            throw tooMany(ctx, userId, event, waitShort);
         }
         if (!perAccount.tryRecord(account)) {
             perIp.undoLast(ip);
-            throw tooMany(ctx, userId, event, "Please wait 15 minutes and try again.");
+            throw tooMany(ctx, userId, event, waitShort);
         }
         if (!perAccountDaily.tryRecord(account)) {
             perIp.undoLast(ip);

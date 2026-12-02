@@ -7,6 +7,7 @@ import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
 import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.learning.LearningProgressService;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -50,7 +51,7 @@ public class StudyNoteController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context context) {
-        return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return currentUser.apply(context).orElseThrow(ApiException::notLoggedIn);
     }
 
     // Counted before the session lookup and the input checks, so a flood of junk is limited too.
@@ -71,14 +72,14 @@ public class StudyNoteController {
     /** PUT /api/me/study-notes/{youtubeId}: body must be exactly {"note": "..."}. Returns the saved note. */
     private void handleSave(Context context) {
         User user = requireWriter(context);
-        String youtubeId = SavedVideoController.validateYoutubeId(context.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(context.pathParam("youtubeId"));
         JsonNode body = RequestBodies.parse(context, JsonNode.class);
         if (!body.isObject() || body.size() != 1 || !body.has("note") || !body.get("note").isTextual()) {
             throw ApiException.badRequest("Send a note as text.");
         }
         String text = checkNote(body.get("note").textValue());
         StudyNote saved = notes.save(user.id(), youtubeId, text)
-                .orElseThrow(() -> ApiException.notFound("Save this video to your Study notebook first."));
+                .orElseThrow(() -> ApiException.notFound(LearningProgressService.NOT_IN_NOTEBOOK));
         context.json(Map.of("note", saved));
     }
 

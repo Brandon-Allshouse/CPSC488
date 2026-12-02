@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { fetchCurrentUser, logout, type User } from './api/auth';
-import { ApiError } from './api/client';
+import { isRateLimited, isSessionExpired } from './api/client';
 import { fetchMyInterests, saveMyInterests } from './api/feed';
 import LoginPage from './pages/LoginPage';
 import FeedPage from './pages/FeedPage';
@@ -39,14 +39,14 @@ export default function App() {
       .then(setInterests)
       .catch((err: unknown) => {
         // The session ended between the two requests: back to the login page.
-        if (err instanceof ApiError && err.status === 401) {
+        if (isSessionExpired(err)) {
           setSession({ kind: 'anonymous' });
           return;
         }
         // Rate limited: they're still saved, so say to wait rather than inviting a re-pick that
         // would replace them.
         setInterestsNotice(
-          err instanceof ApiError && err.status === 429
+          isRateLimited(err)
             ? "Too many requests right now, so your saved interests didn't load. Wait a minute, then refresh the page."
             : "Couldn't load your saved interests. Pick them again, or refresh the page to try again.",
         );
@@ -55,11 +55,22 @@ export default function App() {
   }
 
   // On page load, restore an existing login. The session cookie is HttpOnly, so the page can't
-  // see it directly and has to ask the backend.
+  // see it directly and has to ask the backend. `cancelled` drops an answer that comes back after
+  // the app was torn down (StrictMode runs this twice in development), so interests load once.
   useEffect(() => {
+    let cancelled = false;
     fetchCurrentUser()
-      .then((user) => (user ? startUserSession(user) : setSession({ kind: 'anonymous' })))
-      .catch(() => setSession({ kind: 'anonymous' }));
+      .then((user) => {
+        if (cancelled) return;
+        if (user) startUserSession(user);
+        else setSession({ kind: 'anonymous' });
+      })
+      .catch(() => {
+        if (!cancelled) setSession({ kind: 'anonymous' });
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Ends the session on the server (signed-in users only) and goes back to the login page.
@@ -91,7 +102,7 @@ export default function App() {
         saved = await saveMyInterests(topicIds);
       } catch (err) {
         // An expired session can't save anything, so showing the error would only invite retries.
-        if (err instanceof ApiError && err.status === 401) {
+        if (isSessionExpired(err)) {
           showLoginPage();
           return;
         }

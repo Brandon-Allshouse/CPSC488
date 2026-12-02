@@ -11,6 +11,13 @@ import java.util.Locale;
  */
 public record StudyMaterial(String summary, List<Question> questions, Source source) {
 
+    /**
+     * The quiz's shape: at most 3 questions of exactly 4 options each. The answer routes, the
+     * parser and the quiz_attempts CHECKs in R__schema.sql all use these numbers.
+     */
+    public static final int MAX_QUESTIONS = 3;
+    public static final int OPTIONS = 4;
+
     /** One multiple-choice question. answerIndex points into options (0-3). */
     public record Question(String question, List<String> options, int answerIndex, String explanation) {
     }

@@ -4,18 +4,14 @@ import type { FeedVideo, VideoFeedback } from '../api/feed';
 import type { Playlist } from '../api/playlists';
 import { timeAgo, videoLength } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { embedUrl, thumbnailUrl, watchUrl as youtubeWatchUrl } from '@/lib/youtube';
 import SaveMenu from './SaveMenu';
 import StudyBox from './StudyBox';
 
-// youtube-nocookie.com is YouTube's "privacy mode" player, which doesn't set tracking cookies
-// until you hit play. If you change either domain, update the CSP in vite.config.ts too.
-const EMBED_URL = 'https://www.youtube-nocookie.com/embed/';
-const THUMBNAIL_URL = 'https://i.ytimg.com/vi/';
-// The normal YouTube page, for "Watch on YouTube" and "Copy link". Opening it is a plain link, so
-// it doesn't need a CSP entry.
-const WATCH_URL = 'https://www.youtube.com/watch?v=';
 // How long "Copied" shows before the button goes back to "Copy link".
 const COPIED_MS = 2000;
+// A playing video stops once less than this share of its card is on screen.
+const STOP_BELOW_VISIBLE = 0.25;
 
 interface Props {
   video: FeedVideo;
@@ -136,9 +132,9 @@ function VideoCard({
     if (!playing || !card) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.intersectionRatio < 0.25) setPlaying(false);
+        if (entry.intersectionRatio < STOP_BELOW_VISIBLE) setPlaying(false);
       },
-      { threshold: 0.25 },
+      { threshold: STOP_BELOW_VISIBLE },
     );
     observer.observe(card);
     return () => observer.disconnect();
@@ -146,7 +142,7 @@ function VideoCard({
 
   // The backend only stores ids matching YouTube's format; encoding is a second safeguard.
   const id = encodeURIComponent(video.youtubeId);
-  const watchUrl = `${WATCH_URL}${id}`;
+  const watchUrl = youtubeWatchUrl(video.youtubeId);
 
   // Saves a thumbs choice through the feed. Buttons are off while it saves; errors show on this card.
   async function changeFeedback(next: VideoFeedback | null) {
@@ -179,7 +175,7 @@ function VideoCard({
         {playing ? (
           <iframe
             className="absolute inset-0 size-full"
-            src={`${EMBED_URL}${id}?autoplay=1&rel=0`}
+            src={embedUrl(video.youtubeId)}
             title={video.title}
             allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             allowFullScreen
@@ -199,7 +195,7 @@ function VideoCard({
             aria-label={`Play: ${video.title}`}
           >
             <img
-              src={`${THUMBNAIL_URL}${id}/hqdefault.jpg`}
+              src={thumbnailUrl(video.youtubeId, 'hq')}
               alt=""
               loading="lazy"
               className="size-full object-cover transition-transform duration-300 group-hover/poster:scale-[1.03]"

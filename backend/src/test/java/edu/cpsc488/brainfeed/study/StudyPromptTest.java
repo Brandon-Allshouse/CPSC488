@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// The summary and quiz prompt keeps video details fenced in, so a description can't inject instructions.
 class StudyPromptTest {
 
     private static final StudyRepository.VideoInfo VIDEO =

@@ -23,13 +23,15 @@ import java.util.Map;
  */
 final class DotEnv {
 
+    private static final String FILE_NAME = ".env";
+
     /** Static helpers only. */
     private DotEnv() {
     }
 
     /** Reads ./.env, or ../.env if that's missing. No file at all is fine: it returns an empty map. */
     static Map<String, String> load() {
-        for (Path candidate : List.of(Path.of(".env"), Path.of("..", ".env"))) {
+        for (Path candidate : List.of(Path.of(FILE_NAME), Path.of("..", FILE_NAME))) {
             if (Files.isRegularFile(candidate)) {
                 return parse(candidate);
             }

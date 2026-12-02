@@ -125,11 +125,7 @@ public class AiTopicRepository {
     Result add(long userId, String name, String query, Function<List<Topic>, Optional<TopicMatcher.Match>> match,
                Function<List<Topic>, Optional<Topic>> subjectFor, Limits limits) {
         return Database.inTransaction(dataSource, conn -> {
-            // Taken first, so adds and placements run one at a time (see CREATE_LOCK).
-            try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
-                lock.setLong(1, CREATE_LOCK);
-                lock.execute();
-            }
+            lockCatalog(conn);
             List<Topic> catalog = catalog(conn);
             Optional<TopicMatcher.Match> existing = match.apply(catalog);
             if (existing.isPresent()) {
@@ -249,21 +245,8 @@ public class AiTopicRepository {
      */
     boolean place(int topicId, Placement placement, Limits limits) {
         return Database.inTransaction(dataSource, conn -> {
-            // Taken first, so adds and placements run one at a time (see CREATE_LOCK).
-            try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
-                lock.setLong(1, CREATE_LOCK);
-                lock.execute();
-            }
-            Optional<Pending> found = Optional.empty();
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT " + PENDING_COLUMNS + " FROM topics WHERE id = ? AND source = 'ai' FOR UPDATE")) {
-                ps.setInt(1, topicId);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        found = Optional.of(pendingFrom(rs));
-                    }
-                }
-            }
+            lockCatalog(conn);
+            Optional<Pending> found = lockTopic(conn, topicId);
             if (found.isEmpty()) {
                 return false;
             }
@@ -276,17 +259,45 @@ public class AiTopicRepository {
                     parentId = move.parentId();
                 }
             }
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE topics SET parent_id = ?, search_query = coalesce(?, search_query), reviewed_at = now(), "
-                            + "review_version = ? WHERE id = ?")) {
-                ps.setObject(1, parentId);
-                ps.setString(2, placement.searchQuery());
-                ps.setInt(3, TopicReviewer.REVIEW_VERSION);
-                ps.setInt(4, topicId);
-                ps.executeUpdate();
-            }
+            savePlacement(conn, topicId, parentId, placement.searchQuery());
             return true;
         });
+    }
+
+    /**
+     * Takes the catalog lock for the rest of the transaction, so adds and placements run one at a
+     * time (see CREATE_LOCK). Always the first thing those transactions do.
+     */
+    private static void lockCatalog(Connection conn) throws SQLException {
+        try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
+            lock.setLong(1, CREATE_LOCK);
+            lock.execute();
+        }
+    }
+
+    /** The AI-made topic, locked until the transaction ends, or empty if it's gone. */
+    private static Optional<Pending> lockTopic(Connection conn, int topicId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT " + PENDING_COLUMNS + " FROM topics WHERE id = ? AND source = 'ai' FOR UPDATE")) {
+            ps.setInt(1, topicId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(pendingFrom(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    /** Saves where the review put the topic and its better search (null keeps the old one), and marks it reviewed. */
+    private static void savePlacement(Connection conn, int topicId, Integer parentId, String searchQuery)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE topics SET parent_id = ?, search_query = coalesce(?, search_query), reviewed_at = now(), "
+                        + "review_version = ? WHERE id = ?")) {
+            ps.setObject(1, parentId);
+            ps.setString(2, searchQuery);
+            ps.setInt(3, TopicReviewer.REVIEW_VERSION);
+            ps.setInt(4, topicId);
+            ps.executeUpdate();
+        }
     }
 
     /** Where the review moves a topic. stay: leave it. Otherwise parentId, which is null to make it a subject. */

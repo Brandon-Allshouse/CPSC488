@@ -28,6 +28,7 @@ import {
 } from '../api/admin';
 import { ApiError } from '../api/client';
 import { fetchMfaStatus } from '../api/mfa';
+import { MAX_ADMIN_REASON, MAX_ADMIN_SEARCH } from '../validation';
 import AdminPage from './AdminPage';
 
 // The real TWO_STEP_REQUIRED and isTwoStepRequired stay, so the page's check is the one tested.
@@ -296,6 +297,19 @@ describe('AdminPage', () => {
     expect(fetchAdminActions).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps Confirm ban off for a reason that is only spaces, and caps reasons and searches at the backend limits', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ban testuser' }));
+    const reason = screen.getByLabelText('Reason for banning testuser');
+    fireEvent.change(reason, { target: { value: '     ' } });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm ban' }).disabled).toBe(true);
+    expect(banUser).not.toHaveBeenCalled();
+
+    expect(reason.getAttribute('maxlength')).toBe(String(MAX_ADMIN_REASON));
+    expect(screen.getByLabelText('Reason for banning this link').getAttribute('maxlength')).toBe(String(MAX_ADMIN_REASON));
+    expect(screen.getByLabelText('Search users').getAttribute('maxlength')).toBe(String(MAX_ADMIN_SEARCH));
+  });
+
   it('lets the admin back out of a ban', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Ban testuser' }));
@@ -438,6 +452,25 @@ describe('AdminPage', () => {
     vi.mocked(fetchAdminStats).mockRejectedValue(new ApiError(403, 'Admins only.'));
     renderPage();
     expect((await screen.findByRole('alert')).textContent).toBe('You need admin access to use this page.');
+  });
+
+  it('offers Try again when a table fails to load, which loads every table again', async () => {
+    vi.mocked(searchUsers).mockRejectedValueOnce(new ApiError(503, 'The database is busy. Try again in a moment.'));
+    renderPage();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The database is busy.');
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('testuser')).toBeTruthy();
+    expect(searchUsers).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('has no Try again when admin access was taken away', async () => {
+    vi.mocked(fetchAdminStats).mockRejectedValue(new ApiError(403, 'Admins only.'));
+    renderPage();
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('sends the user to log in again when their session has expired', async () => {

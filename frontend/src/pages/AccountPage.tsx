@@ -7,7 +7,7 @@ import ChangeUsernameCard from '@/components/ChangeUsernameCard';
 import LeaderboardVisibilityCard from '@/components/LeaderboardVisibilityCard';
 import TwoStepCard from '@/components/TwoStepCard';
 import TwoStepCodeField from '@/components/TwoStepCodeField';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { monthYear } from '@/lib/activity';
+import { validateTwoStepCode } from '../validation';
 
 interface Props extends PageNavigation {
   /** The account is gone (and so are its sessions): show the login page. */
@@ -41,6 +42,12 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
   async function handleDelete(event: FormEvent) {
     event.preventDefault();
     if (deleting || !confirmed || password === '' || codeMissing) return;
+    // Caught here so a mistyped code doesn't use up one of the backend's few allowed guesses.
+    const codeProblem = mfaEnabled ? validateTwoStepCode(code) : null;
+    if (codeProblem) {
+      setError(codeProblem);
+      return;
+    }
     setDeleting(true);
     setError(null);
     try {
@@ -49,7 +56,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
       onAccountDeleted();
     } catch (err) {
       // 401 means the session ended some other way; a wrong password or code is a 403 with a message.
-      if (err instanceof ApiError && err.status === 401) {
+      if (isSessionExpired(err)) {
         onLogout();
         return;
       }

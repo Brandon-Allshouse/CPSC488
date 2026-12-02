@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed.topics;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.auth.AuthController;
@@ -21,8 +22,11 @@ import java.util.function.Function;
  */
 public class TopicFinderController {
 
-    /** asTyped is optional: true skips typo matching ("No, add Generics, not Genetics"). */
-    record AddRequest(String name, Boolean asTyped) {
+    /**
+     * asTyped is optional: true skips typo matching ("No, add Generics, not Genetics"). Read as a
+     * JSON node so "true" or 1 is a 400 instead of quietly read as true.
+     */
+    record AddRequest(String name, JsonNode asTyped) {
     }
 
     private final TopicFinder finder;
@@ -57,7 +61,7 @@ public class TopicFinderController {
         AddRequest body = RequestBodies.parse(ctx, AddRequest.class);
         TopicFinder.Found found;
         try {
-            found = finder.find(user.id(), ctx.ip(), body.name(), Boolean.TRUE.equals(body.asTyped()));
+            found = finder.find(user.id(), ctx.ip(), body.name(), asTyped(body.asTyped()));
         } catch (ApiException e) {
             if (e.status() == 409 || e.status() == 429) {
                 // Blocked names and limits are worth seeing in the log: they're how abuse shows up.
@@ -78,5 +82,16 @@ public class TopicFinderController {
                 "topic", found.topic(),
                 "created", found.created(),
                 "similar", found.similar()));
+    }
+
+    /** Left out or null means false; otherwise it has to be a real true or false. */
+    static boolean asTyped(JsonNode value) {
+        if (value == null || value.isNull()) {
+            return false;
+        }
+        if (!value.isBoolean()) {
+            throw ApiException.badRequest("asTyped must be true or false.");
+        }
+        return value.booleanValue();
     }
 }

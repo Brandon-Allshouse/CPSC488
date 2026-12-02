@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+// Study notebook totals and the 7-day review schedule, worked out without the database.
 class LearningProgressServiceTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-11-05T12:00:00Z");
     private final Clock clock = Clock.fixed(NOW.toInstant(), ZoneOffset.UTC);

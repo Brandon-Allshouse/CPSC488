@@ -62,6 +62,7 @@ import edu.cpsc488.brainfeed.topics.TopicFinderController;
 import edu.cpsc488.brainfeed.topics.TopicReviewer;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
+import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import io.javalin.http.HandlerType;
 import io.javalin.json.JavalinJackson;
@@ -71,16 +72,20 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.regex.Pattern;
@@ -90,7 +95,7 @@ import java.util.regex.Pattern;
  * wires up the controllers, and starts the Javalin HTTP server.
  *
  * <p>To add a feature, give its controller a {@code register(RoutesConfig routes)} method like
- * {@link AuthController}'s, and call it inside {@code Javalin.create} below. Use
+ * {@link AuthController}'s, and add it to the list in {@link #controllers}. Use
  * {@link AuthController#currentUser} to find out who is making a request.
  */
 public class App {
@@ -99,6 +104,46 @@ public class App {
 
     /** What users see while the database can't be reached (503). */
     static final String DATABASE_DOWN = "We can't reach the database right now. Try again in a moment.";
+    /** What users see for a bug (500). Never the details, which could help an attacker. */
+    static final String INTERNAL_ERROR = "Something went wrong on our end.";
+
+    // Defaults for settings left out of .env. Each setting is described in .env.example.
+    static final int DEFAULT_PORT = 7070;
+    private static final String DEFAULT_DB_URL = "jdbc:postgresql://localhost:5432/brainfeed";
+    private static final String DEFAULT_DB_USER = "brainfeed";
+    private static final String DEFAULT_ALLOWED_ORIGINS = "http://localhost:5173";
+    private static final String DEFAULT_SECURITY_LOG_FILE = "logs/security.log";
+    static final String DEFAULT_OLLAMA_MODEL = "gemma4:e4b";
+    // DB_POOL_SIZE: Postgres allows 100 connections by default, so more could never all open.
+    static final int MAX_POOL_SIZE = 100;
+    // SECURITY_LOG_MAX_MB: the file is renamed to security.log.1 at this size, so about twice it is kept.
+    static final int DEFAULT_SECURITY_LOG_MAX_MB = 5;
+    static final int MAX_SECURITY_LOG_MAX_MB = 1_000;
+    private static final long BYTES_PER_MB = 1_000_000;
+
+    // Users must log in again after 7 days no matter what (NIST SP 800-63B allows up to 30),
+    // or after 24 hours without using the site.
+    static final Duration SESSION_LIFETIME = Duration.ofDays(7);
+    static final Duration SESSION_IDLE_TIMEOUT = Duration.ofHours(24);
+    // At most 4 passwords are hashed at once. Each hash needs ~19 MiB of RAM, so this caps
+    // hashing memory at ~76 MiB even if someone floods the login endpoint.
+    static final int MAX_CONCURRENT_HASHES = 4;
+
+    // How often the background jobs run, each starting right away at startup.
+    // Each feed run searches a few topics not refreshed in a week.
+    private static final Duration FEED_REFRESH_EVERY = Duration.ofHours(1);
+    private static final Duration READING_REFRESH_EVERY = Duration.ofMinutes(10);
+    private static final Duration IP_RETENTION_EVERY = Duration.ofDays(1);
+
+    // Largest request body the server will accept. Every current endpoint takes a few hundred
+    // bytes, so 16 KB rejects oversized junk early. Raise it only if a new endpoint (e.g. file
+    // upload) genuinely needs more.
+    static final long MAX_REQUEST_BYTES = 16_384L;
+    // HSTS for one year, subdomains included.
+    private static final String HSTS = "max-age=31536000; includeSubDomains";
+
+    private static final String HOW_TO_MAKE_A_SECRET =
+            " See \"Create your .env file\" in the README for how to generate one.";
 
     private static final Set<HandlerType> STATE_CHANGING =
             Set.of(HandlerType.POST, HandlerType.PUT, HandlerType.PATCH, HandlerType.DELETE);
@@ -107,159 +152,38 @@ public class App {
     // database, so anything else in .env is a typo we stop on.
     private static final Pattern OLLAMA_MODEL = Pattern.compile("^[A-Za-z0-9._/-]{1,80}(:[A-Za-z0-9._-]{1,19})?$");
 
+    /** The secrets that have no default. Read before anything else so a missing one stops startup first. */
+    record Secrets(String dbPassword, byte[] pepper, byte[] mfaKey) {
+    }
+
     /**
      * Starts the backend: reads settings (failing fast on missing secrets), migrates the database,
      * builds the repositories and controllers, starts the background workers and serves the API.
      */
     public static void main(String[] args) {
-        Map<String, String> dotEnv = DotEnv.load();
-        Config settings = new Config(dotEnv);
+        Config settings = new Config(DotEnv.load());
 
-        // Every setting is documented in .env.example.
-        int port = settings.port("PORT", 7070);
-        String dbUrl = settings.get("DB_URL", "jdbc:postgresql://localhost:5432/brainfeed");
-        String dbUser = settings.get("DB_USER", "brainfeed");
+        int port = settings.port("PORT", DEFAULT_PORT);
         // Secrets have no defaults on purpose: a missing secret stops startup with a clear error,
         // rather than letting the app quietly run with a password that's published on GitHub.
-        String dbPassword = settings.require("DB_PASSWORD");
-        byte[] pepper = decodePepper(settings.require("PASSWORD_PEPPER"));
-        // Encrypts authenticator app secrets in the database (two-step verification).
-        byte[] mfaKey = decodeMfaKey(settings.require("MFA_ENCRYPTION_KEY"));
+        Secrets secrets = new Secrets(settings.require("DB_PASSWORD"),
+                decodePepper(settings.require("PASSWORD_PEPPER")),
+                // Encrypts authenticator app secrets in the database (two-step verification).
+                decodeMfaKey(settings.require("MFA_ENCRYPTION_KEY")));
         boolean secureCookies = Boolean.parseBoolean(settings.get("COOKIE_SECURE", "false"));
-        boolean breachCheck = Boolean.parseBoolean(settings.get("PASSWORD_BREACH_CHECK", "true"));
-        // Where the frontend is served from, exactly as it appears in the browser's address bar
-        // (scheme + host + port, no trailing slash). Used by rejectCrossSiteWrites below.
-        Set<String> allowedOrigins = Arrays.stream(settings.get("ALLOWED_ORIGINS", "http://localhost:5173").split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .collect(Collectors.toSet());
+        Set<String> allowedOrigins = allowedOrigins(settings);
         // Our own reverse proxies, whose X-Forwarded-For header says who the real client is (see
         // ClientIp). Blank means nothing sits in front of the backend.
         ClientIp clientIp = new ClientIp(settings.get("TRUSTED_PROXIES", ""));
 
-        // Security events also go to this file so admins can read them on the admin page. Once it
-        // reaches 5 MB it's renamed to security.log.1 and a new one is started.
-        SecurityLogFile securityLogFile = new SecurityLogFile(
-                Path.of(settings.get("SECURITY_LOG_FILE", "logs/security.log")), 5_000_000);
+        SecurityLogFile securityLogFile = securityLogFile(settings);
         SecurityLog.writeTo(securityLogFile);
-        HikariDataSource dataSource;
-        try {
-            dataSource = Database.connect(dbUrl, dbUser, dbPassword);
-            Database.migrate(dataSource);
-        } catch (RuntimeException e) {
-            // A mistake in the schema file is a real error: let it stop startup with the full trace.
-            if (!Database.isUnreachable(e)) {
-                throw e;
-            }
-            // Without the database there's nothing to serve, so stop with one plain line instead of
-            // a stack trace. Under docker compose the backend is started again until the database
-            // is up (restart: unless-stopped). The URL has no password in it.
-            log.error("Can't reach the database at {} ({}). Is it running? Stopping; docker compose "
-                    + "will try again.", dbUrl, e.getClass().getSimpleName());
-            System.exit(1);
-            return;
-        }
+        HikariDataSource dataSource = connectOrExit(settings, secrets.dbPassword());
 
-        UserRepository users = new UserRepository(dataSource);
-        // Users must log in again after 7 days no matter what (NIST SP 800-63B allows up to 30),
-        // or after 24 hours without using the site.
-        SessionRepository sessions = new SessionRepository(dataSource, Duration.ofDays(7), Duration.ofHours(24));
-        // At most 4 passwords are hashed at once. Each hash needs ~19 MiB of RAM, so this caps
-        // hashing memory at ~76 MiB even if someone floods the login endpoint.
-        PasswordHasher hasher = new PasswordHasher(pepper, 4);
-        // Turning the breach check off (PASSWORD_BREACH_CHECK=false) is for working offline only.
-        PasswordPolicy policy = new PasswordPolicy(breachCheck ? new BreachedPasswordChecker() : password -> false);
-        Mfa mfa = new Mfa(new MfaRepository(dataSource), mfaKey, pepper);
-        AuthController auth = new AuthController(users, sessions, hasher, policy, mfa, secureCookies);
-        MfaController mfaController = new MfaController(auth, mfa);
-
-        TopicRepository topics = new TopicRepository(dataSource);
-        VideoRepository videos = new VideoRepository(dataSource);
-
-        SavedVideoRepository savedVideos = new SavedVideoRepository(dataSource);
-        SavedVideoController savedVideoController = new SavedVideoController(savedVideos, auth);
-        StudyNoteController studyNotes = new StudyNoteController(new StudyNoteRepository(dataSource), auth);
-        LearningProgressController learningProgress = new LearningProgressController(
-                new LearningProgressService(new LearningProgressRepository(dataSource)), auth);
-        
-        // Optional: without a key the app still runs, but no new videos are fetched.
-        String youtubeKey = settings.get("YOUTUBE_API_KEY", null);
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "feed-refresher");
-            thread.setDaemon(true);
-            return thread;
-        });
-        FeedController.MissingVideoFetcher fetcher;
-        if (youtubeKey == null) {
-            log.warn("YOUTUBE_API_KEY is not set, so no videos will be fetched. See .env.example.");
-            fetcher = topicIds -> false;
-        } else {
-            // Right away, then every hour. Each run searches a few topics not refreshed in a week.
-            // New picks are fetched on demand on the same thread (see FeedRefresher).
-            FeedRefresher refresher = new FeedRefresher(topics, videos, new YouTubeClient(youtubeKey), scheduler);
-            scheduler.scheduleWithFixedDelay(refresher, 0, 1, TimeUnit.HOURS);
-            fetcher = refresher;
-        }
-        // One model client for summaries and topic reviews; null when OLLAMA_URL isn't set.
-        Llm llm = llm(settings);
-        StudyGenerator studyGenerator = studyGenerator(llm, youtubeKey, dataSource);
-        // Serving a feed page lines up summaries for its first videos (StudyGenerator.prefetch).
-        FeedController feed = new FeedController(topics, videos, auth, fetcher, studyGenerator::prefetch);
-        // The repository is a thin wrapper over the pool, so the answer checks get their own copy.
-        StudyController study = new StudyController(studyGenerator,
-                new StudyRepository(dataSource), auth, new QuizAttemptRepository(dataSource));
-        // Signed-in users can flag a wrong summary or quiz; admins act on it from the admin page.
-        QuizReportController quizReports = new QuizReportController(new QuizReportRepository(dataSource), auth);
-        LeaderboardController leaderboard = new LeaderboardController(new LeaderboardRepository(dataSource), auth);
-        // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
-        MissedQuestionController missedQuestions = new MissedQuestionController(
-                new MissedQuestionRepository(dataSource), auth);
-        // Typed topics are added instantly; the model reviews each one afterwards on its own thread
-        // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
-        AiTopicRepository aiTopics = new AiTopicRepository(dataSource);
-        ExecutorService reviewWorker = Executors.newSingleThreadExecutor(task -> {
-            Thread thread = new Thread(task, "topic-reviewer");
-            thread.setDaemon(true);
-            return thread;
-        });
-        TopicReviewer reviewer = new TopicReviewer(aiTopics, llm, reviewWorker);
-        reviewer.queueWaiting();
-        TopicFinderController topicFinder = new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth);
-        AdminRepository adminRepository = new AdminRepository(dataSource);
-        AdminController admin = new AdminController(adminRepository, auth, securityLogFile);
-        ExportController exports = new ExportController(adminRepository, admin);
-        WatchHistoryController history = new WatchHistoryController(
-                new WatchHistoryRepository(dataSource, WatchHistoryController.LIMIT), auth);
-        PlaylistController playlists = new PlaylistController(new PlaylistRepository(dataSource), auth);
-        // Quick reads: Wikipedia openings for each topic, looked up slowly in the background on a
-        // thread of their own (each request waits 7 seconds after the last, which mustn't hold up
-        // YouTube fetches). WIKIPEDIA_READINGS=false turns the lookups off, e.g. to work offline;
-        // already stored readings are still shown.
-        ReadingRepository readingRepository = new ReadingRepository(dataSource);
-        ReadingController readings = new ReadingController(readingRepository);
-        ScheduledExecutorService readingWorker = Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "reading-refresher");
-            thread.setDaemon(true);
-            return thread;
-        });
-        if (Boolean.parseBoolean(settings.get("WIKIPEDIA_READINGS", "true"))) {
-            ReadingRefresher readingRefresher = new ReadingRefresher(readingRepository,
-                    new WikipediaClient(settings.get("WIKIPEDIA_CONTACT", null)));
-            readingWorker.scheduleWithFixedDelay(readingRefresher, 0, 10, TimeUnit.MINUTES);
-        }
-
-        // Stored IP addresses are cleared after 90 days (IpRetention.KEEP): once at startup, which
-        // catches up on days the app was off, then daily. It's a few quick UPDATEs, but it gets a
-        // thread of its own so a slow Wikipedia or YouTube run can't hold it up.
-        ScheduledExecutorService retentionWorker = Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "ip-retention");
-            thread.setDaemon(true);
-            return thread;
-        });
-        retentionWorker.scheduleWithFixedDelay(new IpRetention(dataSource), 0, 1, TimeUnit.DAYS);
-        // Quizzes saved with LaTeX before the parser refused it are removed once at startup, so
-        // they're written again when opened. Same thread: it's one quick pass over video_study.
-        retentionWorker.execute(new LatexCleanup(new StudyRepository(dataSource)));
+        // Every background executor, so the shutdown hook can stop them all.
+        List<ExecutorService> workers = new ArrayList<>();
+        List<Consumer<RoutesConfig>> controllers =
+                controllers(settings, secrets, secureCookies, dataSource, securityLogFile, workers);
 
         Javalin app = Javalin.create(config -> {
             configure(config, secureCookies, allowedOrigins);
@@ -268,31 +192,13 @@ public class App {
                     Collections.list(ctx.req().getHeaders("X-Forwarded-For")));
 
             config.routes.get("/api/health", ctx -> ctx.json(Map.of("status", "ok")));
-            auth.register(config.routes);
-            mfaController.register(config.routes);
-            feed.register(config.routes);
-            savedVideoController.register(config.routes);
-            studyNotes.register(config.routes);
-            learningProgress.register(config.routes);
-            admin.register(config.routes);
-            exports.register(config.routes);
-            history.register(config.routes);
-            playlists.register(config.routes);
-            study.register(config.routes);
-            quizReports.register(config.routes);
-            leaderboard.register(config.routes);
-            missedQuestions.register(config.routes);
-            topicFinder.register(config.routes);
-            readings.register(config.routes);
+            controllers.forEach(controller -> controller.accept(config.routes));
         });
 
         // On shutdown (docker compose stop, Ctrl+C): interrupt the background workers, stop taking
         // requests, then close the connection pool last since everything above uses it.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            scheduler.shutdownNow();
-            reviewWorker.shutdownNow();
-            readingWorker.shutdownNow();
-            retentionWorker.shutdownNow();
+            workers.forEach(ExecutorService::shutdownNow);
             app.stop();
             dataSource.close();
         }));
@@ -301,14 +207,206 @@ public class App {
     }
 
     /**
+     * Where the frontend is served from, exactly as it appears in the browser's address bar
+     * (scheme + host + port, no trailing slash), comma-separated. Used by rejectCrossSiteWrites.
+     */
+    static Set<String> allowedOrigins(Config settings) {
+        return Arrays.stream(settings.get("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * Security events also go to this file so admins can read them on the admin page. Once it
+     * reaches SECURITY_LOG_MAX_MB it's renamed to security.log.1 and a new one is started.
+     */
+    static SecurityLogFile securityLogFile(Config settings) {
+        int maxMb = settings.intInRange("SECURITY_LOG_MAX_MB", DEFAULT_SECURITY_LOG_MAX_MB, 1, MAX_SECURITY_LOG_MAX_MB);
+        return new SecurityLogFile(Path.of(settings.get("SECURITY_LOG_FILE", DEFAULT_SECURITY_LOG_FILE)),
+                maxMb * BYTES_PER_MB);
+    }
+
+    /**
+     * Opens the connection pool and brings the schema up to date. If the database can't be reached
+     * at all, stops the process with one plain line instead of a stack trace.
+     */
+    private static HikariDataSource connectOrExit(Config settings, String dbPassword) {
+        String dbUrl = settings.get("DB_URL", DEFAULT_DB_URL);
+        String dbUser = settings.get("DB_USER", DEFAULT_DB_USER);
+        int poolSize = settings.intInRange("DB_POOL_SIZE", Database.DEFAULT_POOL_SIZE, 1, MAX_POOL_SIZE);
+        try {
+            HikariDataSource dataSource = Database.connect(dbUrl, dbUser, dbPassword, poolSize);
+            Database.migrate(dataSource);
+            return dataSource;
+        } catch (RuntimeException e) {
+            // A mistake in the schema file is a real error: let it stop startup with the full trace.
+            if (!Database.isUnreachable(e)) {
+                throw e;
+            }
+            // Without the database there's nothing to serve. Under docker compose the backend is
+            // started again until the database is up (restart: unless-stopped). The URL has no
+            // password in it.
+            log.error("Can't reach the database at {} ({}). Is it running? Stopping; docker compose "
+                    + "will try again.", dbUrl, e.getClass().getSimpleName());
+            System.exit(1);
+            throw e;
+        }
+    }
+
+    /**
+     * Builds every repository and controller and starts the background jobs. Returns each
+     * controller's {@code register} method, in the order the routes are added.
+     */
+    private static List<Consumer<RoutesConfig>> controllers(Config settings, Secrets secrets, boolean secureCookies,
+                                                            HikariDataSource dataSource,
+                                                            SecurityLogFile securityLogFile,
+                                                            List<ExecutorService> workers) {
+        Mfa mfa = new Mfa(new MfaRepository(dataSource), secrets.mfaKey(), secrets.pepper());
+        AuthController auth = authController(settings, secrets, secureCookies, dataSource, mfa);
+
+        TopicRepository topics = new TopicRepository(dataSource);
+        VideoRepository videos = new VideoRepository(dataSource);
+        // Optional: without a key the app still runs, but no new videos are fetched.
+        String youtubeKey = settings.get("YOUTUBE_API_KEY", null);
+        FeedController.MissingVideoFetcher fetcher = startFeedRefresher(youtubeKey, topics, videos, workers);
+        // One model client for summaries and topic reviews; null when OLLAMA_URL isn't set.
+        Llm llm = llm(settings);
+        StudyGenerator studyGenerator = studyGenerator(llm, youtubeKey, dataSource, workers);
+        // Typed topics are added instantly; the model reviews each one afterwards on its own thread
+        // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
+        AiTopicRepository aiTopics = new AiTopicRepository(dataSource);
+        TopicReviewer reviewer = new TopicReviewer(aiTopics, llm, worker(workers, "topic-reviewer"));
+        reviewer.queueWaiting();
+        AdminRepository adminRepository = new AdminRepository(dataSource);
+        AdminController admin = new AdminController(adminRepository, auth, securityLogFile);
+        ReadingRepository readingRepository = new ReadingRepository(dataSource);
+        startReadingRefresher(settings, readingRepository, workers);
+        startPrivacyJobs(dataSource, workers);
+
+        return List.of(
+                auth::register,
+                new MfaController(auth, mfa)::register,
+                // Serving a feed page lines up summaries for its first videos (StudyGenerator.prefetch).
+                new FeedController(topics, videos, auth, fetcher, studyGenerator::prefetch)::register,
+                new SavedVideoController(new SavedVideoRepository(dataSource), auth)::register,
+                new StudyNoteController(new StudyNoteRepository(dataSource), auth)::register,
+                new LearningProgressController(
+                        new LearningProgressService(new LearningProgressRepository(dataSource)), auth)::register,
+                admin::register,
+                new ExportController(adminRepository, admin)::register,
+                new WatchHistoryController(
+                        new WatchHistoryRepository(dataSource, WatchHistoryController.LIMIT), auth)::register,
+                new PlaylistController(new PlaylistRepository(dataSource), auth)::register,
+                // The repository is a thin wrapper over the pool, so the answer checks get their own copy.
+                new StudyController(studyGenerator, new StudyRepository(dataSource), auth,
+                        new QuizAttemptRepository(dataSource))::register,
+                // Signed-in users can flag a wrong summary or quiz; admins act on it from the admin page.
+                new QuizReportController(new QuizReportRepository(dataSource), auth)::register,
+                new LeaderboardController(new LeaderboardRepository(dataSource), auth)::register,
+                // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
+                new MissedQuestionController(new MissedQuestionRepository(dataSource), auth)::register,
+                new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth)::register,
+                new ReadingController(readingRepository)::register);
+    }
+
+    /** Sign-up, login, sessions and the password rules. */
+    private static AuthController authController(Config settings, Secrets secrets, boolean secureCookies,
+                                                 HikariDataSource dataSource, Mfa mfa) {
+        boolean breachCheck = Boolean.parseBoolean(settings.get("PASSWORD_BREACH_CHECK", "true"));
+        SessionRepository sessions = new SessionRepository(dataSource, SESSION_LIFETIME, SESSION_IDLE_TIMEOUT);
+        PasswordHasher hasher = new PasswordHasher(secrets.pepper(), MAX_CONCURRENT_HASHES);
+        // Turning the breach check off (PASSWORD_BREACH_CHECK=false) is for working offline only.
+        PasswordPolicy policy = new PasswordPolicy(breachCheck ? new BreachedPasswordChecker() : password -> false);
+        return new AuthController(new UserRepository(dataSource), sessions, hasher, policy, mfa, secureCookies);
+    }
+
+    /**
+     * Fetches videos from YouTube: right away, then every {@link #FEED_REFRESH_EVERY}. New picks are
+     * fetched on demand on the same thread (see FeedRefresher). Without a key nothing is fetched.
+     */
+    private static FeedController.MissingVideoFetcher startFeedRefresher(String youtubeKey, TopicRepository topics,
+                                                                         VideoRepository videos,
+                                                                         List<ExecutorService> workers) {
+        if (youtubeKey == null) {
+            log.warn("YOUTUBE_API_KEY is not set, so no videos will be fetched. See .env.example.");
+            return topicIds -> false;
+        }
+        ScheduledExecutorService scheduler = scheduledWorker(workers, "feed-refresher");
+        FeedRefresher refresher = new FeedRefresher(topics, videos, new YouTubeClient(youtubeKey), scheduler);
+        scheduleFromNow(scheduler, refresher, FEED_REFRESH_EVERY);
+        return refresher;
+    }
+
+    /**
+     * Quick reads: Wikipedia openings for each topic, looked up slowly in the background on a
+     * thread of their own (each request waits 7 seconds after the last, which mustn't hold up
+     * YouTube fetches). WIKIPEDIA_READINGS=false turns the lookups off, e.g. to work offline;
+     * already stored readings are still shown.
+     */
+    private static void startReadingRefresher(Config settings, ReadingRepository readings,
+                                              List<ExecutorService> workers) {
+        if (!Boolean.parseBoolean(settings.get("WIKIPEDIA_READINGS", "true"))) {
+            return;
+        }
+        ReadingRefresher refresher = new ReadingRefresher(readings,
+                new WikipediaClient(settings.get("WIKIPEDIA_CONTACT", null)));
+        scheduleFromNow(scheduledWorker(workers, "reading-refresher"), refresher, READING_REFRESH_EVERY);
+    }
+
+    /**
+     * Stored IP addresses are cleared after 90 days (IpRetention.KEEP): once at startup, which
+     * catches up on days the app was off, then daily. It's a few quick UPDATEs, but it gets a
+     * thread of its own so a slow Wikipedia or YouTube run can't hold it up. Quizzes saved with
+     * LaTeX before the parser refused it are removed once at startup on the same thread, so
+     * they're written again when opened; it's one quick pass over video_study.
+     */
+    private static void startPrivacyJobs(HikariDataSource dataSource, List<ExecutorService> workers) {
+        ScheduledExecutorService retentionWorker = scheduledWorker(workers, "ip-retention");
+        scheduleFromNow(retentionWorker, new IpRetention(dataSource), IP_RETENTION_EVERY);
+        retentionWorker.execute(new LatexCleanup(new StudyRepository(dataSource)));
+    }
+
+    /** Runs {@code job} now and then again {@code every} after each run ends. */
+    private static void scheduleFromNow(ScheduledExecutorService worker, Runnable job, Duration every) {
+        worker.scheduleWithFixedDelay(job, 0, every.toSeconds(), TimeUnit.SECONDS);
+    }
+
+    /** A one-thread background worker, added to {@code workers} so shutdown stops it. */
+    private static ExecutorService worker(List<ExecutorService> workers, String name) {
+        ExecutorService worker = Executors.newSingleThreadExecutor(daemonThread(name));
+        workers.add(worker);
+        return worker;
+    }
+
+    /** Same, for a worker that runs jobs on a timer. */
+    private static ScheduledExecutorService scheduledWorker(List<ExecutorService> workers, String name) {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(daemonThread(name));
+        workers.add(worker);
+        return worker;
+    }
+
+    /**
+     * Named daemon threads, so they show up by name in thread dumps and never keep the JVM alive
+     * on their own after the server stops.
+     */
+    static ThreadFactory daemonThread(String name) {
+        return task -> {
+            Thread thread = new Thread(task, name);
+            thread.setDaemon(true);
+            return thread;
+        };
+    }
+
+    /**
      * The free model running in Ollama, used for video summaries and reviewing new topics. Without
      * OLLAMA_URL the app still runs: saved summaries are shown, but nothing new is written.
      */
     static Llm llm(Config settings) {
         String ollamaUrl = settings.get("OLLAMA_URL", null);
-        String model = settings.get("OLLAMA_MODEL", "gemma4:e4b");
+        String model = settings.get("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL);
         if (!OLLAMA_MODEL.matcher(model).matches()) {
-            throw new IllegalStateException("OLLAMA_MODEL must be an Ollama model name like gemma4:e4b.");
+            throw new IllegalStateException("OLLAMA_MODEL must be an Ollama model name like " + DEFAULT_OLLAMA_MODEL + ".");
         }
         if (ollamaUrl == null) {
             log.warn("OLLAMA_URL is not set, so video summaries and AI reviews of new topics are off. See .env.example.");
@@ -322,7 +420,8 @@ public class App {
     }
 
     /** Writes video summaries and quizzes in the background (see StudyGenerator). */
-    private static StudyGenerator studyGenerator(Llm llm, String youtubeKey, HikariDataSource dataSource) {
+    private static StudyGenerator studyGenerator(Llm llm, String youtubeKey, HikariDataSource dataSource,
+                                                 List<ExecutorService> workers) {
         StudyGenerator.Descriptions descriptions = youtubeId -> Optional.empty();
         if (youtubeKey != null) {
             YouTubeClient youtube = new YouTubeClient(youtubeKey);
@@ -339,13 +438,6 @@ public class App {
                 }
             };
         }
-        // Its own thread: the model takes much longer than a YouTube search, and shouldn't hold
-        // up new topics' videos.
-        ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
-            Thread thread = new Thread(task, "study-writer");
-            thread.setDaemon(true);
-            return thread;
-        });
         // yt-dlp is only in the Docker image. Without it, summaries come from descriptions as before.
         StudyGenerator.Transcripts transcripts = StudyGenerator.NO_TRANSCRIPTS;
         Optional<TranscriptFetcher> fetcher = TranscriptFetcher.installed();
@@ -355,8 +447,10 @@ public class App {
         } else {
             log.info("Summaries use descriptions only: yt-dlp isn't installed");
         }
+        // Its own thread: the model takes much longer than a YouTube search, and shouldn't hold
+        // up new topics' videos.
         StudyGenerator generator = new StudyGenerator(new StudyRepository(dataSource), llm, transcripts, descriptions,
-                worker);
+                worker(workers, "study-writer"));
         // Loads the model in the background so the first summary doesn't wait ~10 seconds for it.
         // If Ollama isn't up yet this only logs a warning.
         generator.warmUp();
@@ -368,6 +462,8 @@ public class App {
      * so are bodies naming a field twice, like {"choice":0,"choice":3}, where which one counts
      * would depend on the parser (OWASP ASVS 5.1.1, parameter pollution), and bodies with anything
      * after the JSON value, like {"choice":0}{"choice":3}, which would otherwise be half read.
+     * Whole-number fields refuse decimals like 1.5 (Jackson would quietly round them down) and
+     * null, so a number field only ever holds the number that was sent.
      */
     static ObjectMapper jsonMapper() {
         return new ObjectMapper()
@@ -375,7 +471,9 @@ public class App {
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
-                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
     }
 
     /**
@@ -385,10 +483,7 @@ public class App {
      */
     public static void configure(JavalinConfig config, boolean https, Set<String> allowedOrigins) {
         config.jsonMapper(new JavalinJackson(jsonMapper(), false));
-        // Largest request body the server will accept. Every current endpoint takes a few
-        // hundred bytes, so 16 KB rejects oversized junk early. Raise it only if a new
-        // endpoint (e.g. file upload) genuinely needs more.
-        config.http.maxRequestSize = 16_384L;
+        config.http.maxRequestSize = MAX_REQUEST_BYTES;
         config.startup.showJavalinBanner = false;
         // Don't advertise the server software and version to attackers.
         config.jetty.modifyHttpConfiguration(http -> http.setSendServerVersion(false));
@@ -414,7 +509,7 @@ public class App {
                 return;
             }
             log.error("Unhandled error on {} {}", ctx.method(), ctx.path(), e);
-            ctx.status(500).json(Map.of("error", "Something went wrong on our end."));
+            ctx.status(500).json(Map.of("error", INTERNAL_ERROR));
         });
     }
 
@@ -433,7 +528,7 @@ public class App {
         // HSTS tells browsers to only ever use HTTPS for this site. Sending it over plain HTTP
         // (local dev) would be ignored at best, so only send it when we're behind HTTPS.
         if (https) {
-            ctx.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+            ctx.header("Strict-Transport-Security", HSTS);
         }
     }
 
@@ -471,15 +566,10 @@ public class App {
 
     /** Decodes the base64 pepper from .env and checks it's long enough (256 bits). */
     static byte[] decodePepper(String value) {
-        String howTo = " See \"Create your .env file\" in the README for how to generate one.";
-        byte[] bytes;
-        try {
-            bytes = Base64.getDecoder().decode(value.trim());
-        } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("PASSWORD_PEPPER must be base64." + howTo);
-        }
-        if (bytes.length < 32) {
-            throw new IllegalStateException("PASSWORD_PEPPER must be at least 32 bytes." + howTo);
+        byte[] bytes = decodeBase64("PASSWORD_PEPPER", value);
+        if (bytes.length < PasswordHasher.MIN_PEPPER_BYTES) {
+            throw new IllegalStateException("PASSWORD_PEPPER must be at least " + PasswordHasher.MIN_PEPPER_BYTES
+                    + " bytes." + HOW_TO_MAKE_A_SECRET);
         }
         return bytes;
     }
@@ -489,17 +579,21 @@ public class App {
      * copy-paste mistake, and a shorter key would quietly mean weaker encryption.
      */
     static byte[] decodeMfaKey(String value) {
-        String howTo = " See \"Create your .env file\" in the README for how to generate one.";
-        byte[] bytes;
-        try {
-            bytes = Base64.getDecoder().decode(value.trim());
-        } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("MFA_ENCRYPTION_KEY must be base64." + howTo);
-        }
-        if (bytes.length != 32) {
-            throw new IllegalStateException("MFA_ENCRYPTION_KEY must be exactly 32 bytes." + howTo);
+        byte[] bytes = decodeBase64("MFA_ENCRYPTION_KEY", value);
+        if (bytes.length != Mfa.KEY_BYTES) {
+            throw new IllegalStateException("MFA_ENCRYPTION_KEY must be exactly " + Mfa.KEY_BYTES
+                    + " bytes." + HOW_TO_MAKE_A_SECRET);
         }
         return bytes;
+    }
+
+    /** A base64 secret from .env, with a startup error naming the setting if it isn't base64. */
+    private static byte[] decodeBase64(String name, String value) {
+        try {
+            return Base64.getDecoder().decode(value.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException(name + " must be base64." + HOW_TO_MAKE_A_SECRET);
+        }
     }
 
     /**
@@ -508,6 +602,9 @@ public class App {
      * passed in so tests can check the order without changing the real one.
      */
     record Config(Map<String, String> dotEnv, UnaryOperator<String> environment) {
+
+        // Highest TCP port number.
+        private static final int MAX_PORT = 65_535;
 
         /** Reads the real environment; the two-argument form lets tests pass in a fake one. */
         Config(Map<String, String> dotEnv) {
@@ -525,19 +622,33 @@ public class App {
 
         /** A TCP port number, with a clear startup error instead of a bare NumberFormatException. */
         int port(String name, int fallback) {
+            return intInRange(name, fallback, 1, MAX_PORT, "a port number");
+        }
+
+        /**
+         * A whole number from {@code min} to {@code max}, or {@code fallback} when unset. Letters,
+         * decimals and out-of-range values stop startup with a message naming the setting and the
+         * value, instead of a bare NumberFormatException.
+         */
+        int intInRange(String name, int fallback, int min, int max) {
+            return intInRange(name, fallback, min, max, "a whole number");
+        }
+
+        private int intInRange(String name, int fallback, int min, int max, String what) {
             String value = get(name, null);
             if (value == null) {
                 return fallback;
             }
             try {
-                int port = Integer.parseInt(value.trim());
-                if (port >= 1 && port <= 65535) {
-                    return port;
+                int number = Integer.parseInt(value.trim());
+                if (number >= min && number <= max) {
+                    return number;
                 }
             } catch (NumberFormatException ignored) {
                 // falls through to the clearer message below
             }
-            throw new IllegalStateException(name + " must be a port number from 1 to 65535, but .env has \"" + value + "\".");
+            throw new IllegalStateException(name + " must be " + what + " from " + min + " to " + max
+                    + ", but .env has \"" + value + "\".");
         }
 
         /** A setting with no safe default (secrets): stops startup with a how-to message if it's missing. */

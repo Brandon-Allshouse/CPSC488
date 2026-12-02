@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.study;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.cpsc488.brainfeed.feed.YouTubeClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,6 +20,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -48,7 +50,6 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     /** Where backend/Dockerfile puts yt-dlp. Not configurable, so .env can't point it at another program. */
     public static final Path INSTALLED = Path.of("/opt/yt-dlp/yt-dlp_linux");
 
-    static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     // The track names we pass back to yt-dlp's --sub-langs, which reads them as a regex, so
     // only plain language codes ("en", "en-US", "en-orig") are allowed through.
     static final Pattern LANGUAGE = Pattern.compile("^en(-[A-Za-z0-9]{1,8}){0,2}$");
@@ -60,6 +61,16 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     static final long MAX_INFO_BYTES = 16L * 1024 * 1024;
     // A 47-minute lesson's captions were 0.9 MB of json3. This allows several hours.
     static final long MAX_CAPTION_BYTES = 8L * 1024 * 1024;
+    // yt-dlp's own network limits: a socket that's silent this long fails, and each step is
+    // retried once. Well inside TIMEOUT, so a slow YouTube shows up as a failure, not a kill.
+    static final String SOCKET_TIMEOUT_SECONDS = "10";
+    static final String RETRIES = "1";
+    // Every file yt-dlp writes is named after this template, so we know where to find them:
+    // video.info.json from step 1 and video.<language>.json3 from step 2.
+    static final String OUTPUT_TEMPLATE = "video.%(ext)s";
+    static final String INFO_FILE = "video.info.json";
+    static final String CAPTION_FORMAT = "json3";
+    private static final String TEMP_DIR_PREFIX = "brainfeed-captions-";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -97,7 +108,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
      */
     @Override
     public Optional<String> transcript(String youtubeId) {
-        if (youtubeId == null || !VIDEO_ID.matcher(youtubeId).matches()) {
+        if (youtubeId == null || !YouTubeClient.VIDEO_ID.matcher(youtubeId).matches()) {
             return Optional.empty();
         }
         if (clock.instant().isBefore(pausedUntil)) {
@@ -106,11 +117,11 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         Path dir = null;
         long start = System.nanoTime();
         try {
-            dir = Files.createTempDirectory("brainfeed-captions-");
+            dir = Files.createTempDirectory(TEMP_DIR_PREFIX);
             Optional<String> text = fetch(youtubeId, dir);
             if (text.isPresent()) {
                 log.info("Got the transcript for video {} in {} ms ({} characters)", youtubeId,
-                        (System.nanoTime() - start) / 1_000_000, text.get().length());
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), text.get().length());
             }
             return text;
         } catch (IOException e) {
@@ -130,7 +141,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         if (!listed.ok()) {
             return failed(youtubeId, "listing the captions", listed);
         }
-        Optional<JsonNode> info = readJson(dir.resolve("video.info.json"), MAX_INFO_BYTES);
+        Optional<JsonNode> info = readJson(dir.resolve(INFO_FILE), MAX_INFO_BYTES);
         Optional<Track> track = info.flatMap(TranscriptFetcher::chooseTrack);
         if (track.isEmpty()) {
             log.info("No transcript for video {}: no English captions", youtubeId);
@@ -138,7 +149,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
         }
         ProcessRunner.Result downloaded = runner.run(downloadCommand(track.get()), dir, TIMEOUT, MAX_OUTPUT_BYTES);
         // yt-dlp can fail on one track and still exit 0, so the file is what counts
-        Path captions = dir.resolve("video." + track.get().language() + ".json3");
+        Path captions = dir.resolve("video." + track.get().language() + "." + CAPTION_FORMAT);
         Optional<String> json = readText(captions, MAX_CAPTION_BYTES);
         if (json.isEmpty()) {
             return failed(youtubeId, "downloading the captions", downloaded);
@@ -154,16 +165,16 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     List<String> listCommand(String youtubeId) {
         List<String> command = baseCommand();
         command.addAll(List.of("--no-playlist", "--skip-download", "--write-info-json", "--no-write-comments",
-                "-o", "video.%(ext)s", "--", "https://www.youtube.com/watch?v=" + youtubeId));
+                "-o", OUTPUT_TEMPLATE, "--", YouTubeClient.WATCH_URL + youtubeId));
         return command;
     }
 
     /** Step 2: just the chosen track, from the info file step 1 saved (YouTube isn't asked again). */
     List<String> downloadCommand(Track track) {
         List<String> command = baseCommand();
-        command.addAll(List.of("--load-info-json", "video.info.json", "--skip-download",
+        command.addAll(List.of("--load-info-json", INFO_FILE, "--skip-download",
                 track.automatic() ? "--write-auto-subs" : "--write-subs",
-                "--sub-langs", track.language(), "--sub-format", "json3", "-o", "video.%(ext)s"));
+                "--sub-langs", track.language(), "--sub-format", CAPTION_FORMAT, "-o", OUTPUT_TEMPLATE));
         return command;
     }
 
@@ -174,7 +185,8 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     private List<String> baseCommand() {
         return new ArrayList<>(List.of(binary.toString(), "--ignore-config", "--no-cache-dir",
                 "--no-plugin-dirs", "--no-remote-components", "--no-warnings",
-                "--no-progress", "--socket-timeout", "10", "--retries", "1", "--extractor-retries", "1"));
+                "--no-progress", "--socket-timeout", SOCKET_TIMEOUT_SECONDS, "--retries", RETRIES,
+                "--extractor-retries", RETRIES));
     }
 
     /**
@@ -213,7 +225,7 @@ public class TranscriptFetcher implements StudyGenerator.Transcripts {
     /** Whether the track is offered as json3, the only format we parse. */
     private static boolean hasJson3(JsonNode formats) {
         for (JsonNode format : formats) {
-            if ("json3".equals(format.path("ext").asText())) {
+            if (CAPTION_FORMAT.equals(format.path("ext").asText())) {
                 return true;
             }
         }

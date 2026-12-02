@@ -1,5 +1,6 @@
 package edu.cpsc488.brainfeed.feed;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestBodies;
 import edu.cpsc488.brainfeed.RequestLimit;
@@ -10,7 +11,6 @@ import io.javalin.http.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,9 +62,16 @@ public class FeedController {
     public static final int WRITES_PER_USER_PER_MINUTE = 120;
     public static final String SLOW_DOWN = "Too many requests. Wait a minute and try again.";
     public static final String SLOW_DOWN_CHANGES = "You're making changes very fast. Wait a minute and try again.";
+    public static final String INVALID_VIDEO_ID = "Invalid video id.";
+    public static final String VIDEO_NOT_FOUND = "Video not found.";
+    static final String LIKED = "liked";
+    static final String DISLIKED = "disliked";
 
-    /** JSON body of PUT /api/me/interests. Unknown fields are refused (see App). */
-    record InterestsRequest(List<Integer> topicIds) {
+    /**
+     * JSON body of PUT /api/me/interests. Unknown fields are refused (see App). topicIds is read as
+     * a JSON node so "7" and 1.5 are refused instead of turned into numbers (see NumberInput).
+     */
+    record InterestsRequest(JsonNode topicIds) {
     }
 
     /** JSON body of PUT /api/me/video-feedback/{youtubeId}: "liked" or "disliked". */
@@ -152,8 +159,8 @@ public class FeedController {
     /** PUT /api/me/interests: replaces the user's picked topics (all must exist) and echoes them back. */
     private void handlePutInterests(Context ctx) {
         User user = requireWriter(ctx);
-        InterestsRequest req = RequestBodies.parse(ctx, InterestsRequest.class);
-        Set<Integer> picked = checkTopicIds(req.topicIds(), knownTopicIds(req.topicIds()));
+        List<Integer> ids = NumberInput.topicIds(RequestBodies.parse(ctx, InterestsRequest.class).topicIds());
+        Set<Integer> picked = checkTopicIds(ids, knownTopicIds(ids));
         topics.replaceInterests(user.id(), picked);
         ctx.json(Map.of("topicIds", List.copyOf(picked)));
     }
@@ -163,8 +170,8 @@ public class FeedController {
         readLimit.checkIp(ctx);
         User user = requireUser(ctx);
         ctx.json(Map.of(
-                "likedVideos", videos.findFeedback(user.id(), "liked"),
-                "dislikedVideos", videos.findFeedback(user.id(), "disliked")));
+                "likedVideos", videos.findFeedback(user.id(), LIKED),
+                "dislikedVideos", videos.findFeedback(user.id(), DISLIKED)));
     }
 
     /**
@@ -177,7 +184,7 @@ public class FeedController {
         FeedbackRequest request = RequestBodies.parse(ctx, FeedbackRequest.class);
         String feedback = checkFeedback(request.feedback());
         if (!videos.saveFeedback(user.id(), youtubeId, feedback)) {
-            throw ApiException.badRequest("Video not found.");
+            throw ApiException.badRequest(VIDEO_NOT_FOUND);
         }
         ctx.status(204);
     }
@@ -219,29 +226,15 @@ public class FeedController {
         }
     }
 
-    /** Reads the feed's query parameters. Throws a 400 if anything is missing or not a number. */
+    /**
+     * Reads the feed's query parameters. seed and page default to 0. Throws a 400 saying what's
+     * wrong if the topics are missing or anything isn't a whole number in range.
+     */
     static FeedQuery parseFeedQuery(String topicsParam, String seedParam, String pageParam) {
-        if (topicsParam == null || topicsParam.isBlank()) {
-            throw ApiException.badRequest("Pick at least one topic.");
-        }
-        String[] parts = topicsParam.split(",", -1);
-        if (parts.length > MAX_TOPICS_PER_REQUEST) {
-            throw ApiException.badRequest("Too many topics.");
-        }
-        try {
-            List<Integer> topicIds = new ArrayList<>();
-            for (String part : parts) {
-                topicIds.add(Integer.parseInt(part.trim()));
-            }
-            long seed = Long.parseLong(orDefault(seedParam, "0"));
-            int page = Integer.parseInt(orDefault(pageParam, "0"));
-            if (page < 0 || page > MAX_PAGE) {
-                throw ApiException.badRequest("Invalid feed request.");
-            }
-            return new FeedQuery(topicIds, seed, page);
-        } catch (NumberFormatException e) {
-            throw ApiException.badRequest("Invalid feed request.");
-        }
+        List<Integer> topicIds = NumberInput.topicIds(topicsParam);
+        long seed = NumberInput.wholeNumber(seedParam, "Seed", 0L);
+        int page = NumberInput.wholeNumber(pageParam, "Page", 0, 0, MAX_PAGE);
+        return new FeedQuery(topicIds, seed, page);
     }
 
     /**
@@ -272,7 +265,7 @@ public class FeedController {
         Set<String> ids = new LinkedHashSet<>();
         for (String part : parts) {
             if (!YouTubeClient.VIDEO_ID.matcher(part).matches()) {
-                throw ApiException.badRequest("Invalid video id.");
+                throw ApiException.badRequest(INVALID_VIDEO_ID);
             }
             ids.add(part);
         }
@@ -285,11 +278,11 @@ public class FeedController {
      */
     static Set<Integer> checkTopicIds(List<Integer> ids, Set<Integer> validIds) {
         if (ids == null || ids.isEmpty() || ids.stream().anyMatch(Objects::isNull)) {
-            throw ApiException.badRequest("Pick at least one topic.");
+            throw ApiException.badRequest(NumberInput.PICK_A_TOPIC);
         }
         // Same cap as the feed, so saving interests can't be used to send thousands of ids either.
         if (ids.size() > MAX_TOPICS_PER_REQUEST) {
-            throw ApiException.badRequest("Too many topics.");
+            throw ApiException.badRequest(NumberInput.TOO_MANY_TOPICS);
         }
         Set<Integer> unique = new LinkedHashSet<>(ids);
         if (!validIds.containsAll(unique)) {
@@ -317,7 +310,7 @@ public class FeedController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
-        return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return auth.currentUser(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
     /** The signed-in user, with the request counted against both their IP and their account. */
@@ -334,21 +327,16 @@ public class FeedController {
      */
     public static String checkYoutubeId(String youtubeId) {
         if (youtubeId == null || !YouTubeClient.VIDEO_ID.matcher(youtubeId).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
+            throw ApiException.badRequest(INVALID_VIDEO_ID);
         }
         return youtubeId;
     }
 
     /** "liked" or "disliked", exactly; anything else is a 400. */
     static String checkFeedback(String feedback) {
-        if (!"liked".equals(feedback) && !"disliked".equals(feedback)) {
+        if (!LIKED.equals(feedback) && !DISLIKED.equals(feedback)) {
             throw ApiException.badRequest("Feedback must be liked or disliked.");
         }
         return feedback;
-    }
-
-    /** The trimmed value, or {@code fallback} when it's missing or blank. */
-    private static String orDefault(String value, String fallback) {
-        return value == null || value.isBlank() ? fallback : value.trim();
     }
 }

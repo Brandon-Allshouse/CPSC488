@@ -7,6 +7,7 @@ import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.LoginRateLimiter;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import edu.cpsc488.brainfeed.llm.UntrustedText;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
@@ -36,7 +37,6 @@ public class QuizReportController {
     static final int PER_USER_PER_HOUR = 20;
     static final int PER_IP_PER_HOUR = 60;
 
-    private static final Pattern YOUTUBE_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
     // Zero-width and other invisible format characters, which could hide text from the admin.
     private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
 
@@ -62,13 +62,10 @@ public class QuizReportController {
 
     /** PUT /api/me/quiz-reports/{youtubeId}: saves or replaces the user's report. Returns {updated}. */
     private void handleReport(Context ctx) {
-        User user = auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User user = auth.currentUser(ctx).orElseThrow(ApiException::notLoggedIn);
         limit(ctx, user);
 
-        String youtubeId = ctx.pathParam("youtubeId");
-        if (!YOUTUBE_ID.matcher(youtubeId).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
-        }
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
         ReportRequest request = RequestBodies.parse(ctx, ReportRequest.class);
         String reason = checkReason(request.reason());
         String details = cleanDetails(request.details());
