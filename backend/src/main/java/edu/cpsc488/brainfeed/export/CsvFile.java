@@ -17,6 +17,13 @@ import java.util.List;
  */
 public final class CsvFile {
 
+    // RFC 4180 ends every line with CRLF.
+    private static final String LINE_END = "\r\n";
+    // First characters a spreadsheet would run as a formula.
+    private static final String FORMULA_STARTS = "=+-@";
+    // The byte order mark makes Excel read the file as UTF-8, so names with accents show right.
+    private static final char BYTE_ORDER_MARK = '﻿';
+
     /** Static helpers only. */
     private CsvFile() {
     }
@@ -31,7 +38,7 @@ public final class CsvFile {
         // Spreadsheets also run " =1+1" as a formula once they trim the spaces, so look past them
         // (same rule as LearningProgressCsv).
         String leading = safe.stripLeading();
-        boolean formula = !leading.isEmpty() && "=+-@".indexOf(leading.charAt(0)) >= 0;
+        boolean formula = !leading.isEmpty() && FORMULA_STARTS.indexOf(leading.charAt(0)) >= 0;
         if (formula || first == '\t' || first == '\r' || first == '\n') {
             safe = "'" + safe;
         }
@@ -60,16 +67,15 @@ public final class CsvFile {
     public static int write(Path file, List<String> header, List<List<String>> rows) throws IOException {
         // try-with-resources closes (and flushes) the file even if a write fails halfway.
         try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-            // The byte order mark makes Excel read the file as UTF-8, so names with accents show right.
-            writer.write('﻿');
+            writer.write(BYTE_ORDER_MARK);
             writer.write(line(header));
-            writer.write("\r\n");
+            writer.write(LINE_END);
             for (List<String> row : rows) {
                 if (row.size() != header.size()) {
                     throw new IllegalArgumentException("Row has " + row.size() + " cells, header has " + header.size());
                 }
                 writer.write(line(row));
-                writer.write("\r\n");
+                writer.write(LINE_END);
             }
         }
         return rows.size();

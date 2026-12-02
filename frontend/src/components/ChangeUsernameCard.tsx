@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, CircleAlert, Loader2, Save } from 'lucide-react';
 import { changeUsername, type User } from '../api/auth';
-import { ApiError } from '../api/client';
-import { validateUsername } from '../validation';
+import { isSessionExpired } from '../api/client';
+import { MAX_USERNAME, MIN_USERNAME, validateUsername } from '../validation';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,7 +49,7 @@ export default function ChangeUsernameCard({ user, onUserUpdated, onLogout }: Pr
       setPassword('');
       setSaved(true);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (isSessionExpired(err)) {
         onLogout();
         return;
       }
@@ -63,7 +63,7 @@ export default function ChangeUsernameCard({ user, onUserUpdated, onLogout }: Pr
     <Card>
       <CardHeader>
         <CardTitle id="change-username-title">Change username</CardTitle>
-        <CardDescription>3-30 characters: letters, numbers, or underscores. Others see it on the leaderboard.</CardDescription>
+        <CardDescription>{MIN_USERNAME}-{MAX_USERNAME} characters: letters, numbers, or underscores. Others see it on the leaderboard.</CardDescription>
       </CardHeader>
       <CardContent>
         <form className="flex max-w-md flex-col gap-4" onSubmit={handleSubmit} aria-labelledby="change-username-title" noValidate>
@@ -72,7 +72,7 @@ export default function ChangeUsernameCard({ user, onUserUpdated, onLogout }: Pr
             <Input
               id="new-username"
               autoComplete="username"
-              maxLength={30}
+              maxLength={MAX_USERNAME}
               value={username}
               onChange={(e) => { setUsername(e.target.value); setSaved(false); }}
               required

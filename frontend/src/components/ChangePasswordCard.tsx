@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, CircleAlert, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react';
 import { changePassword } from '../api/auth';
-import { ApiError } from '../api/client';
-import { validateNewPassword } from '../validation';
+import { isSessionExpired } from '../api/client';
+import { validateNewPassword, validateTwoStepCode } from '../validation';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -56,8 +56,11 @@ export default function ChangePasswordCard({ onLogout, needsCode = false }: Prop
       setError('Your new password must be different from your current one.');
       return;
     }
-    if (needsCode && code.trim() === '') {
-      setError('Enter the code from your authenticator app.');
+    // A code that can't be right (letters in an app code, too long) is caught here instead of
+    // using up one of the backend's few allowed guesses.
+    const codeProblem = needsCode ? validateTwoStepCode(code) : null;
+    if (codeProblem) {
+      setError(codeProblem);
       return;
     }
     setSaving(true);
@@ -71,7 +74,7 @@ export default function ChangePasswordCard({ onLogout, needsCode = false }: Prop
       setCode('');
       setSaved(true);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (isSessionExpired(err)) {
         onLogout();
         return;
       }

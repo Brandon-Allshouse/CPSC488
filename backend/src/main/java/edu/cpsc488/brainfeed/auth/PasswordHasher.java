@@ -11,6 +11,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.text.Normalizer;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.concurrent.Semaphore;
@@ -38,6 +39,12 @@ public final class PasswordHasher {
     private static final int SALT_BYTES = 16;
     private static final int HASH_BYTES = 32;
 
+    /** Shortest PASSWORD_PEPPER accepted: 256 bits, the HMAC-SHA-256 key size. */
+    public static final int MIN_PEPPER_BYTES = 32;
+    // How long a login waits for a hashing slot before getting a 503 instead.
+    static final Duration PERMIT_WAIT = Duration.ofSeconds(10);
+    private static final String BUSY = "The server is busy. Please try again in a moment.";
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder B64_ENCODE = Base64.getEncoder().withoutPadding();
     private static final Base64.Decoder B64_DECODE = Base64.getDecoder();
@@ -52,8 +59,8 @@ public final class PasswordHasher {
      * @param maxConcurrentHashes how many hashes may run at once (each needs ~19 MiB of memory)
      */
     public PasswordHasher(byte[] pepper, int maxConcurrentHashes) {
-        if (pepper == null || pepper.length < 32) {
-            throw new IllegalArgumentException("Password pepper must be at least 32 bytes.");
+        if (pepper == null || pepper.length < MIN_PEPPER_BYTES) {
+            throw new IllegalArgumentException("Password pepper must be at least " + MIN_PEPPER_BYTES + " bytes.");
         }
         this.pepper = pepper.clone();
         this.permits = new Semaphore(maxConcurrentHashes, true);
@@ -148,17 +155,17 @@ public final class PasswordHasher {
     }
 
     /**
-     * Waits up to 10 seconds for a hashing permit. Under a flood the caller gets a 503 instead of
-     * queueing forever and holding a request thread.
+     * Waits up to {@link #PERMIT_WAIT} for a hashing permit. Under a flood the caller gets a 503
+     * instead of queueing forever and holding a request thread.
      */
     private void acquire() {
         try {
-            if (!permits.tryAcquire(10, TimeUnit.SECONDS)) {
-                throw new ApiException(503, "The server is busy. Please try again in a moment.");
+            if (!permits.tryAcquire(PERMIT_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new ApiException(503, BUSY);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ApiException(503, "The server is busy. Please try again in a moment.");
+            throw new ApiException(503, BUSY);
         }
     }
 }

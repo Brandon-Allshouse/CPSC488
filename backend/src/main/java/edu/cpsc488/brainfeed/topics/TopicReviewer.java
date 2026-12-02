@@ -45,6 +45,9 @@ public class TopicReviewer {
     // same cap applies to re-reviews.
     static final int QUEUE_AT_STARTUP = 200;
 
+    // One more try if the reply wasn't valid JSON; small models occasionally slip.
+    static final int ATTEMPTS = 2;
+
     private final AiTopicRepository repository;
     private final Llm llm;
     // One thread, so only one review talks to the model at a time.
@@ -151,7 +154,7 @@ public class TopicReviewer {
             }
             Optional<TopicParser.Review> review = ask(topic.name());
             if (review.isEmpty()) {
-                // Two bad replies in a row. Leave the topic as it is rather than retry forever.
+                // Every reply was bad. Leave the topic as it is rather than retry forever.
                 repository.markReviewed(topicId);
                 return true;
             }
@@ -187,10 +190,10 @@ public class TopicReviewer {
         }
     }
 
-    // one more try if the reply wasn't valid JSON; small models occasionally slip
+    /** Asks the model about the topic, up to ATTEMPTS times. Empty if no reply could be read. */
     private Optional<TopicParser.Review> ask(String name) throws IOException, InterruptedException {
         String prompt = TopicPrompt.userMessage(name, repository.catalog());
-        for (int attempt = 0; attempt < 2; attempt++) {
+        for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
             Optional<TopicParser.Review> review = TopicParser.parse(llm.chat(TopicPrompt.SYSTEM, prompt, TopicPrompt.SCHEMA,
                     TopicPrompt.MAX_REPLY_TOKENS));
             if (review.isPresent()) {

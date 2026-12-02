@@ -1,6 +1,6 @@
 // Typed wrappers around the backend's /api/auth endpoints (see the README's "Auth API" table).
 
-import { ApiError, request } from './client';
+import { ApiError, isSessionExpired, request } from './client';
 
 // Matches User.java on the backend.
 export interface User {
@@ -105,7 +105,7 @@ export async function fetchCurrentUser(): Promise<User | null> {
     const { user } = await request<{ user: User }>('/api/auth/me');
     return user;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) {
+    if (isSessionExpired(e)) {
       return null;
     }
     throw e;

@@ -29,15 +29,29 @@ public class AuthController {
     // and by frontend/src/validation.ts; the backend is the source of truth.
     private static final int MAX_EMAIL = 254;
     private static final Pattern EMAIL = Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
-    private static final Pattern USERNAME = Pattern.compile("^[A-Za-z0-9_]{3,30}$");
+    static final int MIN_USERNAME = 3;
+    static final int MAX_USERNAME = 30;
+    private static final Pattern USERNAME =
+            Pattern.compile("^[A-Za-z0-9_]{" + MIN_USERNAME + "," + MAX_USERNAME + "}$");
     // Shape of a token from SessionRepository.create: 43 base64url characters.
     private static final Pattern SESSION_TOKEN = Pattern.compile("^[A-Za-z0-9_-]{43}$");
+
+    // Sign-up attempts allowed per IP in each window.
+    static final int REGISTRATIONS_PER_WINDOW = 20;
+    static final Duration REGISTRATION_WINDOW = Duration.ofHours(1);
+
+    // Cookie names. With HTTPS they get the __Host- prefix (see the constructor).
+    static final String SESSION_COOKIE = "brainfeed_session";
+    static final String MFA_COOKIE = "brainfeed_mfa";
+    private static final String HOST_PREFIX = "__Host-";
 
     // Deliberately doesn't say which part was wrong, so it can't be used to test whether an email
     // has an account.
     private static final String BAD_CREDENTIALS = "Incorrect email or password.";
     private static final String WRONG_PASSWORD = "That password isn't right.";
     private static final String WRONG_CODE = "That code isn't right.";
+    private static final String USERNAME_RULES = "Username must be " + MIN_USERNAME + "-" + MAX_USERNAME
+            + " characters: letters, numbers, or underscores.";
 
     // JSON request bodies. Jackson rejects bodies with any other fields (see App.java).
     record LoginRequest(String email, String password) {
@@ -85,8 +99,8 @@ public class AuthController {
     // Failed logins: 10 per IP, 10 per account from one IP, 100 per account overall, per 15 minutes.
     // See LoginThrottle for why the overall account limit is the loose one.
     private final LoginThrottle loginFailures = new LoginThrottle();
-    // 20 signup attempts per hour per IP.
-    private final LoginRateLimiter registrations = new LoginRateLimiter(20, Duration.ofHours(1));
+    private final LoginRateLimiter registrations =
+            new LoginRateLimiter(REGISTRATIONS_PER_WINDOW, REGISTRATION_WINDOW);
 
     /**
      * Wired up in App. {@code secureCookies} (COOKIE_SECURE) adds the Secure flag and the __Host-
@@ -100,8 +114,8 @@ public class AuthController {
         this.policy = policy;
         this.mfa = mfa;
         this.secureCookies = secureCookies;
-        this.cookieName = secureCookies ? "__Host-brainfeed_session" : "brainfeed_session";
-        this.mfaCookieName = secureCookies ? "__Host-brainfeed_mfa" : "brainfeed_mfa";
+        this.cookieName = secureCookies ? HOST_PREFIX + SESSION_COOKIE : SESSION_COOKIE;
+        this.mfaCookieName = secureCookies ? HOST_PREFIX + MFA_COOKIE : MFA_COOKIE;
         this.dummyHash = hasher.hash("dummy password used only for timing equalization");
     }
 
@@ -140,7 +154,7 @@ public class AuthController {
             throw ApiException.badRequest("Please enter a valid email address.");
         }
         if (!isValidUsername(username)) {
-            throw ApiException.badRequest("Username must be 3-30 characters: letters, numbers, or underscores.");
+            throw ApiException.badRequest(USERNAME_RULES);
         }
         Optional<String> passwordProblem = policy.check(password, username, email);
         if (passwordProblem.isPresent()) {
@@ -168,6 +182,31 @@ public class AuthController {
             throw ApiException.badRequest("Email and password are required.");
         }
 
+        UserRepository.Credentials found = checkLogin(ctx, email, password);
+        sessions.deleteExpired();
+
+        User user = found.user();
+        // Asked only now, after the right password, so the code step reveals nothing to someone
+        // guessing passwords. No session yet: the browser gets a 5-minute pending-login cookie
+        // that POST /api/auth/mfa swaps for one together with a right code.
+        if (found.mfaEnabled()) {
+            String pending = mfa.startLogin(user.id());
+            setCookie(ctx, mfaCookieName, pending, Mfa.PENDING_LOGIN.toSeconds());
+            SecurityLog.success("login_password", ctx, user.id(), "waiting for two-step code");
+            ctx.json(Map.of("mfaRequired", true));
+            return;
+        }
+        users.recordLogin(user.id(), ctx.ip());
+        SecurityLog.success("login", ctx, user.id());
+        startSession(ctx, user);
+        ctx.json(Map.of("user", user));
+    }
+
+    /**
+     * The password step of logging in: the failed-login limits, then the password, then the ban.
+     * Returns the account when all three pass; otherwise throws the 401, 403 or 429 to send.
+     */
+    private UserRepository.Credentials checkLogin(Context ctx, String email, String password) {
         String ip = ctx.ip();
         if (loginFailures.isBlocked(ip, email)) {
             throw loginThrottled(ctx);
@@ -206,23 +245,7 @@ public class AuthController {
         }
 
         loginFailures.succeeded(ip, email);
-        sessions.deleteExpired();
-
-        User user = found.get().user();
-        // Asked only now, after the right password, so the code step reveals nothing to someone
-        // guessing passwords. No session yet: the browser gets a 5-minute pending-login cookie
-        // that POST /api/auth/mfa swaps for one together with a right code.
-        if (found.get().mfaEnabled()) {
-            String pending = mfa.startLogin(user.id());
-            setCookie(ctx, mfaCookieName, pending, Mfa.PENDING_LOGIN.toSeconds());
-            SecurityLog.success("login_password", ctx, user.id(), "waiting for two-step code");
-            ctx.json(Map.of("mfaRequired", true));
-            return;
-        }
-        users.recordLogin(user.id(), ctx.ip());
-        SecurityLog.success("login", ctx, user.id());
-        startSession(ctx, user);
-        ctx.json(Map.of("user", user));
+        return found.get();
     }
 
     /**
@@ -242,24 +265,24 @@ public class AuthController {
         Optional<User> user = userId.flatMap(users::findById);
         if (user.isEmpty()) {
             userId.ifPresent(id -> mfa.cancelLogin(token));
-            setCookie(ctx, mfaCookieName, "", 0);
+            clearCookie(ctx, mfaCookieName);
             throw ApiException.unauthorized(MFA_LOGIN_EXPIRED);
         }
         long id = user.get().id();
 
         if (mfa.checkCode(ctx, id, req.code(), "login_mfa") == Mfa.CodeCheck.WRONG) {
             if (!mfa.failLogin(token)) {
-                setCookie(ctx, mfaCookieName, "", 0);
+                clearCookie(ctx, mfaCookieName);
                 throw ApiException.unauthorized("Too many wrong codes. Enter your email and password again.");
             }
-            throw ApiException.unauthorized("That code isn't right.");
+            throw ApiException.unauthorized(WRONG_CODE);
         }
         if (!mfa.finishLogin(token)) {
             // another request with this pending login got there first, or it just expired
-            setCookie(ctx, mfaCookieName, "", 0);
+            clearCookie(ctx, mfaCookieName);
             throw ApiException.unauthorized(MFA_LOGIN_EXPIRED);
         }
-        setCookie(ctx, mfaCookieName, "", 0);
+        clearCookie(ctx, mfaCookieName);
         users.recordLogin(id, ctx.ip());
         SecurityLog.success("login", ctx, id, "with two-step code");
         startSession(ctx, user.get());
@@ -281,7 +304,7 @@ public class AuthController {
             sessions.delete(token);
         }
         user.ifPresent(u -> SecurityLog.success("logout", ctx, u.id()));
-        setCookie(ctx, cookieName, "", 0);
+        clearCookie(ctx, cookieName);
         ctx.status(204);
     }
 
@@ -293,8 +316,7 @@ public class AuthController {
      * verification on, a current code is needed too, so a known password alone isn't enough.
      */
     private void handleDeleteAccount(Context ctx) {
-        User user = currentUser(ctx)
-                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User user = requireUser(ctx);
         DeleteAccountRequest req = RequestBodies.parse(ctx, DeleteAccountRequest.class);
         String password = req.password() == null ? "" : req.password();
         if (password.isEmpty()) {
@@ -310,12 +332,12 @@ public class AuthController {
                 throw ApiException.conflict(
                         "You're the only admin. Make someone else an admin before deleting this account.");
             }
-            case NOT_FOUND -> throw ApiException.unauthorized("Not logged in.");
+            case NOT_FOUND -> throw ApiException.notLoggedIn();
             // Only the id, which no longer points at anyone; never the email.
             case DELETED -> SecurityLog.success("account_deleted", ctx, user.id());
         }
         // The sessions went with the account (ON DELETE CASCADE); this clears the browser's copy.
-        setCookie(ctx, cookieName, "", 0);
+        clearCookie(ctx, cookieName);
         ctx.status(204);
     }
 
@@ -328,8 +350,7 @@ public class AuthController {
      * brand-new one so it stays signed in.
      */
     private void handleChangePassword(Context ctx) {
-        User user = currentUser(ctx)
-                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User user = requireUser(ctx);
         ChangePasswordRequest req = RequestBodies.parse(ctx, ChangePasswordRequest.class);
         // Passwords are never trimmed or truncated (NIST SP 800-63B).
         String currentPassword = req.currentPassword() == null ? "" : req.currentPassword();
@@ -365,13 +386,12 @@ public class AuthController {
      * Returns the updated user so the page can show the new name.
      */
     private void handleChangeUsername(Context ctx) {
-        User user = currentUser(ctx)
-                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User user = requireUser(ctx);
         ChangeUsernameRequest req = RequestBodies.parse(ctx, ChangeUsernameRequest.class);
         String username = req.username() == null ? "" : req.username().trim();
         String password = req.password() == null ? "" : req.password();
         if (!isValidUsername(username)) {
-            throw ApiException.badRequest("Username must be 3-30 characters: letters, numbers, or underscores.");
+            throw ApiException.badRequest(USERNAME_RULES);
         }
 
         requireCurrentPassword(ctx, user, password, "username_change");
@@ -448,8 +468,7 @@ public class AuthController {
 
     /** GET /api/auth/me: the logged-in user, or 401. The page calls it on load to restore a login. */
     private void handleMe(Context ctx) {
-        User user = currentUser(ctx)
-                .orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User user = requireUser(ctx);
         ctx.json(Map.of("user", user));
     }
 
@@ -461,6 +480,11 @@ public class AuthController {
             return Optional.empty();
         }
         return sessions.findUser(token);
+    }
+
+    /** The logged-in user, or a 401 "Not logged in." for routes that need a session. */
+    public User requireUser(Context ctx) {
+        return currentUser(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
     /**
@@ -501,6 +525,11 @@ public class AuthController {
         ctx.res().addHeader("Set-Cookie", cookie.toString());
     }
 
+    /** Tells the browser to drop the cookie (empty value, Max-Age 0). */
+    private void clearCookie(Context ctx, String name) {
+        setCookie(ctx, name, "", 0);
+    }
+
     // Emails are compared and stored lowercase so "Alice@X.com" and "alice@x.com" are one account.
     static String normalizeEmail(String email) {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
@@ -511,7 +540,7 @@ public class AuthController {
         return email.length() <= MAX_EMAIL && EMAIL.matcher(email).matches();
     }
 
-    /** 3-30 letters, numbers or underscores. Same rule as the database CHECK and validation.ts. */
+    /** {@link #MIN_USERNAME}-{@link #MAX_USERNAME} letters, numbers or underscores. Same rule as the database CHECK and validation.ts. */
     static boolean isValidUsername(String username) {
         return USERNAME.matcher(username).matches();
     }

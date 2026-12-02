@@ -44,6 +44,8 @@ class PlaylistControllerTest {
         assertBadRequest(() -> PlaylistController.parsePlaylistId("0"));
         assertBadRequest(() -> PlaylistController.parsePlaylistId("-5"));
         assertBadRequest(() -> PlaylistController.parsePlaylistId("abc"));
+        assertBadRequest(() -> PlaylistController.parsePlaylistId("+5"));
+        assertBadRequest(() -> PlaylistController.parsePlaylistId("99999999999999999999"));
         assertBadRequest(() -> PlaylistController.parsePlaylistId(""));
     }
 }

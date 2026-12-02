@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { CheckCircle2, CircleAlert, Copy, KeyRound, Loader2, ShieldCheck, ShieldOff } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import {
   disableMfa,
   enableMfa,
@@ -17,6 +17,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useStableCallback } from '@/lib/useStableCallback';
+import { APP_CODE_INPUT, MAX_CODE_INPUT, validateAppCode, validateTwoStepCode } from '../validation';
+
+// How many recovery codes a fresh set has (RecoveryCodes.COUNT), and when to suggest new ones.
+const RECOVERY_CODE_COUNT = 10;
+const LOW_RECOVERY_CODES = 3;
 
 interface Props {
   /** The session ended some other way (401): show the login page. */
@@ -65,7 +70,7 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
+        if (isSessionExpired(err)) {
           loggedOut();
           return;
         }
@@ -104,7 +109,7 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
     try {
       await work();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (isSessionExpired(err)) {
         loggedOut();
         return;
       }
@@ -132,8 +137,9 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
   // Setup step 2: the first code from the app turns it on and returns the recovery codes.
   function handleEnable(event: FormEvent) {
     event.preventDefault();
-    if (!/^\d{6}$/.test(code.replace(/\s/g, ''))) {
-      setError('Enter the 6-digit code from your app.');
+    const problem = validateAppCode(code);
+    if (problem) {
+      setError(problem);
       return;
     }
     void run(async () => {
@@ -153,6 +159,11 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
     event.preventDefault();
     if (password === '' || code.trim() === '') {
       setError('Enter your password and a code.');
+      return;
+    }
+    const problem = validateTwoStepCode(code);
+    if (problem) {
+      setError(problem);
       return;
     }
     if (view === 'disable') {
@@ -235,7 +246,7 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="mfa-setup-code">6-digit code from the app</Label>
-          <Input id="mfa-setup-code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={7}
+          <Input id="mfa-setup-code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={APP_CODE_INPUT}
             value={code} onChange={(e) => setCode(e.target.value)} required />
         </div>
         {errorAlert}
@@ -278,7 +289,7 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
         <div className="flex flex-col gap-2">
           <Label htmlFor="mfa-code">Code from your app, or a recovery code</Label>
           <Input id="mfa-code" type="text" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
-            maxLength={64} value={code} onChange={(e) => setCode(e.target.value)} required />
+            maxLength={MAX_CODE_INPUT} value={code} onChange={(e) => setCode(e.target.value)} required />
         </div>
         {errorAlert}
         <div className="flex gap-2">
@@ -295,9 +306,9 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
       <div className="flex flex-col gap-4">
         <p className="flex items-center gap-2 text-sm font-medium">
           <ShieldCheck aria-hidden="true" className="size-4 text-emerald-600" />
-          On. {status.recoveryCodesLeft} of 10 recovery codes left.
+          On. {status.recoveryCodesLeft} of {RECOVERY_CODE_COUNT} recovery codes left.
         </p>
-        {status.recoveryCodesLeft <= 3 && (
+        {status.recoveryCodesLeft <= LOW_RECOVERY_CODES && (
           <p className="text-sm text-muted-foreground">You&apos;re running low on recovery codes. Get new ones.</p>
         )}
         {done && (

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Flag, Loader2 } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired, messageFromServer } from '../api/client';
 import { MAX_REPORT_DETAILS, reportQuiz, type ReportReason } from '../api/quizReports';
 
 const REASONS: { id: ReportReason; label: string }[] = [
@@ -57,12 +57,12 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
       const { updated } = await reportQuiz(youtubeId, reason, details);
       go({ kind: 'sent', updated });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (isSessionExpired(err)) {
         go({ kind: 'guest' });
         return;
       }
       // Backend messages (like the rate limit) are written for users; anything else gets ours.
-      const message = err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't send your report. Try again.";
+      const message = messageFromServer(err) ?? "Couldn't send your report. Try again.";
       setState({ kind: 'open', error: message });
     }
   }

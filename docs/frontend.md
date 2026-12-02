@@ -211,7 +211,33 @@ Full-screen steps before the feed (like login) use `AuthLayout` instead.
   from code.
 - The logo is a 144 px wide PNG, twice its largest size on screen. Keep replacements that small.
 - To save a file from the browser, use `saveFile()` in `lib/download.ts`. It always frees the
-  object URL, even if the click fails.
+  object URL, even if the click fails. For a file the backend sends (like a CSV export), use
+  `downloadFile()` in `api/client.ts`, which also turns errors into the usual `ApiError`.
+
+## Where things go
+
+- **Data loading for the feed** lives in hooks under `src/hooks/`, one job each: `useFeedPages`
+  (paging, "still finding videos" checks, restarting after a vote), `useVideoFeedback` (thumbs),
+  `useSavedVideos` (Study notebook bookmarks), `usePlaylists`, `useWatchTimes`, `useTopics` and
+  `useReadings`. `FeedPage.tsx` puts them together and handles scrolling and switching screens.
+- **The admin page** keeps its state and requests in `pages/AdminPage.tsx`; the pieces it's drawn
+  with (section box, search form, reason form, reported quiz card, security log table, labels) are
+  in `components/admin/`.
+- **Limits and fixed values get a name.** Input limits that must match the backend (username,
+  two-step codes, playlist names, admin reasons and searches) are in `validation.ts` next to the
+  backend file they copy; a value only one file uses is a named constant at the top of that file
+  (like `STUDY_POLL_MS` in `StudyBox.tsx`). YouTube addresses are in `lib/youtube.ts`; HTTP
+  statuses are `HttpStatus` in `api/client.ts`, with `isSessionExpired(err)`, `isRateLimited(err)`
+  and `messageFromServer(err)` for the usual checks.
+- **Input checks** run before anything is sent and show a plain message in an `Alert` next to the
+  form. Two-step code boxes use `validateAppCode`, `validateRecoveryCode` or `validateTwoStepCode`,
+  which refuse letters in an app code, decimals, minus signs, the wrong length and anything longer
+  than the backend reads, so a typo never uses up one of the few guesses the backend allows. Text
+  boxes trim spaces, keep their submit button off while empty or only spaces, and set `maxLength`
+  to the backend's limit.
+- **Cleanup:** every effect that adds a listener, timer or `IntersectionObserver` removes it in its
+  cleanup, and requests whose answer may come after the component is gone check a `cancelled`
+  flag (or a run counter) before setting state.
 
 ## Adding a shadcn/ui component
 
@@ -235,8 +261,8 @@ Copy the component's code from ui.shadcn.com (the "Manual" install tab) into
 | 2+ font properties changed | `styles/index.css` base layer: `font-family` (Inter), `font-size`, `line-height`, `letter-spacing`, and `font-weight` on headings |
 | 2+ box model properties changed | `margin` on `body` in `styles/index.css`; `padding`, `border`, `border-radius` and `margin` through Tailwind (`p-4`, `border`, `rounded-xl`, `mt-2`) on every card and button |
 | Unobtrusive JavaScript | `index.html` has no inline scripts or `on...=` attributes. All behavior is attached from TypeScript modules, and the production Content-Security-Policy blocks inline scripts and handlers anyway |
-| 10+ functions | 100+ in `src/` (not counting tests), e.g. `handleSubmit`, `switchMode`, `toggle`, `loadPage`, `scrollFeed`, `changeVideoFeedback`, `changePlaylists`, `runAction`, `parseYoutubeId`, `closeMenu`, `cn` |
+| 10+ functions | 100+ in `src/` (not counting tests), e.g. `handleSubmit`, `switchMode`, `toggle`, `loadPage`, `scrollFeed`, `changeFeedback`, `changePlaylists`, `runAction`, `parseYoutubeId`, `closeMenu`, `cn` |
 | 20+ event listeners | 60+: `onClick`, `onChange` and `onSubmit` handlers on every page; `keydown` listeners for the feed's ↑/↓/J/K shortcuts and for closing the Profile menu and the Save menu with Escape; `pointerdown`/`mousedown` listeners for closing those menus by clicking outside; and two `IntersectionObserver`s (infinite scroll, pausing off-screen videos) |
-| Images, CSS and JS in separate folders | Images in `src/assets/`, CSS in `src/styles/`, and the code in `src/pages/`, `src/components/`, `src/api/` and `src/lib/` (plus the `main.tsx` and `App.tsx` entry files) |
+| Images, CSS and JS in separate folders | Images in `src/assets/`, CSS in `src/styles/`, and the code in `src/pages/`, `src/components/`, `src/hooks/`, `src/api/` and `src/lib/` (plus the `main.tsx` and `App.tsx` entry files) |
 
 TypeScript counts as JavaScript here; it compiles to plain JavaScript.

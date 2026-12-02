@@ -32,9 +32,12 @@ public final class SecurityLogFile {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityLogFile.class);
     private static final int FIELDS = 6;
-    // Upper bound for one line: SecurityLog.clean caps each text field at 200 characters, and a
-    // character is at most 4 bytes in UTF-8. Used to read only as much of the file as we need.
-    static final int MAX_LINE_BYTES = 4 * 200 * FIELDS;
+    private static final int MAX_UTF8_BYTES_PER_CHAR = 4;
+    // Upper bound for one line: SecurityLog.clean caps each text field at MAX_FIELD characters.
+    // Used to read only as much of the file as we need.
+    static final int MAX_LINE_BYTES = MAX_UTF8_BYTES_PER_CHAR * SecurityLog.MAX_FIELD * FIELDS;
+    // A full file is renamed to this suffix, replacing the previous one.
+    static final String ROTATED_SUFFIX = ".1";
 
     /** One line of the file. {@code user}, {@code ip} and {@code detail} are "-" when unknown. */
     public record Entry(String time, String event, String outcome, String user, String ip, String detail) {
@@ -127,7 +130,7 @@ public final class SecurityLogFile {
     /** Renames a full file to {@code <name>.1}, replacing the older one, so the next write starts fresh. */
     private void rotateIfFull() throws IOException {
         if (Files.exists(path) && Files.size(path) >= maxBytes) {
-            Path previous = path.resolveSibling(path.getFileName() + ".1");
+            Path previous = path.resolveSibling(path.getFileName() + ROTATED_SUFFIX);
             Files.move(path, previous, StandardCopyOption.REPLACE_EXISTING);
         }
     }

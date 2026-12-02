@@ -93,6 +93,22 @@ describe('ChangePasswordCard', () => {
     expect(codeInput.value).toBe('');
   });
 
+  it.each(['12a456', '12.456', '-12345', '9999999999'])('refuses %j as a two-step code without sending it', (typed) => {
+    render(<ChangePasswordCard onLogout={vi.fn()} needsCode />);
+    fireEvent.change(screen.getByLabelText('Two-step code'), { target: { value: typed } });
+    fillIn();
+    expect(screen.getByRole('alert').textContent).toContain('6-digit code from your app');
+    expect(changePassword).not.toHaveBeenCalled();
+  });
+
+  it('takes a recovery code in any case, with or without dashes', async () => {
+    vi.mocked(changePassword).mockResolvedValue(undefined);
+    render(<ChangePasswordCard onLogout={vi.fn()} needsCode />);
+    fireEvent.change(screen.getByLabelText('Two-step code'), { target: { value: 'ABCD EFGH IJKL MNOP QRST UVWX' } });
+    fillIn();
+    await vi.waitFor(() => expect(changePassword).toHaveBeenCalledWith(OLD, NEW, 'ABCD EFGH IJKL MNOP QRST UVWX'));
+  });
+
   it('shows the message for a wrong two-step code and clears just the code', async () => {
     vi.mocked(changePassword).mockRejectedValue(new ApiError(403, "That code isn't right."));
     render(<ChangePasswordCard onLogout={vi.fn()} needsCode />);

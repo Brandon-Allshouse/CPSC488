@@ -59,7 +59,7 @@ public class WatchHistoryController {
         User user = requireWriter(ctx);
         String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
         if (!history.record(user.id(), youtubeId)) {
-            throw ApiException.notFound("Video not found.");
+            throw ApiException.notFound(FeedController.VIDEO_NOT_FOUND);
         }
         ctx.status(204);
     }
@@ -83,7 +83,7 @@ public class WatchHistoryController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
-        return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return auth.currentUser(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
     // Counted before the session lookup and the input checks, so a flood of junk is limited too.

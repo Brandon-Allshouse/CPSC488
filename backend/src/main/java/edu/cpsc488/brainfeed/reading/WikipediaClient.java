@@ -48,6 +48,18 @@ public class WikipediaClient {
     static final int SEARCH_RESULTS = 5;
     // HttpRequest.timeout only covers waiting for the headers, so the body has its own deadline.
     static final Duration BODY_TIMEOUT = Duration.ofSeconds(20);
+    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    static final Duration HEADERS_TIMEOUT = Duration.ofSeconds(10);
+    // Seconds of database lag past which Wikimedia asks automated clients to come back later.
+    // 5 is the value their API etiquette page suggests.
+    static final String MAX_LAG_SECONDS = "5";
+    // How long to wait after a 429 when Retry-After isn't a number of seconds, and the range any
+    // wait is kept in (see retryAfter).
+    static final Duration DEFAULT_RETRY_AFTER = Duration.ofMinutes(10);
+    static final Duration MIN_RETRY_AFTER = Duration.ofMinutes(1);
+    static final Duration MAX_RETRY_AFTER = Duration.ofHours(1);
+    // Wikimedia's User-Agent format is name/version (contact) library; "Bot" says it's a program.
+    static final String USER_AGENT_NAME = "BrainFeedBot/1.0";
     // closes replies that stall halfway, so the reading thread can't hang on one forever
     private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "wikipedia-watchdog");
@@ -190,7 +202,7 @@ public class WikipediaClient {
         if (body == null || body.isMissingNode()) {
             throw new IOException("Wikipedia sent back an empty reply");
         }
-        // Wikipedia's servers are busy (we send maxlag=5, see baseParams), or we're over the rate
+        // Wikipedia's servers are busy (we send maxlag, see baseParams), or we're over the rate
         // limit. Both mean "come back later".
         String errorCode = body.path("error").path("code").asText();
         if ("maxlag".equals(errorCode) || "ratelimited".equals(errorCode)) {
@@ -241,7 +253,7 @@ public class WikipediaClient {
         params.put("exlimit", String.valueOf(SEARCH_RESULTS));
         params.put("ppprop", "disambiguation");
         // Wikimedia asks automated clients to back off when its database servers are lagging.
-        params.put("maxlag", "5");
+        params.put("maxlag", MAX_LAG_SECONDS);
         return params;
     }
 
@@ -333,11 +345,12 @@ public class WikipediaClient {
 
     /**
      * How long to wait after a 429. Retry-After is either seconds or a date; we only read seconds
-     * and otherwise wait 10 minutes. Kept between a minute and an hour, so a strange value can
-     * neither make us hammer the site nor stop us for days.
+     * and otherwise wait {@link #DEFAULT_RETRY_AFTER}. Kept between {@link #MIN_RETRY_AFTER} and
+     * {@link #MAX_RETRY_AFTER}, so a strange value can neither make us hammer the site nor stop us
+     * for days.
      */
     static Duration retryAfter(String header) {
-        long seconds = 600;
+        long seconds = DEFAULT_RETRY_AFTER.toSeconds();
         if (header != null) {
             try {
                 seconds = Long.parseLong(header.strip());
@@ -345,7 +358,7 @@ public class WikipediaClient {
                 // a date, or junk: use the default
             }
         }
-        return Duration.ofSeconds(Math.clamp(seconds, 60, 3600));
+        return Duration.ofSeconds(Math.clamp(seconds, MIN_RETRY_AFTER.toSeconds(), MAX_RETRY_AFTER.toSeconds()));
     }
 
     /**
@@ -353,8 +366,7 @@ public class WikipediaClient {
      * contact with characters that don't belong in a header is left out rather than sent.
      */
     static String userAgent(String contact) {
-        // Wikimedia's format: name/version (contact) library. "Bot" tells them it's a program.
-        String agent = "BrainFeedBot/1.0 (educational learning app";
+        String agent = USER_AGENT_NAME + " (educational learning app";
         if (contact != null && SAFE_CONTACT.matcher(contact.strip()).matches()) {
             agent += "; " + contact.strip();
         }
@@ -364,9 +376,11 @@ public class WikipediaClient {
     /**
      * The reply as text, unzipped if needed. The cap counts the unzipped size, so a small zipped
      * reply that unzips to gigabytes (a "zip bomb") is refused instead of filling the memory.
+     * {@code raw} is always closed, even when it isn't valid gzip and unzipping can't even start,
+     * so the connection behind it is given back.
      */
     static String readBody(InputStream raw, boolean gzip) throws IOException {
-        try (InputStream in = gzip ? new GZIPInputStream(raw) : raw) {
+        try (raw; InputStream in = gzip ? new GZIPInputStream(raw) : raw) {
             byte[] bytes = in.readNBytes(MAX_REPLY_BYTES + 1);
             if (bytes.length > MAX_REPLY_BYTES) {
                 throw new IOException("Wikipedia's reply was too large");
@@ -378,12 +392,12 @@ public class WikipediaClient {
     /** The real HTTP transport: no redirects, gzip asked for, and a watchdog for stalled bodies. */
     private static Transport httpTransport(String userAgent) {
         HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         return uri -> {
             HttpRequest request = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofSeconds(10))
+                    .timeout(HEADERS_TIMEOUT)
                     .header("Accept", "application/json")
                     // Wikimedia asks for it; Java's client doesn't unzip by itself (see readBody)
                     .header("Accept-Encoding", "gzip")

@@ -4,9 +4,11 @@ import edu.cpsc488.brainfeed.llm.OllamaClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -132,5 +134,57 @@ class AppSettingsTest {
                     () -> App.llm(fromDotEnv(Map.of("OLLAMA_MODEL", bad))), bad);
             assertTrue(e.getMessage().contains("OLLAMA_MODEL"), e.getMessage());
         }
+    }
+
+    @Test
+    void poolSizeDefaultsTo10() {
+        assertEquals(10, fromDotEnv(Map.of()).intInRange("DB_POOL_SIZE", 10, 1, 100));
+        // .env.example ships it blank
+        assertEquals(10, fromDotEnv(Map.of("DB_POOL_SIZE", "")).intInRange("DB_POOL_SIZE", 10, 1, 100));
+    }
+
+    @Test
+    void aNumberSettingIsReadWithSpacesAround() {
+        assertEquals(20, fromDotEnv(Map.of("DB_POOL_SIZE", " 20 ")).intInRange("DB_POOL_SIZE", 10, 1, 100));
+        assertEquals(1, fromDotEnv(Map.of("DB_POOL_SIZE", "1")).intInRange("DB_POOL_SIZE", 10, 1, 100));
+        assertEquals(100, fromDotEnv(Map.of("DB_POOL_SIZE", "100")).intInRange("DB_POOL_SIZE", 10, 1, 100));
+    }
+
+    @Test
+    void lettersOrJunkInANumberSettingStopStartupWithTheValue() {
+        for (String bad : new String[] {"abc", "ten", "1.5", "-1", "0", "101", "99999999999999999999", "NaN", "1e2", "0x10"}) {
+            IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> fromDotEnv(Map.of("DB_POOL_SIZE", bad)).intInRange("DB_POOL_SIZE", 10, 1, 100), bad);
+            assertTrue(e.getMessage().contains("DB_POOL_SIZE"), e.getMessage());
+            assertTrue(e.getMessage().contains("from 1 to 100"), e.getMessage());
+            assertTrue(e.getMessage().contains("\"" + bad + "\""), e.getMessage());
+        }
+    }
+
+    @Test
+    void aSecurityLogSizeThatIsntANumberStopsStartup() {
+        // nothing is written until the first event, so building it touches no files
+        assertNotNull(App.securityLogFile(fromDotEnv(Map.of("SECURITY_LOG_MAX_MB", "1"))));
+        assertNotNull(App.securityLogFile(fromDotEnv(Map.of())));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> App.securityLogFile(fromDotEnv(Map.of("SECURITY_LOG_MAX_MB", "five"))));
+        assertTrue(e.getMessage().contains("SECURITY_LOG_MAX_MB"), e.getMessage());
+        assertThrows(IllegalStateException.class,
+                () -> App.securityLogFile(fromDotEnv(Map.of("SECURITY_LOG_MAX_MB", "1001"))));
+    }
+
+    @Test
+    void allowedOriginsAreSplitAndTrimmed() {
+        assertEquals(Set.of("http://localhost:5173", "https://brainfeed.sru.edu"),
+                App.allowedOrigins(fromDotEnv(Map.of("ALLOWED_ORIGINS", " http://localhost:5173 ,https://brainfeed.sru.edu,, "))));
+        assertEquals(Set.of("http://localhost:5173"), App.allowedOrigins(fromDotEnv(Map.of())));
+    }
+
+    @Test
+    void backgroundThreadsAreNamedDaemons() {
+        // daemon, so a worker that's still running never keeps the JVM alive after shutdown
+        Thread thread = App.daemonThread("feed-refresher").newThread(() -> { });
+        assertTrue(thread.isDaemon());
+        assertEquals("feed-refresher", thread.getName());
     }
 }

@@ -1,19 +1,8 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, CircleAlert, Inbox, Loader2 } from 'lucide-react';
 import type { User } from '../api/auth';
-import { ApiError } from '../api/client';
-import {
-  fetchFeed,
-  fetchMyVideoFeedback,
-  fetchTopics,
-  saveMyVideoFeedback,
-  type FeedVideo,
-  type SavedVideo,
-  type Topic,
-  type VideoFeedback,
-} from '../api/feed';
-import { fetchReadings, type Reading } from '../api/readings';
-import { addToPlaylist, createPlaylist, deletePlaylist, fetchMyPlaylists, removeFromPlaylist, type Playlist } from '../api/playlists';
+import type { SavedVideo, Topic } from '../api/feed';
+import { addToPlaylist, createPlaylist, deletePlaylist, removeFromPlaylist } from '../api/playlists';
 import FeedHeader from '../components/FeedHeader';
 import FeedSidebar from '../components/FeedSidebar';
 import UpNext from '../components/UpNext';
@@ -21,14 +10,18 @@ import VideoCard, { videoCardId } from '../components/VideoCard';
 import ReadingCard from '../components/ReadingCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { fetchWatchHistory, recordWatch } from '../api/history';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
-import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
 import { useStableCallback } from '@/lib/useStableCallback';
-import { clearGuestVotes, guestVotesById, loadGuestVotes, saveGuestVote } from '@/lib/guestVotes';
 import PageLoading from '../components/PageLoading';
 import { interleaveReadings, itemIndexOfVideo, sameItem, videoIndexAt } from '@/lib/feedItems';
 import { scrollBehavior } from '@/lib/motion';
+import { useFeedPages } from '@/hooks/useFeedPages';
+import { usePlaylists } from '@/hooks/usePlaylists';
+import { useReadings } from '@/hooks/useReadings';
+import { useSavedVideos } from '@/hooks/useSavedVideos';
+import { useTopics } from '@/hooks/useTopics';
+import { useVideoFeedback } from '@/hooks/useVideoFeedback';
+import { useWatchTimes } from '@/hooks/useWatchTimes';
 
 // Pages opened from the Profile menu are loaded the first time they're opened, so the feed shows
 // up without first downloading the admin tools, leaderboard and so on.
@@ -38,11 +31,13 @@ const YourVideosPage = lazy(() => import('./YourVideosPage'));
 const WatchHistoryPage = lazy(() => import('./WatchHistoryPage'));
 const AccountPage = lazy(() => import('./AccountPage'));
 
-// How long to keep checking for videos for brand-new topics: every 3 seconds, for up to a minute.
-const FINDING_CHECK_MS = 3000;
-const MAX_FINDING_CHECKS = 20;
 // How long a video opened from "Your videos" stays outlined.
 const HIGHLIGHT_MS = 3000;
+// The feed's seed is picked from 0 up to (not including) this.
+const SEED_RANGE = 1_000_000_000;
+// A Quick read too long for the screen is scrolled by this share of its height per key press, so
+// a line or two from before stays in view.
+const READING_SCROLL_STEP = 0.8;
 
 interface Props {
   topicIds: number[];
@@ -72,143 +67,41 @@ export function suggestSubjects(topics: Topic[], topicIds: number[], seed: numbe
   return [...subjects.slice(start), ...subjects.slice(0, start)].slice(0, count);
 }
 
-// The scrolling video feed. Loads 10 videos at a time as the user nears the bottom.
+// The scrolling video feed. Loading data lives in the hooks under src/hooks; this page puts it
+// together, handles scrolling and switches between the feed and the Profile menu pages.
 // App.tsx remounts this page when the interests change, which starts a fresh feed.
 export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, onLogout, onAccountDeleted, onUserUpdated }: Props) {
   // A random seed per visit gives a new shuffle each time, but stays fixed while scrolling so
   // pages don't repeat videos.
-  const [seed] = useState(() => Math.floor(Math.random() * 1_000_000_000));
-  const [videos, setVideos] = useState<FeedVideo[]>([]);
+  const [seed] = useState(() => Math.floor(Math.random() * SEED_RANGE));
   // A video opened from "Your videos": outlined for a moment, and scrolled to once.
   const [openedVideoId, setOpenedVideoId] = useState<string | null>(null);
   const scrollToOpened = useRef(false);
-  const [nextPage, setNextPage] = useState<number | null>(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // Which video fills the feed right now, for the "Up next" column.
   const [currentIndex, setCurrentIndex] = useState(0);
-  // Topic names for the sidebar and the tag on each video. null until loaded; empty if that failed.
-  const [topics, setTopics] = useState<Topic[] | null>(null);
-
-  // Loads every topic once, for those names. `cancelled` drops an answer that arrives after leaving.
-  useEffect(() => {
-    let cancelled = false;
-    fetchTopics()
-      .then((loaded) => {
-        if (!cancelled) setTopics(loaded);
-      })
-      // Only labels depend on this, so the feed works fine without it.
-      .catch(() => {
-        if (!cancelled) setTopics([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // When the user's recent videos were watched, for "Today" in the sidebar's progress box. null
-  // until loaded; if loading fails it stays null and the box shows a dash.
-  const [watchTimes, setWatchTimes] = useState<{ youtubeId: string; watchedAt: string }[] | null>(null);
-  const [historyLimit, setHistoryLimit] = useState(25);
-
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    fetchWatchHistory()
-      .then((history) => {
-        if (!cancelled) {
-          setWatchTimes(history.videos);
-          setHistoryLimit(history.limit);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
-
-  // Videos in the Study notebook, so each card's bookmark shows whether it's saved there.
-  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    if (!user) {
-      setSavedIds(new Set());
-      return;
-    }
-    let cancelled = false;
-    fetchSavedVideos()
-      .then((saved) => {
-        if (!cancelled) setSavedIds(new Set(saved.map((video) => video.youtubeId)));
-      })
-      .catch(() => {
-        // The feed still works even if saved videos fail to load.
-        if (!cancelled) setSavedIds(new Set());
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
-
-  const [feedbackError, setFeedbackError] = useState<string | null>(null);
-  const [feedbackByVideo, setFeedbackByVideo] = useState<Record<string, VideoFeedback>>({});
-  const feedbackChanges = useRef<Record<string, VideoFeedback | null>>({});
-  const [playlists, setPlaylists] = useState<Playlist[] | null>(null);
-  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
-  // Bumped by "Try again" on Your videos after the playlists failed to load, which loads them again.
-  const [playlistsTries, setPlaylistsTries] = useState(0);
   // Which screen is showing. FeedPage stays mounted, so the loaded videos are still there on the way back.
   const [view, setView] = useState<'feed' | 'liked' | 'history' | 'leaderboard' | 'admin' | 'account'>('feed');
   // Set when Your videos was opened from a "Study notebook" link, so it scrolls to the notebook.
   const [focusNotebook, setFocusNotebook] = useState(false);
-
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  // A ref, not state, so two quick triggers can't both start loading the same page.
-  const loadingRef = useRef(false);
-  // The observer can fire once more with an old page number before React replaces it, so check
-  // against this to never load the same page twice (which would show duplicate videos).
-  const nextPageRef = useRef<number | null>(0);
-  // Set the moment a page fails, before React re-renders. The scroll marker's observer is only
-  // removed after the error shows, so a scroll in between would otherwise ask again straight away
-  // (and hit the rate limit again). Only "Try again" clears it.
-  const failedRef = useRef(false);
-  // Goes up with every thumbs vote. A vote reorders the feed (disliked videos leave, their channel
-  // moves down), so the pages after it start again from page 0 with the same seed. Videos already
-  // shown are skipped, and nothing that moved up past the loaded pages is missed.
-  const votesVersion = useRef(0);
-  // True while the backend is still finding videos for topics nobody has picked before.
-  const [finding, setFinding] = useState(false);
-  const findingChecks = useRef(0);
-  const findingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Don't keep checking after the user leaves the feed. The flag also covers a check whose answer
-  // was still on its way, which would otherwise start a new timer after this cleanup ran.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      clearTimeout(findingTimer.current);
-    };
-  }, []);
+  const topics = useTopics();
+  const readings = useReadings(topicIds, seed);
+  const { watchTimes, historyLimit, recordPlay } = useWatchTimes(user);
+  const { savedIds, toggleSaved, removeNotebookVideo } = useSavedVideos(user, onLogout);
+  const { playlists, error: playlistsError, retry: retryPlaylists, change: changePlaylists } = usePlaylists(user, onLogout);
+  const { videos, nextPage, loading, error, finding, restartPaging, retry, addToTop } = useFeedPages({
+    topicIds,
+    seed,
+    user,
+    sentinelRef,
+    listRef,
+    visible: view === 'feed',
+  });
+  // A vote reorders what comes next, so paging starts again after one.
+  const { feedbackByVideo, error: feedbackError, changeFeedback } = useVideoFeedback(user, onLogout, restartPaging);
 
-  // Quick reads (Wikipedia openings) for the picked topics, slipped in between videos. They're
-  // extra: if they can't be loaded the feed is just videos, with no error shown.
-  const [readings, setReadings] = useState<Reading[]>([]);
-  const topicKey = topicIds.join(',');
-  useEffect(() => {
-    if (topicIds.length === 0) return;
-    let cancelled = false;
-    fetchReadings(topicIds, seed)
-      .then((loaded) => {
-        if (!cancelled) setReadings(loaded);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-    // topicKey stands in for topicIds, which can be a new array with the same ids
-  }, [topicKey, seed]);
   const items = useMemo(() => interleaveReadings(videos, readings), [videos, readings]);
   // Readings load on their own, so they can arrive after someone has scrolled past video 5, and a
   // video saved from "Your videos" can be added at the top. Either moves the cards below it down
@@ -227,101 +120,6 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     }
   }, [items]);
 
-  // Loads the thumbs shown on each card: a guest's from this browser, a signed-in user's from the
-  // server. Votes made while the request was out (feedbackChanges) win over what it returns.
-  useEffect(() => {
-    if (!user) {
-      // A guest's thumbs live in this browser (lib/guestVotes.ts).
-      setFeedbackByVideo(guestVotesById(loadGuestVotes()));
-      feedbackChanges.current = {};
-      return;
-    }
-    // Signing in drops the browser's guest votes. They aren't copied to the account: on a shared
-    // computer they may be someone else's, and they'd otherwise carry over to the next guest.
-    clearGuestVotes();
-
-    let cancelled = false;
-    fetchMyVideoFeedback()
-      .then((saved) => {
-        if (!cancelled) {
-          const feedback: Record<string, VideoFeedback> = {};
-          saved.likedVideos.forEach((video) => {
-            feedback[video.youtubeId] = 'liked';
-          });
-          saved.dislikedVideos.forEach((video) => {
-            feedback[video.youtubeId] = 'disliked';
-          });
-          Object.entries(feedbackChanges.current).forEach(([youtubeId, choice]) => {
-            if (choice === null) {
-              delete feedback[youtubeId];
-            } else {
-              feedback[youtubeId] = choice;
-            }
-          });
-          setFeedbackByVideo(feedback);
-          setFeedbackError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          if (err instanceof ApiError && err.status === 401) {
-            onLogout();
-          } else {
-            setFeedbackError(err instanceof Error ? err.message : 'Could not load saved video feedback.');
-          }
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
-
-  // Loads the user's playlists for every card's bookmark menu and for "Your videos".
-  useEffect(() => {
-    if (!user) {
-      setPlaylists(null);
-      setPlaylistsError(null);
-      return;
-    }
-    let cancelled = false;
-    fetchMyPlaylists()
-      .then((loaded) => {
-        if (!cancelled) {
-          setPlaylists(loaded);
-          setPlaylistsError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        // The feed's Save buttons stay hidden; "Your videos" shows the error instead of loading forever.
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
-          onLogout();
-        } else {
-          setPlaylistsError(err instanceof Error ? err.message : 'Could not load playlists.');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user, playlistsTries]);
-
-  // Makes a playlist change, then reloads the playlists so every Save button and "Your videos"
-  // show the same thing. Errors are thrown on to whoever shows them (SaveMenu or YourVideosPage).
-  async function changePlaylists(change: () => Promise<unknown>) {
-    try {
-      await change();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onLogout();
-        return;
-      }
-      // Part of it may have worked (playlist made, but adding the video failed), so reload anyway.
-      fetchMyPlaylists().then(setPlaylists, () => {});
-      throw err;
-    }
-    setPlaylists(await fetchMyPlaylists());
-  }
-
   // The handlers passed to every VideoCard are wrapped in useStableCallback, so the memoized cards
   // skip re-rendering when only the feed's scroll position or other state changes.
   const togglePlaylistSaved = useStableCallback((youtubeId: string, playlistId: number, save: boolean) =>
@@ -332,119 +130,6 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
       const playlist = await createPlaylist(name);
       await addToPlaylist(playlist.id, youtubeId);
     }));
-
-  // Throws on failure (except an expired session) so the video's own card can show the message.
-  // The next feed page leaves a disliked video out and shows less from its channel; the card that
-  // was disliked stays where it is, so the choice can be undone.
-  const changeVideoFeedback = useStableCallback(async (youtubeId: string, feedback: VideoFeedback | null) => {
-    if (!user) {
-      setFeedbackByVideo(guestVotesById(saveGuestVote(youtubeId, feedback)));
-      restartPaging();
-      return;
-    }
-    try {
-      await saveMyVideoFeedback(youtubeId, feedback);
-      restartPaging();
-      feedbackChanges.current[youtubeId] = feedback;
-      setFeedbackByVideo((current) => {
-        const next = { ...current };
-        if (feedback === null) {
-          delete next[youtubeId];
-        } else {
-          next[youtubeId] = feedback;
-        }
-        return next;
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onLogout();
-        return;
-      }
-      throw err;
-    }
-  });
-
-  // See votesVersion. If a page is loading right now, it restarts the order itself when it's done.
-  function restartPaging() {
-    votesVersion.current++;
-    if (!loadingRef.current) {
-      nextPageRef.current = 0;
-      setNextPage(0);
-    }
-  }
-
-  // Loads one page of the feed and adds its videos. Only one load runs at a time, and only for the
-  // page that's next (see loadingRef and nextPageRef). When brand-new topics have no videos yet,
-  // it checks again every few seconds while the backend searches YouTube.
-  async function loadPage(page: number) {
-    if (loadingRef.current || page !== nextPageRef.current) return;
-    // The scroll marker can ask for page 0 while a "still finding" re-check is waiting. Cancel that
-    // one so there's only ever one chain of checks.
-    clearTimeout(findingTimer.current);
-    loadingRef.current = true;
-    failedRef.current = false;
-    setLoading(true);
-    setError(null);
-    const version = votesVersion.current;
-    try {
-      // Read fresh each time, so a vote made a moment ago already counts for the next page.
-      const result = await (user ? fetchFeed(topicIds, seed, page) : fetchFeed(topicIds, seed, page, loadGuestVotes()));
-      if (!mounted.current) return;
-      if (page === 0 && result.videos.length === 0 && result.fetching && findingChecks.current < MAX_FINDING_CHECKS) {
-        // Nothing yet, but YouTube is being searched right now. Ask again in a few seconds.
-        findingChecks.current++;
-        setFinding(true);
-        findingTimer.current = setTimeout(() => void loadPage(0), FINDING_CHECK_MS);
-        return;
-      }
-      setFinding(false);
-      // A vote while this page was loading: keep its videos, but start the order again after it.
-      const next = version === votesVersion.current ? result.nextPage : 0;
-      nextPageRef.current = next;
-      // New videos can be added while someone scrolls, which shifts the order, so skip repeats.
-      setVideos((current) => {
-        const shown = new Set(current.map((video) => video.youtubeId));
-        return [...current, ...result.videos.filter((video) => !shown.has(video.youtubeId))];
-      });
-      setNextPage(next);
-    } catch (err) {
-      failedRef.current = true;
-      setFinding(false);
-      setError(err instanceof Error ? err.message : 'Could not load videos.');
-    } finally {
-      loadingRef.current = false;
-      setLoading(false);
-    }
-  }
-
-  // Used by Your videos so removing a notebook entry also updates the feed bookmark.
-  async function removeNotebookVideo(youtubeId: string) {
-    await removeSavedVideo(youtubeId);
-    setSavedIds((current) => {
-      const next = new Set(current);
-      next.delete(youtubeId);
-      return next;
-    });
-  }
-
-  // Adds the video to the Study notebook, or takes it out if it's already there.
-  const toggleSaved = useStableCallback(async (video: FeedVideo) => {
-    if (!user) return;
-    const save = !savedIds.has(video.youtubeId);
-    try {
-      await (save ? saveVideo(video.youtubeId) : removeSavedVideo(video.youtubeId));
-      setSavedIds((current) => {
-        const next = new Set(current);
-        if (save) next.add(video.youtubeId);
-        else next.delete(video.youtubeId);
-        return next;
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onLogout();
-      // The save menu shows this error. A failed save must not stop feed pagination.
-      throw err;
-    }
-  });
 
   // Each video is exactly as tall as the list, so the scroll position says which one is showing.
   function handleFeedScroll() {
@@ -472,7 +157,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     if (text) {
       const room = direction > 0 ? text.scrollHeight - text.clientHeight - text.scrollTop : text.scrollTop;
       if (room > 1) {
-        text.scrollBy({ top: direction * Math.min(room, text.clientHeight * 0.8), behavior: scrollBehavior() });
+        text.scrollBy({ top: direction * Math.min(room, text.clientHeight * READING_SCROLL_STEP), behavior: scrollBehavior() });
         return;
       }
     }
@@ -501,13 +186,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   }, [view]);
 
   // Shows a video picked on "Your videos" in the feed. If it isn't in the pages loaded so far, it's
-  // added at the top; loadPage skips videos already shown, so it never appears twice.
+  // added at the top.
   function openSavedVideo(saved: SavedVideo) {
-    setVideos((current) =>
-      current.some((video) => video.youtubeId === saved.youtubeId)
-        ? current
-        : [{ youtubeId: saved.youtubeId, title: saved.title, channelTitle: saved.creator }, ...current],
-    );
+    addToTop({ youtubeId: saved.youtubeId, title: saved.title, channelTitle: saved.creator });
     scrollToOpened.current = true;
     setOpenedVideoId(saved.youtubeId);
     setView('feed');
@@ -529,21 +210,6 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     return () => clearTimeout(timer);
   }, [openedVideoId]);
 
-  // Pressing play adds the video to a signed-in user's watch history. It's done in the background:
-  // if saving fails, the video still plays, and the history just misses that one.
-  const recordPlay = useStableCallback((youtubeId: string) => {
-    if (user) {
-      recordWatch(youtubeId)
-        .then(() =>
-          // Same as the backend: a rewatched video moves to the top instead of counting twice.
-          setWatchTimes((current) => [
-            { youtubeId, watchedAt: new Date().toISOString() },
-            ...(current ?? []).filter((watched) => watched.youtubeId !== youtubeId),
-          ]),
-        )
-        .catch(() => undefined);
-    }
-  });
   // Stable, since it's passed to every VideoCard (for the quiz's "See the leaderboard").
   const showLeaderboard = useStableCallback(() => setView('leaderboard'));
 
@@ -551,26 +217,6 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   function scrollToTop() {
     listRef.current?.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
-
-  // Load the next page when the invisible marker under the last video comes within 600px.
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel || nextPage === null || error) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        // The refs, not this render's values: the observer can fire after a page has loaded but
-        // before React swaps in the next observer, and the old page number would then be refused.
-        const page = nextPageRef.current;
-        if (entry.isIntersecting && page !== null && !failedRef.current) void loadPage(page);
-      },
-      { root: listRef.current, rootMargin: '0px 0px 600px 0px' },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-    // loadPage is left out: it only reads refs and values that can't change while this page is
-    // mounted (new topics or a new user remount it). view is listed because leaving the feed
-    // removes the marker and coming back draws a new one to watch.
-  }, [nextPage, error, view]);
 
   // Memoized because FeedPage re-renders whenever the video on screen changes while scrolling.
   const topicName = useMemo(() => new Map((topics ?? []).map((topic) => [topic.id, topic.name])), [topics]);
@@ -619,10 +265,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onRemoveNotebookVideo={removeNotebookVideo}
           playlists={playlists}
           playlistsError={playlistsError}
-          onRetryPlaylists={() => {
-            setPlaylistsError(null);
-            setPlaylistsTries((n) => n + 1);
-          }}
+          onRetryPlaylists={retryPlaylists}
           onCreatePlaylist={(name) => changePlaylists(() => createPlaylist(name))}
           onDeletePlaylist={(playlistId) => changePlaylists(() => deletePlaylist(playlistId))}
           onRemoveFromPlaylist={(playlistId, youtubeId) => changePlaylists(() => removeFromPlaylist(playlistId, youtubeId))}
@@ -705,7 +348,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
                   saved={savedIds.has(video.youtubeId)}
                   onToggleSaved={toggleSaved}
                   feedback={feedbackByVideo[video.youtubeId] ?? null}
-                  onFeedbackChange={changeVideoFeedback}
+                  onFeedbackChange={changeFeedback}
                   highlighted={video.youtubeId === openedVideoId}
                   onPlay={recordPlay}
                   playlists={playlists ?? undefined}
@@ -727,7 +370,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
                 <p className="font-medium text-destructive" role="alert">
                   {error}
                 </p>
-                <Button variant="outline" className="mt-2" onClick={() => nextPage !== null && loadPage(nextPage)}>
+                <Button variant="outline" className="mt-2" onClick={retry}>
                   Try again
                 </Button>
               </FeedMessage>

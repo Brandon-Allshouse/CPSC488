@@ -12,6 +12,9 @@ import java.util.Set;
 public class LearningProgressService {
     public static final int REVIEW_INTERVAL_DAYS = 7;
     private static final Set<String> STATUSES = Set.of("planned", "in_progress", "completed");
+    /** The 404 for a video that isn't in the user's Study notebook. Study notes say the same. */
+    public static final String NOT_IN_NOTEBOOK = "Save this video to your Study notebook first.";
+
     private final LearningProgressRepository repository;
     private final Clock clock;
 
@@ -53,7 +56,7 @@ public class LearningProgressService {
     /** Saves a checked status. 404 if the video isn't in the user's notebook. */
     public void setStatus(long userId, String youtubeId, String status) {
         if (!repository.saveStatus(userId, youtubeId, validateStatus(status))) {
-            throw ApiException.notFound("Save this video to your Study notebook first.");
+            throw ApiException.notFound(NOT_IN_NOTEBOOK);
         }
     }
 

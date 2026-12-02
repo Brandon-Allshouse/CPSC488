@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { BookOpen, Bookmark, CircleAlert, Heart, History, ListVideo, Loader2, Plus, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import { fetchMyVideoFeedback, type MyVideoFeedback, type SavedVideo } from '../api/feed';
 import type { Playlist } from '../api/playlists';
 import { fetchSavedVideos } from '../api/savedVideos';
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { scrollBehavior } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { MAX_PLAYLIST_NAME } from '../validation';
 
 type Tab = 'saved' | 'progress' | 'review' | 'liked' | 'disliked';
 
@@ -90,7 +91,7 @@ export default function YourVideosPage({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) onLogout();
+        if (isSessionExpired(err)) onLogout();
         else setNotebookLoadError(err instanceof Error ? err.message : 'Could not load your study collection.');
       });
     return () => { cancelled = true; };
@@ -123,7 +124,7 @@ export default function YourVideosPage({
       await onRemoveNotebookVideo(youtubeId);
       setNotebookVideos((current) => current?.filter((video) => video.youtubeId !== youtubeId) ?? []);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onLogout();
+      if (isSessionExpired(err)) onLogout();
       else setNotebookActionError(err instanceof Error ? err.message : 'Could not remove this study video.');
     } finally {
       notebookPending.current = false;
@@ -150,7 +151,7 @@ export default function YourVideosPage({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          if (err instanceof ApiError && err.status === 401) {
+          if (isSessionExpired(err)) {
             onLogout();
           } else {
             setError(err instanceof Error ? err.message : 'Could not load saved videos.');
@@ -365,7 +366,7 @@ export default function YourVideosPage({
           <Input
             placeholder="New playlist name"
             aria-label="New playlist name"
-            maxLength={50}
+            maxLength={MAX_PLAYLIST_NAME}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />

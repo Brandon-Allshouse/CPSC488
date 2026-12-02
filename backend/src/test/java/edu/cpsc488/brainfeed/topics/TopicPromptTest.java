@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// The prompt for the AI topic review: subject list, and a topic name that can't break out of its tag.
 class TopicPromptTest {
 
     private static final List<Topic> CATALOG = List.of(

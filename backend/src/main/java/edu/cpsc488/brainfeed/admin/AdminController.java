@@ -13,6 +13,7 @@ import io.javalin.http.Context;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Endpoints behind the admin page: ban and unban users and videos, search for them, remove
@@ -38,6 +39,14 @@ public class AdminController {
     static final int SECURITY_LOG_MAX = 500;
 
     private static final String ADMIN_ATTRIBUTE = "brainfeed.admin";
+    private static final String ADMINS_ONLY = "Admins only.";
+    private static final String USER_NOT_FOUND = "User not found.";
+
+    // Numbers in URLs are plain ASCII digits. Java's parseInt also takes "+5" and digits from other
+    // scripts like "٥", which no link of ours ever has. The length cap keeps a huge number from
+    // being parsed at all.
+    private static final Pattern DIGITS = Pattern.compile("^[0-9]{1,18}$");
+    private static final Pattern ALL_DIGITS = Pattern.compile("^[0-9]+$");
 
     /** The 403 for an admin without two-step verification. The admin page matches this text. */
     public static final String TWO_STEP_REQUIRED =
@@ -118,9 +127,9 @@ public class AdminController {
 
     /** The access rule on its own, so it can be unit tested: 401 for guests, 403 for non-admins. */
     static User checkAdmin(Optional<User> user) {
-        User found = user.orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        User found = user.orElseThrow(ApiException::notLoggedIn);
         if (!found.admin()) {
-            throw ApiException.forbidden("Admins only.");
+            throw ApiException.forbidden(ADMINS_ONLY);
         }
         return found;
     }
@@ -129,7 +138,7 @@ public class AdminController {
     private static User admin(Context ctx) {
         User user = ctx.attribute(ADMIN_ATTRIBUTE);
         if (user == null || !user.admin()) {
-            throw ApiException.forbidden("Admins only.");
+            throw ApiException.forbidden(ADMINS_ONLY);
         }
         return user;
     }
@@ -155,10 +164,10 @@ public class AdminController {
         long userId = parseUserId(ctx.pathParam("id"));
         String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
         AdminRepository.AdminUser target = admins.findUser(userId)
-                .orElseThrow(() -> ApiException.notFound("User not found."));
+                .orElseThrow(() -> ApiException.notFound(USER_NOT_FOUND));
         checkCanBan(admin, target);
         if (!admins.banUser(admin.id(), ctx.ip(), userId, reason)) {
-            throw ApiException.notFound("User not found.");
+            throw ApiException.notFound(USER_NOT_FOUND);
         }
         SecurityLog.success("admin_ban_user", ctx, admin.id(), "target=" + userId);
         ctx.status(204);
@@ -322,20 +331,24 @@ public class AdminController {
         ctx.json(Map.of("events", securityLog == null ? List.of() : securityLog.readRecent(limit)));
     }
 
-    /** The ?limit= value: 100 when missing, at most 500, and a whole number from 1 up. */
+    /**
+     * The ?limit= value: 100 when missing, and a whole number from 1 up. Anything above 500 (even
+     * one too long to fit in a number) means 500, the most the page shows.
+     */
     static int parseLimit(String value) {
         if (value == null || value.isBlank()) {
             return SECURITY_LOG_DEFAULT;
         }
-        try {
-            int limit = Integer.parseInt(value.trim());
-            if (limit >= 1) {
-                return Math.min(limit, SECURITY_LOG_MAX);
-            }
-        } catch (NumberFormatException e) {
-            // falls through to the error below
+        String trimmed = value.trim();
+        // Leading zeros don't change the value; without them, only "0" itself is left empty.
+        String significant = trimmed.replaceFirst("^0+", "");
+        if (!ALL_DIGITS.matcher(trimmed).matches() || significant.isEmpty()) {
+            throw ApiException.badRequest("limit must be a whole number from 1 to " + SECURITY_LOG_MAX + ".");
         }
-        throw ApiException.badRequest("limit must be a whole number from 1 to " + SECURITY_LOG_MAX + ".");
+        if (!DIGITS.matcher(significant).matches()) {
+            return SECURITY_LOG_MAX;
+        }
+        return (int) Math.min(Long.parseLong(significant), SECURITY_LOG_MAX);
     }
 
     /**
@@ -369,30 +382,28 @@ public class AdminController {
         return Character.isISOControl(c) || c == ' ' || c == ' ';
     }
 
-    /** A topic id from the URL: a positive whole number, or a 400. */
+    /** A topic id from the URL: a positive whole number that fits a Postgres integer, or a 400. */
     static int parseTopicId(String id) {
-        try {
-            int value = Integer.parseInt(id);
-            if (value > 0) {
-                return value;
-            }
-        } catch (NumberFormatException e) {
-            // falls through to the error below
-        }
-        throw ApiException.badRequest("Invalid topic id.");
+        return (int) parseId(id, Integer.MAX_VALUE, "Invalid topic id.");
     }
 
     /** A user id from the URL: a positive whole number, or a 400. */
     static long parseUserId(String id) {
-        try {
+        return parseId(id, Long.MAX_VALUE, "Invalid user id.");
+    }
+
+    /**
+     * Plain digits from 1 to {@code max}, or a 400 with {@code message}. Letters, signs, decimals,
+     * spaces and numbers too big to be an id all get the same plain message, never a 500.
+     */
+    private static long parseId(String id, long max, String message) {
+        if (id != null && DIGITS.matcher(id).matches()) {
             long value = Long.parseLong(id);
-            if (value > 0) {
+            if (value >= 1 && value <= max) {
                 return value;
             }
-        } catch (NumberFormatException e) {
-            // falls through to the error below
         }
-        throw ApiException.badRequest("Invalid user id.");
+        throw ApiException.badRequest(message);
     }
 
     /**

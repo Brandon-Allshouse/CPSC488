@@ -24,6 +24,9 @@ final class SecretCipher {
     private static final byte VERSION = 1;
     private static final int NONCE_BYTES = 12;
     private static final int TAG_BITS = 128;
+    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    // Fixed label in front of the user id in the associated data (8 bytes, like the id).
+    private static final byte[] AAD_LABEL = "bf-totp\0".getBytes(StandardCharsets.US_ASCII);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SecretKeySpec key;
@@ -50,7 +53,7 @@ final class SecretCipher {
         byte[] nonce = new byte[NONCE_BYTES];
         RANDOM.nextBytes(nonce);
         try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, nonce));
             cipher.updateAAD(associatedData(userId));
             byte[] sealed = cipher.doFinal(plain);
@@ -67,7 +70,7 @@ final class SecretCipher {
             throw new IllegalStateException("Stored MFA secret has the wrong format.");
         }
         try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, stored, 1, NONCE_BYTES));
             cipher.updateAAD(associatedData(userId));
             return cipher.doFinal(stored, 1 + NONCE_BYTES, stored.length - 1 - NONCE_BYTES);
@@ -80,7 +83,7 @@ final class SecretCipher {
 
     /** Ties a ciphertext to one user: a fixed label plus the user id, authenticated but not encrypted. */
     private static byte[] associatedData(long userId) {
-        return ByteBuffer.allocate(16).put("bf-totp\0".getBytes(StandardCharsets.US_ASCII))
+        return ByteBuffer.allocate(AAD_LABEL.length + Long.BYTES).put(AAD_LABEL)
                 .putLong(userId).array();
     }
 }

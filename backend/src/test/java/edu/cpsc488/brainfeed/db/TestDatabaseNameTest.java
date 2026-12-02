@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+// The tests only ever run against a database whose name says it's for tests.
 class TestDatabaseNameTest {
 
     @Test

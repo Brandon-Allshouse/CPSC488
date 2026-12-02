@@ -10,6 +10,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Matching a typed topic to one that already exists despite case, plurals and small typos.
 class TopicMatcherTest {
 
     static final List<Topic> CATALOG = List.of(

@@ -29,6 +29,8 @@ import java.util.Optional;
 public class SessionRepository {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    // 256 random bits; base64url without padding makes that exactly 43 characters.
+    static final int TOKEN_BYTES = 32;
 
     private final DataSource dataSource;
     private final Duration lifetime;
@@ -130,7 +132,7 @@ public class SessionRepository {
      * the short-lived token between the password and the two-step code (MfaRepository).
      */
     static String newToken() {
-        byte[] bytes = new byte[32];
+        byte[] bytes = new byte[TOKEN_BYTES];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }

@@ -13,6 +13,13 @@ Every endpoint the backend serves, with request and response shapes. The package
   (`415` otherwise), and an `Origin` header, if present, must be in `ALLOWED_ORIGINS` (`403`
   otherwise). The frontend's `request()` in `api/client.ts` handles this.
 - Bodies are at most 16 KB, and unknown JSON fields are a `400`.
+- Numbers have to be whole numbers in range. In a query string or path (`?page=`, `?seed=`,
+  `?topics=`, playlist ids, admin user and topic ids, `?limit=`) they're plain digits with an optional `-`, and in JSON (`topicIds`,
+  `question`, `choice`) real JSON numbers. Anything else, like `abc`, `1.5`, `+1`, `"1"`, `-1`
+  where it can't be negative, or `99999999999999999999`, is a `400` with a message saying what's
+  expected ("Page must be a whole number from 0 to 100."), never a `500`.
+  JSON true/false fields (`showOnLeaderboard`, `asTyped`) must be real `true` or `false`. The
+  shared checks are in `feed/NumberInput.java`.
 - `/api/me/...` routes need a login (`401` otherwise) and always act on the user from the session
   cookie. `/api/admin/...` routes also need an admin with two-step verification on (`403 { error: "Admins only." }`
   for others, and `403 { error: "Turn on two-step verification on the Account page to use the admin
@@ -47,7 +54,7 @@ Deleting an account needs the current password even with a valid session: `400` 
 `403` if it's wrong (not `401`, since the session is fine), `429` after too many wrong ones (they
 count against the same 10-per-15-minutes limits as failed logins for that account and IP), and
 `409` for the last admin, who has to make someone else an admin first. Everything the user owns is
-deleted with the account (see [database.md](database.md#learning-progress), the note under the last table), and the admin log
+deleted with the account (see the note after the last table in [database.md](database.md#two-step-verification)), and the admin log
 keeps its entries without their name or IP.
 
 ### Two-step verification
@@ -79,11 +86,11 @@ day and 20 per IP per 15 minutes (`429`). Passwords count against the login limi
 |--------|---------------------|------------------------------------|----------------------------------------------------------|
 | GET    | `/api/topics`       | none                               | `200 { topics: [{ id, name, parentId, ai }] }`           |
 | GET    | `/api/me/interests` | none (login required)              | `200 { topicIds }`, empty if none picked yet             |
-| PUT    | `/api/me/interests` | `{ topicIds }` (login required)    | `200 { topicIds }`; replaces all of the user's interests |
+| PUT    | `/api/me/interests` | `{ topicIds }` (login required)    | `200 { topicIds }`; replaces all of the user's interests. `topicIds` is a list of 1-200 whole numbers (`"7"` and `7.5` are a `400`), all real topics |
 | GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
 | PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice. `409` for a new vote when the user already has 1,000 likes and dislikes |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
-| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below |
+| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below. `seed` is any whole number and `page` 0-100, both 0 when left out or blank |
 | GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ topicId, topicName, title, extract, url }] }`; see "Quick reads" |
 
 Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
@@ -349,7 +356,10 @@ YouTube, so they can't use up the quota.
 
 ## Admin API
 
-Every `/api/admin/` endpoint answers `401` if not logged in and `403` if the user isn't an admin.
+Every `/api/admin/` endpoint (the CSV export too) answers `401` if not logged in, `403 { error:
+"Admins only." }` if the user isn't an admin, and `403 { error: "Turn on two-step verification on
+the Account page to use the admin tools." }` for an admin without two-step verification. Both
+refusals are written to the security log as `admin_access` (`AdminController.checkAccess`).
 
 | Method | Path                                    | Body / query      | Success response                                                     |
 |--------|-----------------------------------------|-------------------|----------------------------------------------------------------------|
@@ -363,7 +373,7 @@ Every `/api/admin/` endpoint answers `401` if not logged in and `403` if the use
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
 | GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent admin actions (bans, unbans, topic removals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
-| GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is 1-500 (default 100); anything else is a `400` |
+| GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is plain digits from 1 (default 100), and anything above 500 means 500, however long; anything else (`abc`, `0`, `1.5`, `-1`) is a `400` |
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, the 200 newest AI-added topics: `{ id, name, subject, addedBy, createdAt, picks }` |
 | DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
 | GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |

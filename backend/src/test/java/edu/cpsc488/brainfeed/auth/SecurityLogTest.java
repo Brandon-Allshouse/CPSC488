@@ -14,6 +14,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// Values written to the security log are cleaned so nobody can fake or garble log lines.
 class SecurityLogTest {
 
     // A stand-in request: only ip() and userAgent() are used by SecurityLog.

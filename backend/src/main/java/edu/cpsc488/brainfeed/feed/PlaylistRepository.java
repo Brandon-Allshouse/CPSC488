@@ -158,7 +158,7 @@ public class PlaylistRepository {
         // they can't both see 499 and both insert. A playlist deleted meanwhile is simply not found.
         Database.inTransaction(dataSource, conn -> {
             if (!lock(conn, "SELECT 1 FROM playlists WHERE id = ? AND user_id = ? FOR NO KEY UPDATE", playlistId, userId)) {
-                throw ApiException.notFound("Playlist not found.");
+                throw ApiException.notFound(PlaylistController.PLAYLIST_NOT_FOUND);
             }
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setLong(1, playlistId);
@@ -169,7 +169,7 @@ public class PlaylistRepository {
                     // Nothing added and it wasn't already there: either the video doesn't exist or the
                     // playlist is full.
                     if (!videoExists(conn, youtubeId)) {
-                        throw ApiException.badRequest("Video not found.");
+                        throw ApiException.badRequest(FeedController.VIDEO_NOT_FOUND);
                     }
                     throw ApiException.conflict("A playlist can hold at most " + MAX_VIDEOS_PER_PLAYLIST + " videos.");
                 }

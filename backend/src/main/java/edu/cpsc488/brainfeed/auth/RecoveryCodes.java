@@ -27,6 +27,12 @@ final class RecoveryCodes {
 
     static final int COUNT = 10;
     static final int LENGTH = 24;
+    // Shown in groups this long, with dashes between: "abcd-efgh-...".
+    static final int GROUP = 4;
+    // Longest typed input looked at; a code with every separator doubled is still well under it.
+    static final int MAX_INPUT = 64;
+    // Makes the HMAC key its own, so a recovery code hash can never equal another HMAC made with the pepper.
+    private static final String KEY_LABEL = "brainfeed recovery codes v1";
     private static final char[] ALPHABET = "abcdefghijklmnopqrstuvwxyz234567".toCharArray();
     private static final Pattern NORMALIZED = Pattern.compile("^[a-z2-7]{" + LENGTH + "}$");
     // Spaces and dashes are how the codes are shown, so people may type them either way.
@@ -37,20 +43,19 @@ final class RecoveryCodes {
 
     /** @param pepper PASSWORD_PEPPER, at least 32 bytes; the HMAC key is derived from it */
     RecoveryCodes(byte[] pepper) {
-        if (pepper == null || pepper.length < 32) {
-            throw new IllegalArgumentException("The pepper must be at least 32 bytes.");
+        if (pepper == null || pepper.length < PasswordHasher.MIN_PEPPER_BYTES) {
+            throw new IllegalArgumentException("The pepper must be at least " + PasswordHasher.MIN_PEPPER_BYTES + " bytes.");
         }
-        // A key of its own, so a recovery code hash can never equal any other HMAC made with the pepper.
-        this.key = hmac(pepper, "brainfeed recovery codes v1".getBytes(StandardCharsets.US_ASCII));
+        this.key = hmac(pepper, KEY_LABEL.getBytes(StandardCharsets.US_ASCII));
     }
 
     /** A fresh set of codes, formatted for showing: "abcd-efgh-ijkl-mnop-qrst-uvwx". */
     static List<String> generate() {
         List<String> codes = new ArrayList<>(COUNT);
         for (int i = 0; i < COUNT; i++) {
-            StringBuilder code = new StringBuilder(LENGTH + 5);
+            StringBuilder code = new StringBuilder(LENGTH + LENGTH / GROUP - 1);
             for (int c = 0; c < LENGTH; c++) {
-                if (c > 0 && c % 4 == 0) {
+                if (c > 0 && c % GROUP == 0) {
                     code.append('-');
                 }
                 code.append(ALPHABET[RANDOM.nextInt(ALPHABET.length)]);
@@ -62,7 +67,7 @@ final class RecoveryCodes {
 
     /** The code without separators and in lowercase, or empty if it can't be a recovery code. */
     static Optional<String> normalize(String input) {
-        if (input == null || input.length() > 64) {
+        if (input == null || input.length() > MAX_INPUT) {
             return Optional.empty();
         }
         String code = SEPARATORS.matcher(input).replaceAll("").toLowerCase(Locale.ROOT);

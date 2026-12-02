@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+// Text from YouTube or users is cleaned before it goes into a prompt, so it can't steer the model.
 class UntrustedTextTest {
 
     private final ObjectMapper mapper = new ObjectMapper();

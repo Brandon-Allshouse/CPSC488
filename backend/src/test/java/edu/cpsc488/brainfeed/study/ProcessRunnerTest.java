@@ -76,6 +76,29 @@ class ProcessRunnerTest {
         assertFalse(running(child), "the child is still running");
     }
 
+    @Test
+    void anInterruptedRunLeavesNothingRunning() throws Exception {
+        Path program = script("echo $$ > self.pid; sleep 30");
+        java.util.concurrent.atomic.AtomicReference<Throwable> thrown = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread caller = Thread.ofPlatform().start(() -> {
+            try {
+                run(program, Duration.ofSeconds(30), 1000);
+            } catch (Throwable e) {
+                thrown.set(e);
+            }
+        });
+        Path pidFile = dir.resolve("self.pid");
+        for (int i = 0; i < 50 && (!Files.exists(pidFile) || Files.readString(pidFile).isBlank()); i++) {
+            Thread.sleep(100);
+        }
+        caller.interrupt();
+        caller.join(10_000);
+        assertTrue(thrown.get() instanceof InterruptedException, String.valueOf(thrown.get()));
+        long pid = Long.parseLong(Files.readString(pidFile).strip());
+        Thread.sleep(300);
+        assertFalse(running(pid), "the program is still running");
+    }
+
     // A killed process nobody has reaped yet is a zombie ("Z"), which ProcessHandle still calls alive.
     private static boolean running(long pid) throws IOException {
         Path stat = Path.of("/proc/" + pid + "/stat");

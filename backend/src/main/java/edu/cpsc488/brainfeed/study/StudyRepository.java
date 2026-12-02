@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import edu.cpsc488.brainfeed.db.Database;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -27,6 +29,9 @@ public class StudyRepository {
     public record VideoInfo(String title, String channel, String topic) {
     }
 
+    private static final Logger log = LoggerFactory.getLogger(StudyRepository.class);
+    // Rows read per round trip when checking every saved quiz (see findSaved).
+    static final int FETCH_SIZE = 200;
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final TypeReference<List<StudyMaterial.Question>> QUESTIONS = new TypeReference<>() {
     };
@@ -86,27 +91,32 @@ public class StudyRepository {
     }
 
     /**
-     * Every saved summary and quiz that {@code bad} is true for. Read through a cursor 200 rows at a
-     * time (Postgres only does that inside a transaction), so a big table isn't loaded all at once.
+     * Every saved summary and quiz that {@code bad} is true for. Read through a cursor {@link #FETCH_SIZE} rows
+     * at a time (Postgres only does that inside a transaction), so a big table isn't loaded all at once.
+     * A row that can't be read (a question missing its options, say) is logged and skipped, so one
+     * odd row doesn't stop every other row from being checked, at every startup.
      */
     List<Saved> findSaved(Predicate<StudyMaterial> bad) {
         String sql = "SELECT youtube_id, summary, questions, source, created_at FROM video_study";
         return Database.inTransaction(dataSource, conn -> {
             List<Saved> found = new ArrayList<>();
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setFetchSize(200);
+                ps.setFetchSize(FETCH_SIZE);
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
-                        StudyMaterial material = new StudyMaterial(rs.getString("summary"),
-                                MAPPER.readValue(rs.getString("questions"), QUESTIONS),
-                                StudyMaterial.Source.fromDatabase(rs.getString("source")));
-                        if (bad.test(material)) {
-                            found.add(new Saved(rs.getString("youtube_id"), rs.getObject("created_at", OffsetDateTime.class)));
+                        String youtubeId = rs.getString("youtube_id");
+                        try {
+                            StudyMaterial material = new StudyMaterial(rs.getString("summary"),
+                                    MAPPER.readValue(rs.getString("questions"), QUESTIONS),
+                                    StudyMaterial.Source.fromDatabase(rs.getString("source")));
+                            if (bad.test(material)) {
+                                found.add(new Saved(youtubeId, rs.getObject("created_at", OffsetDateTime.class)));
+                            }
+                        } catch (JsonProcessingException | RuntimeException e) {
+                            log.warn("Skipped the saved quiz for video {}: it can't be read ({})", youtubeId, e.toString());
                         }
                     }
                 }
-            } catch (JsonProcessingException e) {
-                throw new SQLException("A saved quiz isn't valid JSON", e);
             }
             return found;
         });

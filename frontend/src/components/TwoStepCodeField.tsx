@@ -1,5 +1,6 @@
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { MAX_CODE_INPUT } from '../validation';
 
 interface Props {
   /** The input's id; the help text gets `${id}-help`. */
@@ -20,7 +21,7 @@ export default function TwoStepCodeField({ id, value, onChange }: Props) {
     <div className="flex flex-col gap-2">
       <Label htmlFor={id}>Two-step code</Label>
       <Input id={id} type="text" autoComplete="one-time-code" autoCapitalize="none"
-        spellCheck={false} maxLength={64} value={value} onChange={(e) => onChange(e.target.value)}
+        spellCheck={false} maxLength={MAX_CODE_INPUT} value={value} onChange={(e) => onChange(e.target.value)}
         aria-describedby={`${id}-help`} required />
       <p id={`${id}-help`} className="text-sm text-muted-foreground">
         From your authenticator app, or one of your recovery codes.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, CircleAlert, Download, Loader2, Pencil, Save, Search, Trash2, X } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import type { SavedVideo } from '../api/feed';
 import { fetchStudyNotes, saveStudyNote } from '../api/studyNotes';
 import { downloadStudyNotes, filterStudyVideos, hasStudyNote, MAX_STUDY_NOTE_LENGTH, type NoteFilter, type StudyNotes } from '../lib/studyNotebook';
@@ -56,7 +56,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        if (error instanceof ApiError && error.status === 401) onSessionExpired();
+        if (isSessionExpired(error)) onSessionExpired();
         else setLoadError(error instanceof Error ? error.message : 'Could not load your notes.');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -132,7 +132,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
       setDraft(saved.note);
       setMessage(hasStudyNote(saved.note) ? 'Note saved to your account.' : 'Note cleared. The video is still in your notebook.');
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) onSessionExpired();
+      if (isSessionExpired(error)) onSessionExpired();
       else setEditorError(error instanceof Error ? error.message : 'Could not save your note. Your changes are still here.');
     } finally {
       savingRef.current = false;

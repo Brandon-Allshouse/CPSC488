@@ -23,6 +23,12 @@ import java.time.Duration;
  */
 public class LoginThrottle {
 
+    static final int PER_IP_FAILURES = 10;
+    static final int PER_ACCOUNT_FROM_IP_FAILURES = 10;
+    // NIST SP 800-63B §3.2.2 caps consecutive failures per account at 100.
+    static final int PER_ACCOUNT_FAILURES = 100;
+    static final Duration WINDOW = Duration.ofMinutes(15);
+
     private final LoginRateLimiter perIp;
     private final LoginRateLimiter perAccountFromIp;
     private final LoginRateLimiter perAccount;
@@ -30,7 +36,7 @@ public class LoginThrottle {
 
     /** The limits used by the app: 10 / 10 / 100 failures per 15 minutes. */
     public LoginThrottle() {
-        this(10, 10, 100, Duration.ofMinutes(15));
+        this(PER_IP_FAILURES, PER_ACCOUNT_FROM_IP_FAILURES, PER_ACCOUNT_FAILURES, WINDOW);
     }
 
     /** For tests, with small limits. */

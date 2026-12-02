@@ -8,11 +8,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  APP_CODE_INPUT,
+  MAX_CODE_INPUT,
   MAX_EMAIL,
+  MAX_USERNAME,
   MIN_PASSWORD,
+  MIN_USERNAME,
   passwordLength,
+  validateAppCode,
   validateEmail,
   validateNewPassword,
+  validateRecoveryCode,
   validateUsername,
 } from '../validation';
 
@@ -98,9 +104,7 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
     e.preventDefault();
     if (submitting) return;
     const typed = code.replace(/\s/g, '');
-    const problem = useRecoveryCode
-      ? (typed ? null : 'Enter one of your recovery codes.')
-      : (/^\d{6}$/.test(typed) ? null : 'Enter the 6-digit code from your app.');
+    const problem = useRecoveryCode ? validateRecoveryCode(code) : validateAppCode(code);
     if (problem) {
       setError(problem);
       return;
@@ -148,7 +152,7 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
               inputMode={useRecoveryCode ? 'text' : 'numeric'}
               autoCapitalize="none"
               spellCheck={false}
-              maxLength={useRecoveryCode ? 64 : 7}
+              maxLength={useRecoveryCode ? MAX_CODE_INPUT : APP_CODE_INPUT}
               placeholder={useRecoveryCode ? 'abcd-efgh-ijkl-mnop-qrst-uvwx' : '123456'}
               value={code}
               onChange={(e) => setCode(e.target.value)}
@@ -223,8 +227,8 @@ export default function LoginPage({ onAuthenticated, onGuest }: Props) {
               autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              minLength={3}
-              maxLength={30}
+              minLength={MIN_USERNAME}
+              maxLength={MAX_USERNAME}
               required
             />
           </div>

@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Compass, Loader2, Plus } from 'lucide-react';
 import type { FeedVideo, Topic } from '../api/feed';
 import { Button } from '@/components/ui/button';
+import { thumbnailUrl } from '@/lib/youtube';
 
-const THUMBNAIL_URL = 'https://i.ytimg.com/vi/';
 // Enough to fill the column on a laptop without turning it into a second feed.
 const SHOWN = 5;
 
@@ -68,7 +68,7 @@ export default function UpNext({ videos, currentIndex, loading, onSelect, sugges
                   onClick={() => onSelect(currentIndex + 1 + i)}
                 >
                   <img
-                    src={`${THUMBNAIL_URL}${encodeURIComponent(video.youtubeId)}/mqdefault.jpg`}
+                    src={thumbnailUrl(video.youtubeId, 'mq')}
                     alt=""
                     loading="lazy"
                     className="aspect-video w-28 shrink-0 rounded-md bg-muted object-cover"

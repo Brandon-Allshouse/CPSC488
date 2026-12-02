@@ -2,6 +2,10 @@ package edu.cpsc488.brainfeed.auth;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -25,6 +29,31 @@ class BreachedPasswordCheckerTest {
     @Test
     void suffixMatchIgnoresCase() {
         assertTrue(BreachedPasswordChecker.foundInRange("ABCDEF:3", "abcdef"));
+    }
+
+    @Test
+    void aNormalReplyIsReadInFull() throws Exception {
+        String body = "ABCDEF:3\r\n123456:0\r\n";
+        assertEquals(Optional.of(body), BreachedPasswordChecker.readCapped(stream(body), 1_000));
+        assertEquals(Optional.of(body), BreachedPasswordChecker.readCapped(stream(body), body.length()));
+    }
+
+    @Test
+    void aReplyOverTheCapIsDropped() throws Exception {
+        // the check then fails open, like when the service is down
+        assertEquals(Optional.empty(), BreachedPasswordChecker.readCapped(stream("x".repeat(101)), 100));
+    }
+
+    @Test
+    void theStreamIsNotReadFarPastTheCap() throws Exception {
+        ByteArrayInputStream huge = new ByteArrayInputStream(new byte[10_000]);
+        BreachedPasswordChecker.readCapped(huge, 100);
+        // only one byte past the cap, so a giant reply never ends up in memory
+        assertEquals(10_000 - 101, huge.available());
+    }
+
+    private static ByteArrayInputStream stream(String text) {
+        return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test

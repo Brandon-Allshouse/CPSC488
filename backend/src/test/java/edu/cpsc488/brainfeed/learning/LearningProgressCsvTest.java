@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
+// The Study notebook CSV download: Excel-friendly, formula-safe, and a write error isn't swallowed.
 class LearningProgressCsvTest {
     @Test void emptyPlansHaveAHeaderAndUtf8ByteOrderMark() {
         byte[] csv = LearningProgressCsv.encode(snapshot(List.of()));

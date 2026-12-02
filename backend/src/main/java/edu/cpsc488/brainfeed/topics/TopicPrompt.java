@@ -30,6 +30,9 @@ final class TopicPrompt {
     // Real reviews were 28-45 tokens. Without a tighter cap a model stuck repeating itself would
     // hold the review thread for the general 2,048 tokens (over a minute on a CPU).
     static final int MAX_REPLY_TOKENS = 128;
+    // Catalog names in the list are cut to this. Every real one is far shorter; it only stops an
+    // odd name from crowding out the rest of the list.
+    static final int MAX_LISTED_NAME = 50;
 
     // The list is "Subject: sub, sub; Subject". An AI-made subject name may contain these, so
     // they're taken out of names in the prompt and a name can't fake extra entries.
@@ -105,9 +108,9 @@ final class TopicPrompt {
                 + UntrustedText.forPrompt(topic, TopicNames.MAX_LENGTH) + "</topic>";
     }
 
-    /** A catalog name made safe for the list: cleaned for the prompt, capped at 50, and : ; , removed. */
+    /** A catalog name made safe for the list: cleaned for the prompt, capped at {@link #MAX_LISTED_NAME}, and : ; , removed. */
     private static String clean(String name) {
-        return UntrustedText.oneLine(LIST_MARKS.matcher(UntrustedText.forPrompt(name, 50)).replaceAll(" "));
+        return UntrustedText.oneLine(LIST_MARKS.matcher(UntrustedText.forPrompt(name, MAX_LISTED_NAME)).replaceAll(" "));
     }
 
     /** Parses a schema once when the class loads, so a typo in it fails at startup. */

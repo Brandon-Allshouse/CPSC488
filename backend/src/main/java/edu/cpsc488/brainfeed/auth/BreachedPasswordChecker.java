@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -13,6 +14,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
@@ -27,9 +29,16 @@ public class BreachedPasswordChecker implements Predicate<String> {
 
     private static final Logger log = LoggerFactory.getLogger(BreachedPasswordChecker.class);
     private static final String RANGE_URL = "https://api.pwnedpasswords.com/range/";
+    // The range API takes the first 5 hex characters of the SHA-1 (k-anonymity).
+    static final int PREFIX_LENGTH = 5;
+    // Short, so a slow or down service delays a sign-up by seconds at most before failing open.
+    static final Duration TIMEOUT = Duration.ofSeconds(3);
+    private static final String USER_AGENT = "brainfeed-backend";
+    // A padded reply is 800-1,000 lines of about 40 bytes; anything far bigger is broken.
+    static final int MAX_REPLY_BYTES = 1_000_000;
 
     private final HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(3))
+            .connectTimeout(TIMEOUT)
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
@@ -37,23 +46,31 @@ public class BreachedPasswordChecker implements Predicate<String> {
     @Override
     public boolean test(String password) {
         String sha1 = sha1Hex(PasswordHasher.normalize(password));
-        String prefix = sha1.substring(0, 5);
-        String suffix = sha1.substring(5);
+        String prefix = sha1.substring(0, PREFIX_LENGTH);
+        String suffix = sha1.substring(PREFIX_LENGTH);
 
         HttpRequest request = HttpRequest.newBuilder(URI.create(RANGE_URL + prefix))
-                .timeout(Duration.ofSeconds(3))
+                .timeout(TIMEOUT)
                 // Padding hides how many real matches the prefix has from anyone watching traffic.
                 .header("Add-Padding", "true")
-                .header("User-Agent", "brainfeed-backend")
+                .header("User-Agent", USER_AGENT)
                 .GET()
                 .build();
         try {
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                log.warn("Breached-password check skipped: HTTP {}", response.statusCode());
-                return false;
+            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            // try-with-resources hands the connection back even when we stop reading early.
+            try (InputStream body = response.body()) {
+                if (response.statusCode() != 200) {
+                    log.warn("Breached-password check skipped: HTTP {}", response.statusCode());
+                    return false;
+                }
+                Optional<String> text = readCapped(body, MAX_REPLY_BYTES);
+                if (text.isEmpty()) {
+                    log.warn("Breached-password check skipped: reply over {} bytes", MAX_REPLY_BYTES);
+                    return false;
+                }
+                return foundInRange(text.get(), suffix);
             }
-            return foundInRange(response.body(), suffix);
         } catch (IOException | NumberFormatException e) {
             log.warn("Breached-password check skipped: {}", e.toString());
             return false;
@@ -61,6 +78,15 @@ public class BreachedPasswordChecker implements Predicate<String> {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    /**
+     * The stream as UTF-8 text, or empty if it's longer than {@code maxBytes}. Reads at most one
+     * byte past the cap, so a broken or hostile reply can't fill the memory.
+     */
+    static Optional<String> readCapped(InputStream in, int maxBytes) throws IOException {
+        byte[] bytes = in.readNBytes(maxBytes + 1);
+        return bytes.length > maxBytes ? Optional.empty() : Optional.of(new String(bytes, StandardCharsets.UTF_8));
     }
 
     /**

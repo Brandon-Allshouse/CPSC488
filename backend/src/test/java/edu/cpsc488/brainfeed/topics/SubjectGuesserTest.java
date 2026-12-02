@@ -12,6 +12,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+// Guessing where a new topic goes from its words, before the AI review places it for sure.
 class SubjectGuesserTest {
 
     static final List<Topic> CATALOG = List.of(

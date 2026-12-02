@@ -93,10 +93,14 @@ the test database works and when database tests are skipped.
 ### The AccessControlTest rule
 
 `AccessControlTest` wires every controller the way `App.java` does and checks that each `/api/me`
-route answers 401 to guests and each `/api/admin` route answers 403 to non-admins. **When you add
+route answers 401 to guests, and each `/api/admin` route answers 403 to non-admins and to admins
+without two-step verification. **When you add
 an `/api/me` or `/api/admin` route, add it to the `USER_ROUTES` or `ADMIN_ROUTES` list there,** and
 wire the new controller in its setup if it's a new one. It's the one place that catches a
 forgotten login check.
+
+In tests that need an admin, `TestDatabase.makeAdmin(id)` also turns two-step verification on, since
+the admin routes require it; `makeAdminWithoutTwoStep(id)` sets only the flag, to test the refusal.
 
 ## Frontend tests
 

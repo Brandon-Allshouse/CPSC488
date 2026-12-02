@@ -1,8 +1,7 @@
 package edu.cpsc488.brainfeed.review;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -15,12 +14,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Plain unit tests for the small pieces: reading stored questions, grouping, and input checks.
 class MissedQuestionHelpersTest {
-
-    static final ObjectMapper MAPPER = new ObjectMapper();
-
-    static JsonNode node(String json) throws Exception {
-        return MAPPER.readTree("{\"v\":" + json + "}").get("v");
-    }
 
     @Test
     void aGoodStoredQuestionIsRead() {
@@ -73,23 +66,10 @@ class MissedQuestionHelpersTest {
     }
 
     @Test
-    void onlyWholeNumbersInRangeAreAccepted() throws Exception {
-        assertEquals(0, MissedQuestionController.smallInt(node("0"), 3, "question"));
-        assertEquals(2, MissedQuestionController.smallInt(node("2"), 3, "question"));
-        for (String bad : new String[]{"3", "-1", "1.0", "1.5", "\"1\"", "null", "true", "[1]", "{}",
-                "99999999999", "1e0"}) {
-            ApiException e = assertThrows(ApiException.class,
-                    () -> MissedQuestionController.smallInt(node(bad), 3, "question"), bad);
-            assertEquals(400, e.status());
-        }
-        assertThrows(ApiException.class, () -> MissedQuestionController.smallInt(null, 3, "question"));
-    }
-
-    @Test
     void videoIdsMustLookLikeYouTubes() {
-        assertEquals("abc_DEF-123", MissedQuestionController.youtubeId("abc_DEF-123"));
+        assertEquals("abc_DEF-123", FeedController.checkYoutubeId("abc_DEF-123"));
         for (String bad : new String[]{null, "", "short", "video0000001", "video00000!", "../etc/pass"}) {
-            assertThrows(ApiException.class, () -> MissedQuestionController.youtubeId(bad), String.valueOf(bad));
+            assertThrows(ApiException.class, () -> FeedController.checkYoutubeId(bad), String.valueOf(bad));
         }
     }
 }

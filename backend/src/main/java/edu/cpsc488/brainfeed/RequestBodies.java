@@ -7,6 +7,9 @@ import io.javalin.http.HttpResponseException;
 public final class RequestBodies {
 
     /** Static helpers only. */
+    // Shown to the user as-is, so it says what to do rather than naming the parser's complaint.
+    public static final String BAD_FORMAT = "Something in the request isn't in the right format. Check the values and try again.";
+
     private RequestBodies() {
     }
 
@@ -24,7 +27,7 @@ public final class RequestBodies {
         } catch (ApiException | HttpResponseException e) {
             throw e;
         } catch (Exception e) {
-            throw ApiException.badRequest("Malformed request body.");
+            throw ApiException.badRequest(BAD_FORMAT);
         }
     }
 }

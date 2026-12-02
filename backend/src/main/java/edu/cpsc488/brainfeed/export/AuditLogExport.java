@@ -18,6 +18,11 @@ import java.util.List;
 public final class AuditLogExport {
 
     static final List<String> HEADER = List.of("id", "time_utc", "admin", "action", "target", "reason", "ip");
+    // Shown in the admin column when the admin's account was deleted since (admin_id is set to NULL).
+    static final String DELETED_ADMIN = "(deleted account)";
+    private static final String FILE_PREFIX = "brainfeed-audit-log-";
+    private static final String TEMP_PREFIX = "brainfeed-audit-";
+    private static final String CSV_SUFFIX = ".csv";
 
     /** Static helpers only. */
     private AuditLogExport() {
@@ -31,8 +36,7 @@ public final class AuditLogExport {
                     Long.toString(action.id()),
                     action.createdAt() == null ? ""
                             : action.createdAt().withOffsetSameInstant(ZoneOffset.UTC).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-                    // The admin's account may have been deleted since (admin_id is set to NULL).
-                    action.admin() == null ? "(deleted account)" : action.admin(),
+                    action.admin() == null ? DELETED_ADMIN : action.admin(),
                     action.action(),
                     action.target(),
                     nullToEmpty(action.reason()),
@@ -47,7 +51,7 @@ public final class AuditLogExport {
      * only by the backend's user, since the log contains admin IP addresses.
      */
     public static Path writeTempFile(Path directory, List<AdminAction> actions) throws IOException {
-        Path file = Files.createTempFile(directory, "brainfeed-audit-", ".csv");
+        Path file = Files.createTempFile(directory, TEMP_PREFIX, CSV_SUFFIX);
         try {
             CsvFile.write(file, HEADER, rows(actions));
             return file;
@@ -60,7 +64,7 @@ public final class AuditLogExport {
 
     /** Download name like brainfeed-audit-log-2026-11-11.csv. Built by us, never from user input. */
     public static String fileName(LocalDate day) {
-        return "brainfeed-audit-log-" + day + ".csv";
+        return FILE_PREFIX + day + CSV_SUFFIX;
     }
 
     /** Reason and IP are often missing; an empty cell reads better in a spreadsheet than "null". */

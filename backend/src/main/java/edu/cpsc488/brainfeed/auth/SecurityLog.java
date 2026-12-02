@@ -21,10 +21,11 @@ public final class SecurityLog {
     // startup by App; null in tests, where events only go to the console.
     private static volatile SecurityLogFile file;
 
-    // The file keeps about 10 MB, so one IP repeating a refused request (cross-site POSTs, blocked
+    // The file keeps about 10 MB by default, so one IP repeating a refused request (cross-site POSTs, blocked
     // logins) could push every older line out within a minute, including the evidence of its own
     // attack. Past this many of the same failure per IP a minute, the rest aren't written.
     static final int REPEATS_PER_MINUTE = 60;
+    private static final Duration REPEAT_WINDOW = Duration.ofMinutes(1);
     private static volatile LoginRateLimiter repeats = newRepeatLimiter();
 
     // \p{Cc} is every control character, not only the ASCII ones \p{Cntrl} covers: a header can
@@ -32,7 +33,10 @@ public final class SecurityLog {
     // \p{Cf} is the invisible format characters, like the right-to-left override U+202E, which can
     // make a line on the admin page read differently from what was logged.
     private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\"]");
-    private static final int MAX_FIELD = 200;
+    // SecurityLogFile sizes its reads from this, so keep them in step.
+    static final int MAX_FIELD = 200;
+    // What an unknown value (no user, no IP) is written as.
+    static final String MISSING = "-";
 
     /** Static helpers only. */
     private SecurityLog() {
@@ -47,20 +51,20 @@ public final class SecurityLog {
 
     /** Counts each failure event per IP, to mute floods (see {@link #REPEATS_PER_MINUTE}). */
     private static LoginRateLimiter newRepeatLimiter() {
-        return new LoginRateLimiter(REPEATS_PER_MINUTE, Duration.ofMinutes(1));
+        return new LoginRateLimiter(REPEATS_PER_MINUTE, REPEAT_WINDOW);
     }
 
     /** Logs an action that worked. {@code userId} is null when nobody is logged in. */
     public static void success(String event, Context ctx, Long userId) {
         log.info("event={} outcome=success user={} ip={} ua=\"{}\"",
-                event, userId == null ? "-" : userId, clean(ctx.ip()), clean(ctx.userAgent()));
+                event, userId == null ? MISSING : userId, clean(ctx.ip()), clean(ctx.userAgent()));
         saveToFile(event, "success", userId, ctx, null);
     }
 
     /** Same, plus what the action was done to (e.g. which user an admin banned). */
     public static void success(String event, Context ctx, Long userId, String detail) {
         log.info("event={} outcome=success user={} ip={} detail=\"{}\" ua=\"{}\"",
-                event, userId == null ? "-" : userId, clean(ctx.ip()), clean(detail), clean(ctx.userAgent()));
+                event, userId == null ? MISSING : userId, clean(ctx.ip()), clean(detail), clean(ctx.userAgent()));
         saveToFile(event, "success", userId, ctx, detail);
     }
 
@@ -76,7 +80,7 @@ public final class SecurityLog {
             reason = "repeats muted for a minute: " + reason;
         }
         log.warn("event={} outcome=failure user={} ip={} reason=\"{}\" ua=\"{}\"",
-                event, userId == null ? "-" : userId, clean(ctx.ip()), clean(reason), clean(ctx.userAgent()));
+                event, userId == null ? MISSING : userId, clean(ctx.ip()), clean(reason), clean(ctx.userAgent()));
         saveToFile(event, "failure", userId, ctx, reason);
     }
 
@@ -84,7 +88,7 @@ public final class SecurityLog {
     private static void saveToFile(String event, String outcome, Long userId, Context ctx, String detail) {
         SecurityLogFile logFile = file;
         if (logFile != null) {
-            logFile.append(clean(event), outcome, userId == null ? "-" : userId.toString(), clean(ctx.ip()), clean(detail));
+            logFile.append(clean(event), outcome, userId == null ? MISSING : userId.toString(), clean(ctx.ip()), clean(detail));
         }
     }
 
@@ -94,7 +98,7 @@ public final class SecurityLog {
      */
     static String clean(String value) {
         if (value == null) {
-            return "-";
+            return MISSING;
         }
         String cleaned = UNSAFE.matcher(value).replaceAll("_");
         if (cleaned.length() <= MAX_FIELD) {

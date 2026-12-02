@@ -12,14 +12,12 @@ import io.javalin.http.Context;
 
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 /**
  * Study notebook progress (/api/me/learning-progress). The user always comes from the session
  * cookie, never the request. App.java's CSRF, JSON and size checks apply as usual.
  */
 public class LearningProgressController {
-    private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private final LearningProgressService service;
     private final Function<Context, Optional<User>> currentUser;
     // Same numbers as the feed's reads and writes (see FeedController). The export counts as a read.
@@ -50,7 +48,7 @@ public class LearningProgressController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context context) {
-        return currentUser.apply(context).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return currentUser.apply(context).orElseThrow(ApiException::notLoggedIn);
     }
 
     // Counted before the session lookup and the input checks, so a flood of junk is limited too.
@@ -84,7 +82,7 @@ public class LearningProgressController {
     /** PUT /api/me/learning-progress/{youtubeId}: sets planned, in_progress or completed. 204. */
     private void handleStatus(Context context) {
         User user = requireWriter(context);
-        String youtubeId = validateVideoId(context.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(context.pathParam("youtubeId"));
         String status = readStatus(RequestBodies.parse(context, JsonNode.class));
         service.setStatus(user.id(), youtubeId, status);
         context.status(204);
@@ -93,7 +91,7 @@ public class LearningProgressController {
     /** POST /api/me/learning-progress/{youtubeId}/review: marks a completed video reviewed now. 204. */
     private void handleReview(Context context) {
         User user = requireWriter(context);
-        String youtubeId = validateVideoId(context.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(context.pathParam("youtubeId"));
         // The time comes from the server and the user from the session. A body is refused rather
         // than ignored, so no client can think it set either one.
         if (!context.body().isBlank()) {
@@ -110,13 +108,5 @@ public class LearningProgressController {
             throw ApiException.badRequest("Send only a status as text.");
         }
         return LearningProgressService.validateStatus(body.get("status").textValue());
-    }
-
-    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400 before any query runs. */
-    static String validateVideoId(String youtubeId) {
-        if (youtubeId == null || !VIDEO_ID.matcher(youtubeId).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
-        }
-        return youtubeId;
     }
 }

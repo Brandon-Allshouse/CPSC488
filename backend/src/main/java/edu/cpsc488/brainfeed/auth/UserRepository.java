@@ -177,57 +177,78 @@ public class UserRepository {
      */
     Deleted delete(long userId) {
         return Database.inTransaction(dataSource, conn -> {
-            Boolean admin = null;
-            try (PreparedStatement ps = conn.prepareStatement("SELECT is_admin FROM users WHERE id = ?")) {
-                ps.setLong(1, userId);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        admin = rs.getBoolean(1);
-                    }
-                }
-            }
-            if (admin == null) {
+            Optional<Boolean> admin = isAdmin(conn, userId);
+            if (admin.isEmpty()) {
                 return Deleted.NOT_FOUND;
             }
-            if (admin) {
-                try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
-                    lock.setLong(1, LAST_ADMIN_LOCK);
-                    lock.execute();
+            if (admin.get()) {
+                if (!anotherAdminExists(conn, userId)) {
+                    return Deleted.LAST_ADMIN;
                 }
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT count(*) FROM users WHERE is_admin AND id <> ?")) {
-                    ps.setLong(1, userId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        rs.next();
-                        if (rs.getLong(1) == 0) {
-                            return Deleted.LAST_ADMIN;
-                        }
-                    }
-                }
-                // admin_deleted keeps their topic removals from looking like the AI review's
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE admin_actions SET ip = NULL, admin_deleted = true WHERE admin_id = ?")) {
-                    ps.setLong(1, userId);
-                    ps.executeUpdate();
-                }
+                forgetAdminActionIps(conn, userId);
             }
-            // AdminRepository.logUserAction writes the target as "username (#id)". right() rather
-            // than LIKE, since "_" in a username would be a wildcard.
-            try (PreparedStatement ps = conn.prepareStatement("""
-                    UPDATE admin_actions SET target = 'deleted account'
-                    WHERE action IN ('ban_user', 'unban_user') AND right(target, length(?)) = ?
-                    """)) {
-                String suffix = " (#" + userId + ")";
-                ps.setString(1, suffix);
-                ps.setString(2, suffix);
-                ps.executeUpdate();
-            }
-            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM users WHERE id = ?")) {
-                ps.setLong(1, userId);
-                ps.executeUpdate();
-            }
+            unnameBanEntries(conn, userId);
+            update(conn, "DELETE FROM users WHERE id = ?", userId);
             return Deleted.DELETED;
         });
+    }
+
+    /** Whether the user is an admin, or empty if there's no such user. */
+    private static Optional<Boolean> isAdmin(Connection conn, long userId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT is_admin FROM users WHERE id = ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(rs.getBoolean(1)) : Optional.empty();
+            }
+        }
+    }
+
+    /**
+     * Whether some admin other than {@code userId} is left. Takes {@link #LAST_ADMIN_LOCK} first,
+     * so two admins deleting themselves at once count one after the other.
+     */
+    private static boolean anotherAdminExists(Connection conn, long userId) throws SQLException {
+        try (PreparedStatement lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
+            lock.setLong(1, LAST_ADMIN_LOCK);
+            lock.execute();
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT count(*) FROM users WHERE is_admin AND id <> ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1) > 0;
+            }
+        }
+    }
+
+    /** A deleted admin's own actions keep their entries but lose the IP. */
+    private static void forgetAdminActionIps(Connection conn, long userId) throws SQLException {
+        // admin_deleted keeps their topic removals from looking like the AI review's
+        update(conn, "UPDATE admin_actions SET ip = NULL, admin_deleted = true WHERE admin_id = ?", userId);
+    }
+
+    /** Bans and unbans of this user stop naming them. */
+    private static void unnameBanEntries(Connection conn, long userId) throws SQLException {
+        // AdminRepository.logUserAction writes the target as "username (#id)". right() rather
+        // than LIKE, since "_" in a username would be a wildcard.
+        try (PreparedStatement ps = conn.prepareStatement("""
+                UPDATE admin_actions SET target = 'deleted account'
+                WHERE action IN ('ban_user', 'unban_user') AND right(target, length(?)) = ?
+                """)) {
+            String suffix = " (#" + userId + ")";
+            ps.setString(1, suffix);
+            ps.setString(2, suffix);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Runs an UPDATE or DELETE whose only parameter is the user id. */
+    private static void update(Connection conn, String sql, long userId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, userId);
+            ps.executeUpdate();
+        }
     }
 
     /** Fills in a statement's {@code ?} placeholders. Like a lambda, but allowed to throw SQLException. */

@@ -10,6 +10,9 @@ package edu.cpsc488.brainfeed;
  */
 public class ApiException extends RuntimeException {
 
+    /** The 401 message for a route that needs a session. The pages show it as-is. */
+    public static final String NOT_LOGGED_IN = "Not logged in.";
+
     private final int status;
 
     /** For statuses without a helper below, like 503 when the server is busy. */
@@ -31,6 +34,11 @@ public class ApiException extends RuntimeException {
     /** 401: not logged in. */
     public static ApiException unauthorized(String message) {
         return new ApiException(401, message);
+    }
+
+    /** 401 with the usual "Not logged in." message. */
+    public static ApiException notLoggedIn() {
+        return unauthorized(NOT_LOGGED_IN);
     }
 
     /** 403: logged in, but not allowed to do this. */

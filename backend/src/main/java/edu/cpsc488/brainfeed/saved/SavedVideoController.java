@@ -11,16 +11,12 @@ import io.javalin.http.Context;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 
 /**
  * Endpoints for a logged-in user's saved videos (the Study notebook). The user always comes from the
  * session cookie, never from the request, so nobody can read or change another user's list.
  */
 public class SavedVideoController {
-
-    private static final Pattern YOUTUBE_ID =
-            Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
     private final SavedVideoRepository savedVideos;
     private final Function<Context, Optional<User>> currentUser;
@@ -63,12 +59,12 @@ public class SavedVideoController {
     /** POST /api/me/saved-videos/{youtubeId}: saves it (again is fine). 404 for an unknown video. */
     private void handleSave(Context ctx) {
         User user = requireWriter(ctx);
-        String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
 
         boolean found = savedVideos.save(user.id(), youtubeId);
 
         if (!found) {
-            throw new ApiException(404, "Video not found.");
+            throw ApiException.notFound(FeedController.VIDEO_NOT_FOUND);
         }
 
         ctx.status(204);
@@ -77,7 +73,7 @@ public class SavedVideoController {
     /** DELETE /api/me/saved-videos/{youtubeId}: removes it, even if it wasn't saved. 204. */
     private void handleRemove(Context ctx) {
         User user = requireWriter(ctx);
-        String youtubeId = validateYoutubeId(ctx.pathParam("youtubeId"));
+        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
 
         savedVideos.remove(user.id(), youtubeId);
 
@@ -87,8 +83,7 @@ public class SavedVideoController {
     /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
         return currentUser.apply(ctx)
-                .orElseThrow(() ->
-                        ApiException.unauthorized("Not logged in."));
+                .orElseThrow(ApiException::notLoggedIn);
     }
 
     // Counted before the session lookup and the input checks, so a flood of junk is limited too.
@@ -97,14 +92,5 @@ public class SavedVideoController {
         User user = requireUser(ctx);
         writeLimit.checkUser(ctx, ipKey, user.id());
         return user;
-    }
-
-    /** YouTube ids are 11 letters, digits, - or _. Anything else is a 400 before any query runs. */
-    static String validateYoutubeId(String youtubeId) {
-        if (youtubeId == null || !YOUTUBE_ID.matcher(youtubeId).matches()) {
-            throw ApiException.badRequest("Invalid video id.");
-        }
-
-        return youtubeId;
     }
 }

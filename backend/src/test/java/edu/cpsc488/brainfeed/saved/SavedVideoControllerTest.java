@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.auth.User;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import edu.cpsc488.brainfeed.feed.Video;
 import io.javalin.Javalin;
 import io.javalin.json.JavalinJackson;
@@ -64,13 +65,13 @@ class SavedVideoControllerTest {
 
     @Test
     void acceptsValidYoutubeId() {
-        assertEquals(VIDEO, SavedVideoController.validateYoutubeId(VIDEO));
+        assertEquals(VIDEO, FeedController.checkYoutubeId(VIDEO));
     }
 
     @Test
     void rejectsInvalidAndSqlInjectionStyleIds() {
         for (String id : new String[] {"not-valid", "' OR 1=1 --", "", null}) {
-            ApiException e = assertThrows(ApiException.class, () -> SavedVideoController.validateYoutubeId(id));
+            ApiException e = assertThrows(ApiException.class, () -> FeedController.checkYoutubeId(id));
             assertEquals(400, e.status());
         }
     }

@@ -81,6 +81,20 @@ class LatexCleanupTest {
     }
 
     @Test
+    void anUnreadableRowIsSkippedAndTheRestAreStillChecked() {
+        // a question with no options, and one that isn't an object at all
+        TestDatabase.exec("""
+                INSERT INTO video_study (youtube_id, summary, questions, model)
+                VALUES ('video000001', 'Odd row.', '[{"question": "No options?"}]', 'gemma4:e4b'),
+                       ('video000002', 'Odd row.', '[1]', 'gemma4:e4b')""");
+        save("video000003", "About $\\frac{1}{2}$.", "Half of 1?", PLAIN, "One half.");
+
+        assertEquals(1, cleanup.removeOld());
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM video_study"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM video_study WHERE youtube_id = 'video000003'"));
+    }
+
+    @Test
     void nothingSavedIsNothingToDo() {
         assertEquals(0, cleanup.removeOld());
     }

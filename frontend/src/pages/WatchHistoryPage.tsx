@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, CircleAlert, History, Loader2, Play, Star, Trash2, Users, X } from 'lucide-react';
-import { countWatchedToday, formatCapped, groupByDay, topCreators } from '@/lib/activity';
+import { countWatchedToday, formatCapped, groupByDay, HISTORY_LIMIT, topCreators } from '@/lib/activity';
 import StatTile from '@/components/StatTile';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import { clearWatchHistory, fetchWatchHistory, removeFromWatchHistory, type WatchedVideo } from '../api/history';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-
-// Same server as VideoCard; it's the only image domain the CSP allows.
-const THUMBNAIL_URL = 'https://i.ytimg.com/vi/';
+import { thumbnailUrl } from '@/lib/youtube';
 
 interface Props extends PageNavigation {
   /** Goes back to the feed and shows this video there. */
@@ -51,7 +49,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
 
   // A 401 means the session is gone, so back to login; anything else is shown above the list.
   function handleError(err: unknown, fallback: string) {
-    if (err instanceof ApiError && err.status === 401) {
+    if (isSessionExpired(err)) {
       onLogout();
     } else {
       setError(err instanceof Error ? err.message : fallback);
@@ -200,7 +198,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
     return (
       <li key={video.youtubeId} className="flex items-center gap-4 px-4 py-3 transition-colors duration-150 hover:bg-muted/40">
         <img
-          src={`${THUMBNAIL_URL}${encodeURIComponent(video.youtubeId)}/mqdefault.jpg`}
+          src={thumbnailUrl(video.youtubeId, 'mq')}
           alt=""
           loading="lazy"
           className="aspect-video w-28 shrink-0 rounded-md border object-cover sm:w-36"
@@ -238,7 +236,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
   const stats =
     user && !loading && videos.length > 0 ? (
       <section aria-label="Watch history summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile icon={<Play />} label="Videos watched" value={formatCapped(videos.length, limit ?? 25)} hint="kept in your history" />
+        <StatTile icon={<Play />} label="Videos watched" value={formatCapped(videos.length, limit ?? HISTORY_LIMIT)} hint="kept in your history" />
         <StatTile icon={<CalendarDays />} label="Watched today" value={String(countWatchedToday(videos))} />
         <StatTile icon={<Users />} label="Channels" value={String(new Set(videos.map((video) => video.creator)).size)} hint="different creators" />
         {/* Channel names come from YouTube: StatTile renders them as plain text. */}
@@ -256,7 +254,7 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
       {...navigation}
       name="history"
       title="Watch history"
-      description={`The last ${limit ?? 25} videos you pressed play on. Only you can see this.`}
+      description={`The last ${limit ?? HISTORY_LIMIT} videos you pressed play on. Only you can see this.`}
       actions={clearActions}
     >
       {error && (

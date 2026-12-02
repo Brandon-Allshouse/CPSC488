@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.learning;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.feed.FeedController;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -37,10 +38,10 @@ class LearningProgressValidationTest {
 
     @Test void videoIdsCannotInjectSqlOrPaths() {
         for (String id : List.of("bad", "video00000001", "video00000/", "video00000'", "video00000\n", "<script>bad")) {
-            assertEquals(400, assertThrows(ApiException.class, () -> LearningProgressController.validateVideoId(id)).status(), id);
+            assertEquals(400, assertThrows(ApiException.class, () -> FeedController.checkYoutubeId(id)).status(), id);
         }
-        assertThrows(ApiException.class, () -> LearningProgressController.validateVideoId(null));
-        assertEquals("video000001", LearningProgressController.validateVideoId("video000001"));
-        assertEquals("aB_0-123456", LearningProgressController.validateVideoId("aB_0-123456"));
+        assertThrows(ApiException.class, () -> FeedController.checkYoutubeId(null));
+        assertEquals("video000001", FeedController.checkYoutubeId("video000001"));
+        assertEquals("aB_0-123456", FeedController.checkYoutubeId("aB_0-123456"));
     }
 }

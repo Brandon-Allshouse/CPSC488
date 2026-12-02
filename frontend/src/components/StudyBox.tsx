@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Flame, Loader2, RotateCcw, Sparkles, Trophy, XCircle } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { messageFromServer } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type StudyQuestion, type VideoStudy } from '../api/study';
 import { cn } from '@/lib/utils';
 import ReportQuiz from './ReportQuiz';
@@ -50,9 +50,14 @@ interface Props {
 export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboard }: Props) {
   const [state, setState] = useState<State>({ kind: 'idle' });
   const run = useRef(0);
+  const pollTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Stop checking when the card goes away.
-  useEffect(() => () => void (run.current += 1), []);
+  // Stop checking when the card goes away, including a wait that's already counting down, so a
+  // long feed doesn't keep a timer alive for every card scrolled past.
+  useEffect(() => () => {
+    run.current += 1;
+    clearTimeout(pollTimer.current);
+  }, []);
 
   // Asks for the summary and keeps asking while it's still being written: every 2 s, then every 5 s
   // once it's slow, until it's ready, fails or STUDY_GIVE_UP_MS passes. Each call gets a run id;
@@ -67,7 +72,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
         study = await fetchVideoStudy(youtubeId);
       } catch (err) {
         // A 429 is a "wait a minute", not a connection problem, so show what the backend said.
-        if (id === run.current) setState({ kind: 'error', message: err instanceof ApiError && err.status !== 0 ? err.message : undefined });
+        if (id === run.current) setState({ kind: 'error', message: messageFromServer(err) });
         return;
       }
       if (id !== run.current) return;
@@ -84,7 +89,9 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
         return;
       }
       const wait = Date.now() - started < STUDY_SLOW_AFTER_MS ? STUDY_POLL_MS : STUDY_SLOW_POLL_MS;
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await new Promise((resolve) => {
+        pollTimer.current = setTimeout(resolve, wait);
+      });
     }
   }
 
@@ -189,7 +196,7 @@ function Quiz({
       update(qi, { kind: 'done', choice, result: await answerVideoQuestion(youtubeId, qi, choice) });
     } catch (err) {
       // Backend messages (like the rate limit) are written for users; anything else gets ours.
-      const message = err instanceof ApiError && err.status !== 0 ? err.message : "Couldn't check your answer. Try again.";
+      const message = messageFromServer(err) ?? "Couldn't check your answer. Try again.";
       update(qi, { kind: 'open', error: message });
     }
   }

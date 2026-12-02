@@ -152,6 +152,16 @@ describe('TwoStepCard', () => {
     expect(disableMfa).not.toHaveBeenCalled();
   });
 
+  it.each(['12.456', '-123456', '1234567', 'not-a-code'])('refuses %j to turn it off, without sending it', async (typed) => {
+    await renderWith(true);
+    click('Turn off');
+    type('Current password', PASSWORD);
+    type('Code from your app, or a recovery code', typed);
+    click('Turn off');
+    expect(screen.getByRole('alert').textContent).toContain('6-digit code from your app');
+    expect(disableMfa).not.toHaveBeenCalled();
+  });
+
   it('keeps it on and says why when the code is wrong', async () => {
     vi.mocked(disableMfa).mockRejectedValue(new ApiError(403, "That code isn't right."));
     await renderWith(true);

@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -157,6 +158,8 @@ public class StudyGenerator {
     // Guarded by queued. Only the ones still waiting, best first.
     private final PriorityQueue<Job> waiting = new PriorityQueue<>(Job.ORDER);
     private final AtomicLong nextSeq = new AtomicLong();
+    // Videos the model failed on, until when they're left alone. Expired entries are dropped each
+    // time one is added (see giveUp), so it never holds more than a day or so of failures.
     private final Map<String, Instant> failedUntil = new ConcurrentHashMap<>();
     // Guarded by itself. When each video the model failed on twice was given up, oldest first. A
     // failure costs as much model time as a success but saves no row, so without this it wouldn't
@@ -471,32 +474,56 @@ public class StudyGenerator {
             String prompt = transcript.isPresent()
                     ? StudyPrompt.withTranscript(video, transcript.get())
                     : StudyPrompt.userMessage(video, descriptions.describe(youtubeId).orElse(""));
-            // Up to ATTEMPTS tries. StudyParser refuses a broken reply, a bad summary, or one where no
-            // question passed its checks (a wrong answer key, say).
-            for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
-                Optional<StudyMaterial> material = StudyParser.parse(
-                        llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
-                if (material.isPresent()) {
-                    repository.save(youtubeId, StudyParser.shuffled(material.get().withSource(source), random),
-                            llm.model());
-                    log.info("Wrote study material for video {} in {} ms ({}, attempt {}, from the {})", youtubeId,
-                            (System.nanoTime() - start) / 1_000_000, job.prefetch() ? "prefetch" : "requested", attempt,
-                            source.value());
-                    return;
-                }
+            Optional<Integer> attempt = askAndSave(youtubeId, prompt, source);
+            if (attempt.isPresent()) {
+                log.info("Wrote study material for video {} in {} ms ({}, attempt {}, from the {})", youtubeId,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), job.prefetch() ? "prefetch" : "requested",
+                        attempt.get(), source.value());
+            } else {
+                giveUp(youtubeId);
             }
-            // Every try failed. Leave the video alone for a while, and count the model time spent toward
-            // DAILY_LIMIT, since no saved row will.
-            failedUntil.put(youtubeId, clock.instant().plus(RETRY_FAILED_AFTER));
-            synchronized (failures) {
-                failures.addLast(clock.instant());
-            }
-            log.warn("The model didn't write usable study material for video {}", youtubeId);
         } catch (IOException e) {
             pausedUntil = clock.instant().plus(PAUSE_AFTER_ERROR);
             log.warn("Study material paused: {}", e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /**
+     * Asks the model up to ATTEMPTS times and saves the first usable reply. StudyParser refuses a
+     * broken reply, a bad summary, or one where no question passed its checks (a wrong answer
+     * key, say). Returns which attempt worked, or empty if none did.
+     */
+    private Optional<Integer> askAndSave(String youtubeId, String prompt, StudyMaterial.Source source)
+            throws IOException, InterruptedException {
+        for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
+            Optional<StudyMaterial> material = StudyParser.parse(
+                    llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
+            if (material.isPresent()) {
+                repository.save(youtubeId, StudyParser.shuffled(material.get().withSource(source), random), llm.model());
+                return Optional.of(attempt);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Every try failed. Leaves the video alone for RETRY_FAILED_AFTER, and counts the model time
+     * spent toward DAILY_LIMIT, since no saved row will.
+     */
+    private void giveUp(String youtubeId) {
+        Instant now = clock.instant();
+        failedUntil.values().removeIf(until -> !now.isBefore(until));
+        failedUntil.put(youtubeId, now.plus(RETRY_FAILED_AFTER));
+        synchronized (failures) {
+            failures.addLast(now);
+        }
+        log.warn("The model didn't write usable study material for video {}", youtubeId);
+    }
+
+    /** How many videos the model failed on are still being left alone. For tests. */
+    int failedCount() {
+        return failedUntil.size();
     }
 }

@@ -2,6 +2,10 @@
 // Everything here is computed in the browser; there's no stats endpoint yet, so these only cover
 // what the backend keeps (the newest 25 watched videos, see WatchHistoryController.LIMIT).
 
+// How many videos the watch history keeps (WatchHistoryController.LIMIT). The backend sends the
+// real number with the history; this is only used until that answer arrives.
+export const HISTORY_LIMIT = 25;
+
 interface Watched {
   watchedAt: string;
 }

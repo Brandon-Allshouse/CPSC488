@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Loader2 } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired, messageFromServer } from '../api/client';
 import { fetchLeaderboardVisibility, setLeaderboardVisibility } from '../api/leaderboard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -38,11 +38,11 @@ export default function LeaderboardVisibilityCard({ onLogout }: Props) {
   // A 401 means the session ended, so go to the login page; otherwise show the error.
   // Offline errors get our fallback, since "Couldn't reach BrainFeed" alone doesn't say what failed.
   function fail(err: unknown, fallback: string) {
-    if (err instanceof ApiError && err.status === 401) {
+    if (isSessionExpired(err)) {
       onLogout();
       return;
     }
-    setError(err instanceof ApiError && err.status !== 0 ? err.message : fallback);
+    setError(messageFromServer(err) ?? fallback);
   }
 
   // Saves the new value right away and shows what the server saved, not what was clicked.

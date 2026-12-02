@@ -75,7 +75,7 @@ public class LeaderboardController {
 
     /** The logged-in user, or a 401. */
     private User requireUser(Context ctx) {
-        return auth.currentUser(ctx).orElseThrow(() -> ApiException.unauthorized("Not logged in."));
+        return auth.currentUser(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
     /** GET /api/me/leaderboard-visibility: {showOnLeaderboard} for the signed-in user. */
@@ -95,7 +95,7 @@ public class LeaderboardController {
             throw ApiException.badRequest("showOnLeaderboard must be true or false.");
         }
         if (!repository.setShownOnLeaderboard(user.id(), show.booleanValue())) {
-            throw ApiException.unauthorized("Not logged in.");
+            throw ApiException.notLoggedIn();
         }
         SecurityLog.success("leaderboard_visibility", ctx, user.id(), "show=" + show.booleanValue());
         ctx.json(Map.of("showOnLeaderboard", show.booleanValue()));
@@ -105,7 +105,7 @@ public class LeaderboardController {
     private void handleGet(Context ctx) {
         if (!perIp.tryRecord("ip:" + ClientIp.limitKey(ctx.ip()))) {
             SecurityLog.failure("leaderboard_rate_limited", ctx, null, "too many leaderboard requests");
-            throw ApiException.tooManyRequests("Too many requests. Wait a minute and try again.");
+            throw ApiException.tooManyRequests(FeedController.SLOW_DOWN);
         }
 
         Instant now = clock.instant();

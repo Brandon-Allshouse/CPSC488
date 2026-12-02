@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, CircleAlert, Clock, Download, Loader2, Search } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { isSessionExpired } from '../api/client';
 import type { SavedVideo } from '../api/feed';
 import { downloadLearningProgress, fetchLearningProgress, markLearningReviewed, setLearningStatus, type LearningSnapshot, type LearningStatus } from '../api/learningProgress';
 import StatTile from './StatTile';
@@ -53,7 +53,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
       .then((data) => { if (!cancelled) setSnapshot(data); })
       .catch((failure: unknown) => {
         if (cancelled) return;
-        if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+        if (isSessionExpired(failure)) onSessionExpired();
         else setError(failure instanceof Error ? failure.message : 'Could not load learning progress.');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -82,7 +82,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
       }
     } catch (failure) {
       if (!mounted.current) return;
-      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+      if (isSessionExpired(failure)) onSessionExpired();
       else setError(persisted ? 'Your change was saved, but progress could not be refreshed. Use Retry progress.'
         : failure instanceof Error ? failure.message : 'Could not update progress. Try again.');
     } finally {
@@ -103,7 +103,7 @@ export default function LearningProgressPanel({ onOpenVideo, onSessionExpired }:
       if (mounted.current) setMessage('Learning plan download started.');
     } catch (failure) {
       if (!mounted.current) return;
-      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+      if (isSessionExpired(failure)) onSessionExpired();
       else setError(failure instanceof Error ? failure.message : 'Could not download learning progress.');
     } finally {
       exportPending.current = false;

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// The blocked-words check on typed topics, including spelling tricks meant to get around it.
 class TopicDenylistTest {
 
     @Test

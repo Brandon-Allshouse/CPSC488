@@ -34,6 +34,10 @@ final class StudyPrompt {
     // Our replies were 180-340 tokens in testing, so this is 3x the longest. A model stuck
     // repeating itself gives up after ~40 seconds instead of ~80 at the general 2,048 cap.
     static final int MAX_REPLY_TOKENS = 1024;
+    // The same caps the videos table puts on these (see YouTubeClient), and a topic name is short.
+    static final int MAX_TITLE = 300;
+    static final int MAX_CHANNEL = 200;
+    static final int MAX_TOPIC = 100;
 
     // Kept short on purpose: Ollama reads the whole prompt again for every video, at about 150 tokens
     // a second on a CPU. gemma4 only reuses its cache when two prompts differ in their last few
@@ -111,9 +115,9 @@ final class StudyPrompt {
     /** The opening tag and the video's title, channel and topic, each cleaned and capped. */
     private static StringBuilder header(StudyRepository.VideoInfo video) {
         StringBuilder text = new StringBuilder("<video>\n");
-        text.append("Title: ").append(untrusted(video.title(), 300)).append('\n');
-        text.append("Channel: ").append(untrusted(video.channel(), 200)).append('\n');
-        text.append("Topic: ").append(untrusted(video.topic(), 100)).append('\n');
+        text.append("Title: ").append(untrusted(video.title(), MAX_TITLE)).append('\n');
+        text.append("Channel: ").append(untrusted(video.channel(), MAX_CHANNEL)).append('\n');
+        text.append("Topic: ").append(untrusted(video.topic(), MAX_TOPIC)).append('\n');
         return text;
     }
 

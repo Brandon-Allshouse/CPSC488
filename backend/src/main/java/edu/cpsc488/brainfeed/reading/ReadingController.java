@@ -1,8 +1,8 @@
 package edu.cpsc488.brainfeed.reading;
 
-import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.feed.NumberInput;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -44,7 +44,7 @@ public class ReadingController {
         routes.get("/api/readings", this::handleReadings);
     }
 
-    /** GET /api/readings: up to 30 stored Quick reads for the topics, shuffled by the seed. */
+    /** GET /api/readings: up to {@link #MAX_READINGS} stored Quick reads for the topics, shuffled by the seed. */
     private void handleReadings(Context ctx) {
         limit.checkIp(ctx);
         ReadingsQuery query = parseQuery(ctx.queryParam("topics"), ctx.queryParam("seed"));
@@ -52,27 +52,12 @@ public class ReadingController {
     }
 
     /**
-     * Same rules as the feed's query: 1 to {@link FeedController#MAX_TOPICS_PER_REQUEST} topic ids
-     * and an optional numeric seed, otherwise a 400. Ids that aren't topics just match nothing.
+     * Same rules as the feed's query (see NumberInput): 1 to
+     * {@link FeedController#MAX_TOPICS_PER_REQUEST} topic ids and an optional whole-number seed,
+     * otherwise a 400 saying what's wrong. Ids that aren't topics just match nothing.
      */
     static ReadingsQuery parseQuery(String topicsParam, String seedParam) {
-        if (topicsParam == null || topicsParam.isBlank()) {
-            throw ApiException.badRequest("Pick at least one topic.");
-        }
-        // split stops one past the limit, so a huge list isn't split all the way just to be refused
-        String[] parts = topicsParam.split(",", FeedController.MAX_TOPICS_PER_REQUEST + 2);
-        if (parts.length > FeedController.MAX_TOPICS_PER_REQUEST) {
-            throw ApiException.badRequest("Too many topics.");
-        }
-        try {
-            Set<Integer> ids = new LinkedHashSet<>();
-            for (String part : parts) {
-                ids.add(Integer.parseInt(part.strip()));
-            }
-            long seed = seedParam == null || seedParam.isBlank() ? 0 : Long.parseLong(seedParam.strip());
-            return new ReadingsQuery(ids, seed);
-        } catch (NumberFormatException e) {
-            throw ApiException.badRequest("Invalid request.");
-        }
+        Set<Integer> ids = new LinkedHashSet<>(NumberInput.topicIds(topicsParam));
+        return new ReadingsQuery(ids, NumberInput.wholeNumber(seedParam, "Seed", 0L));
     }
 }

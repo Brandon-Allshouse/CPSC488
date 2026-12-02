@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleAlert, Layers, Loader2, RotateCcw, XCircle } from 'lucide-react';
-import { ApiError } from '../api/client';
+import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import type { SavedVideo } from '../api/feed';
 import { fetchMissedQuestions, retryMissedQuestion, type MissedQuestion, type MissedQuestions, type RetryResult } from '../api/missedQuestions';
 import StatTile from './StatTile';
@@ -58,7 +58,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
       })
       .catch((failure: unknown) => {
         if (cancelled) return;
-        if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+        if (isSessionExpired(failure)) onSessionExpired();
         else setError(failure instanceof Error ? failure.message : 'Could not load your missed questions.');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -110,7 +110,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
       setAttempts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => keys.has(key))));
     } catch (failure) {
       if (!mounted.current) return;
-      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
+      if (isSessionExpired(failure)) onSessionExpired();
       else setError(failure instanceof Error ? failure.message : 'Could not load your missed questions.');
     }
   }
@@ -128,8 +128,8 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
       if (mounted.current) setAttempts((current) => ({ ...current, [key]: { choice, result } }));
     } catch (failure) {
       if (!mounted.current) return;
-      if (failure instanceof ApiError && failure.status === 401) onSessionExpired();
-      else if (failure instanceof ApiError && failure.status === 404) {
+      if (isSessionExpired(failure)) onSessionExpired();
+      else if (failure instanceof ApiError && failure.status === HttpStatus.NotFound) {
         // Usually cleared in another tab. Drop it now and reload so the rest of the list is current too.
         remove(key);
         setMessage('That question was already cleared. Your list is up to date.');
