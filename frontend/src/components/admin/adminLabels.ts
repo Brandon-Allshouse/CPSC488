@@ -1,5 +1,5 @@
 // Words the admin page shows for the backend's action and event names, and its date format.
-import type { AdminAction, ReportedQuiz } from '../../api/admin';
+import type { AdminAction, AiTopic, ReportedQuiz } from '../../api/admin';
 
 export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   ban_user: 'Banned user',
@@ -7,6 +7,7 @@ export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   ban_video: 'Banned video',
   unban_video: 'Unbanned video',
   remove_topic: 'Removed topic',
+  approve_topic: 'Approved topic',
   rewrite_quiz: 'Rewrote quiz',
   dismiss_quiz_reports: 'Dismissed reports',
   refresh_reading: 'Refreshed Quick read',
@@ -14,8 +15,22 @@ export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   unhide_reading: 'Unhid Quick read',
 };
 
+// Who can see a typed topic (the AI-added topics table's "Seen by" column).
+export const TOPIC_STATUS_LABELS: Record<AiTopic['status'], string> = {
+  listed: 'Everyone',
+  waiting: 'Followers only: AI check not done yet',
+  held: 'Followers only: held for you',
+};
+
 // Actions that undo or keep things rather than take them away get the quieter badge.
-export const MILD_ACTIONS: AdminAction['action'][] = ['unban_user', 'unban_video', 'dismiss_quiz_reports', 'refresh_reading', 'unhide_reading'];
+export const MILD_ACTIONS: AdminAction['action'][] = [
+  'unban_user',
+  'unban_video',
+  'approve_topic',
+  'dismiss_quiz_reports',
+  'refresh_reading',
+  'unhide_reading',
+];
 
 export const REPORT_REASON_LABELS: [keyof ReportedQuiz['reasons'], string][] = [
   ['wrongAnswer', 'Wrong answer'],
@@ -37,6 +52,7 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   admin_ban_video: 'Ban video',
   admin_unban_video: 'Unban video',
   admin_remove_topic: 'Remove topic',
+  admin_approve_topic: 'Approve topic',
   admin_rewrite_quiz: 'Rewrite quiz',
   admin_dismiss_quiz_reports: 'Dismiss quiz reports',
   admin_refresh_reading: 'Refresh Quick read',

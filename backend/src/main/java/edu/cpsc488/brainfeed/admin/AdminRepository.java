@@ -7,6 +7,7 @@ import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.db.Database;
 import edu.cpsc488.brainfeed.reading.ReadingRepository;
 import edu.cpsc488.brainfeed.study.StudyMaterial;
+import edu.cpsc488.brainfeed.topics.TopicReviewer;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -220,25 +221,69 @@ public class AdminRepository {
         });
     }
 
-    /** An AI-added topic, for admins to review. addedBy is null if that account was deleted. */
-    public record AiTopic(int id, String name, String subject, String addedBy, OffsetDateTime createdAt, long picks) {
+    /**
+     * An AI-added topic, for admins to review. addedBy is null if that account was deleted. status
+     * is {@link #TOPIC_WAITING}, {@link #TOPIC_HELD} or {@link #TOPIC_LISTED}.
+     */
+    public record AiTopic(int id, String name, String subject, String addedBy, OffsetDateTime createdAt, long picks,
+                          String status) {
     }
 
-    /** AI-added topics, newest first, with who added them and how many people picked them. */
+    /** The AI review hasn't looked at it yet; only its followers see it. */
+    public static final String TOPIC_WAITING = "waiting";
+    /** The review couldn't clear it; only its followers see it until an admin approves or removes it. */
+    public static final String TOPIC_HELD = "held";
+    /** Everyone can see it. */
+    public static final String TOPIC_LISTED = "listed";
+
+    /**
+     * AI-added topics with who added them and how many people picked them. The ones only their
+     * followers can see come first (held, then waiting), since those are the ones that need an
+     * admin, then the rest newest first.
+     */
     public List<AiTopic> aiTopics(int limit) {
         String sql = """
                 SELECT t.id, t.name, p.name AS subject, u.username AS added_by, t.created_at,
-                       (SELECT count(*) FROM user_interests ui WHERE ui.topic_id = t.id) AS picks
+                       (SELECT count(*) FROM user_interests ui WHERE ui.topic_id = t.id) AS picks,
+                       CASE WHEN t.listed THEN ? WHEN t.held_for_admin THEN ? ELSE ? END AS status
                 FROM topics t
                 LEFT JOIN topics p ON p.id = t.parent_id
                 LEFT JOIN users u ON u.id = t.created_by
                 WHERE t.source = 'ai'
-                ORDER BY t.created_at DESC, t.id DESC
+                ORDER BY t.listed, t.held_for_admin DESC, t.created_at DESC, t.id DESC
                 LIMIT ?
                 """;
-        return query(sql, ps -> ps.setInt(1, limit), rs -> new AiTopic(rs.getInt("id"), rs.getString("name"),
-                rs.getString("subject"), rs.getString("added_by"), rs.getObject("created_at", OffsetDateTime.class),
-                rs.getLong("picks")));
+        return query(sql, ps -> {
+            ps.setString(1, TOPIC_LISTED);
+            ps.setString(2, TOPIC_HELD);
+            ps.setString(3, TOPIC_WAITING);
+            ps.setInt(4, limit);
+        }, rs -> new AiTopic(rs.getInt("id"), rs.getString("name"), rs.getString("subject"),
+                rs.getString("added_by"), rs.getObject("created_at", OffsetDateTime.class), rs.getLong("picks"),
+                rs.getString("status")));
+    }
+
+    /**
+     * Lets everyone see an AI-added topic that's waiting for its review or held by it. It counts as
+     * reviewed by the current version, so the review doesn't run on it afterwards and overrule the
+     * admin. Returns false if there's no such topic or everyone can already see it.
+     */
+    public boolean approveAiTopic(long adminId, String adminIp, int topicId) {
+        return inTransaction(conn -> {
+            int changed = update(conn, """
+                    UPDATE topics SET held_for_admin = false, reviewed_at = coalesce(reviewed_at, now()),
+                                      review_version = greatest(coalesce(review_version, 1), ?)
+                    WHERE id = ? AND source = 'ai' AND NOT listed
+                    """, ps -> {
+                ps.setInt(1, TopicReviewer.REVIEW_VERSION);
+                ps.setInt(2, topicId);
+            });
+            if (changed == 0) {
+                return false;
+            }
+            logTopicAction(conn, adminId, adminIp, "approve_topic", topicId, null);
+            return true;
+        });
     }
 
     /**

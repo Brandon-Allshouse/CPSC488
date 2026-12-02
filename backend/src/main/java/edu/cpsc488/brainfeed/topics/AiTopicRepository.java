@@ -145,8 +145,9 @@ public class AiTopicRepository {
             if (catalog.size() >= limits.maxTopics()) {
                 return Result.of(Outcome.CATALOG_FULL);
             }
-            Optional<Topic> subject = subjectFor.apply(catalog);
-            if (subject.isEmpty() || !canHoldTopics(subject.get(), byId(catalog))) {
+            List<Topic> listed = listedOnly(catalog);
+            Optional<Topic> subject = subjectFor.apply(listed);
+            if (subject.isEmpty() || !canHoldTopics(subject.get(), byId(listed))) {
                 return Result.of(Outcome.NO_SUBJECT);
             }
             return new Result(Outcome.ADDED, insert(conn, subject.get().id(), name, query, userId), null);
@@ -336,6 +337,8 @@ public class AiTopicRepository {
      *       one of that subject's (Cybersecurity, Security Certifications)</li>
      *   <li>a seeded sub-subject given as the subject: under that sub-subject</li>
      *   <li>any other existing topic (a typed one): stay, since typed topics never hold others</li>
+     *   <li>a topic not everyone can see yet (waiting or held for an admin): stay, so nothing
+     *       visible ends up under it</li>
      *   <li>anything else: a new subject, if the name is short enough to be a broad field</li>
      * </ul>
      */
@@ -353,6 +356,9 @@ public class AiTopicRepository {
             return TopicParser.isNewSubjectName(subject) ? new Target.NewSubject(subject) : new Target.Stay();
         }
         Topic found = existing.get();
+        if (found.waiting()) {
+            return new Target.Stay();
+        }
         if (found.parentId() == null) {
             String subKey = subSubject == null ? null : TopicNames.singularKey(subSubject);
             Optional<Topic> sub = catalog.stream()
@@ -428,7 +434,7 @@ public class AiTopicRepository {
     }
 
     /**
-     * Marks a topic reviewed by this version without changing it, e.g. when the model's reply was
+     * Marks a topic reviewed by this version without changing it, e.g. when a re-review's reply was
      * unusable twice, so it isn't asked about again until the version goes up.
      */
     void markReviewed(int topicId) {
@@ -443,9 +449,32 @@ public class AiTopicRepository {
         }
     }
 
+    /**
+     * Keeps a topic out of the shared catalog until an admin approves or removes it: the review
+     * couldn't clear it (unusable replies on a first review, or a flag on a re-review). Marked
+     * reviewed by this version, so it isn't asked about again. Only touches a topic that's still
+     * waiting for this review, so it never undoes an admin's approval made in the meantime.
+     * Returns false if there was nothing to hold.
+     */
+    boolean hold(int topicId) {
+        String sql = """
+                UPDATE topics SET held_for_admin = true, reviewed_at = now(), review_version = ?
+                WHERE id = ? AND source = 'ai' AND (reviewed_at IS NULL OR coalesce(review_version, 1) < ?)
+                """;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, TopicReviewer.REVIEW_VERSION);
+            ps.setInt(2, topicId);
+            ps.setInt(3, TopicReviewer.REVIEW_VERSION);
+            return ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     /** Every topic, subjects first, read on this connection (so inside the lock when one is held). */
     private static List<Topic> catalog(Connection conn) throws SQLException {
-        String sql = "SELECT id, name, parent_id, source FROM topics ORDER BY parent_id IS NOT NULL, id";
+        String sql = "SELECT id, name, parent_id, source, listed FROM topics ORDER BY parent_id IS NOT NULL, id";
         List<Topic> topics = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
@@ -462,7 +491,7 @@ public class AiTopicRepository {
         String sql = """
                 INSERT INTO topics (parent_id, name, search_query, source, created_by, reviewed_at, review_version)
                 VALUES (?, ?, ?, 'ai', ?, CASE WHEN ? THEN now() END, CASE WHEN ? THEN ? END)
-                RETURNING id, name, parent_id, source
+                RETURNING id, name, parent_id, source, listed
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setObject(1, parentId);
@@ -538,9 +567,18 @@ public class AiTopicRepository {
         return text.length() <= max ? text : text.substring(0, max);
     }
 
-    /** One topics row; ai is true when source is 'ai'. */
+    /** One topics row; ai is true when source is 'ai', waiting when it isn't listed for everyone yet. */
     private static Topic map(ResultSet rs) throws SQLException {
         return new Topic(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
-                "ai".equals(rs.getString("source")));
+                "ai".equals(rs.getString("source")), !rs.getBoolean("listed"));
+    }
+
+    /**
+     * Only the topics everyone can see. New topics are only placed under these, and only these go
+     * into the review prompt, so an unreviewed name never steers another topic's review or ends
+     * up holding topics other people can see.
+     */
+    static List<Topic> listedOnly(List<Topic> catalog) {
+        return catalog.stream().filter(t -> !t.waiting()).toList();
     }
 }

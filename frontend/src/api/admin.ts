@@ -63,6 +63,7 @@ export interface AdminAction {
     | 'ban_video'
     | 'unban_video'
     | 'remove_topic'
+    | 'approve_topic'
     | 'rewrite_quiz'
     | 'dismiss_quiz_reports'
     | 'refresh_reading'
@@ -88,7 +89,7 @@ export interface SecurityEvent {
 }
 
 // A topic a user added with the AI topic finder. addedBy is null if that account was deleted;
-// picks is how many users have it as an interest. The name came from the LLM: plain text only.
+// picks is how many users have it as an interest. The name was typed by a user: plain text only.
 export interface AiTopic {
   id: number;
   name: string;
@@ -97,6 +98,11 @@ export interface AiTopic {
   addedBy: string | null;
   createdAt: string;
   picks: number;
+  /**
+   * listed: everyone sees it. waiting: the AI review hasn't run yet. held: the review couldn't
+   * clear it. Only its followers see a waiting or held topic until an admin approves it.
+   */
+  status: 'listed' | 'waiting' | 'held';
 }
 
 /** The counts for the Overview tiles: users, banned users, admins, videos and banned videos. */
@@ -177,6 +183,11 @@ export function downloadAuditLog(): Promise<void> {
 export async function fetchAiTopics(): Promise<AiTopic[]> {
   const { topics } = await request<{ topics: AiTopic[] }>('/api/admin/topics');
   return topics;
+}
+
+/** Lets everyone see a typed topic that's waiting for the AI review or that the review held back. */
+export async function approveAiTopic(topicId: number): Promise<void> {
+  await request<void>(`/api/admin/topics/${topicId}/approve`, { method: 'POST' });
 }
 
 /** Removes an AI-added topic (and its topics, if it's a subject) and blocks the name. */

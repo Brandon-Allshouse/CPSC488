@@ -110,7 +110,9 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
         // new to this page: the page puts it in its subject and picks it
         onAdded(result.topic);
         setFeedback({
-          message: `Added ${result.topic.name} to your topics${where(result.topic)}.${result.created ? ' Finding its videos now.' : ''}`,
+          message: `Added ${result.topic.name} to your topics${where(result.topic)}.${result.created ? ' Finding its videos now.' : ''}${
+            result.topic.waiting ? ' Only you can see it until our AI check is done.' : ''
+          }`,
         });
         clear();
       } else {

@@ -48,12 +48,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   try, grouped by topic. Retry any of them (retries don't change your points); get one right and
   it's cleared from the list
 - Add any topic: type one to three words ("black holes", "guitar") and press Enter. You get the
-  topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards
-  (signed-in users; guests can pick topics we already have)
+  topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards,
+  and only you see yours until it has (signed-in users; guests can pick topics we already have)
 - Learning progress: mark each Study notebook video planned, in progress or completed, see your
   totals, get completed videos back for review after 7 days, and download the plan as a CSV
   (Your videos → Learning progress)
-- Admin page: ban users, blacklist videos, remove topics users added, rewrite or dismiss reported
+- Admin page: ban users, blacklist videos, approve or remove topics users added, rewrite or dismiss reported
   quizzes, refresh or hide a topic's Quick read, see a log of every admin action, and read the
   security log (logins, failed logins, blocked requests)
 - Account page (Profile menu → Account): see your sign-in details, choose whether you show on the

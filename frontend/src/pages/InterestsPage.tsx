@@ -268,6 +268,11 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
                             <span className="sr-only">, added by a user</span>
                           </>
                         )}
+                        {topic.waiting && (
+                          <span className="text-xs text-muted-foreground">
+                            <span className="sr-only">, </span>only you until checked
+                          </span>
+                        )}
                       </button>
                     );
                   })}

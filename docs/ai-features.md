@@ -261,9 +261,15 @@ Adding a topic never waits on the LLM:
    `banned_topic_names`, and the removal is logged in `admin_actions` with no admin, plus a
    `topic_flagged` line in the security log.
 
-If the reply isn't usable twice in a row, the topic stays where it is and is marked reviewed. If
-Ollama is down, it stays unreviewed and the backend queues it again at the next startup (up to 200
-at a time). Users' topics have a small sparkle next to their name; admins can remove any of them.
+Until the review passes it, a typed topic is only seen by the people who follow it: the person who
+added it and anyone who types the same name (`topics.listed`, SECURITY.md gap 17). Its name stays
+out of `/api/topics`, other people's feeds, Quick reads and other topics' review prompts. If the
+reply isn't usable twice in a row, the topic is held for an admin (`held_for_admin`): it's marked
+reviewed so it isn't asked about again, but it stays private until an admin approves or removes it
+on the admin page, instead of going public unchecked. If Ollama is down, it stays unreviewed (and
+private) and the backend queues it again at the next startup (up to 200 at a time); an admin can
+also approve it by hand. Users' topics have a small sparkle next to their name; admins can remove
+any of them.
 
 ### Re-reviews
 
@@ -272,8 +278,9 @@ At startup, after the never-reviewed topics, the backend reviews again, one at a
 topic an older version placed (up to 200 per start, stopping at the first Ollama error). A topic
 typed meanwhile waits for at most one of them. Raise the constant after changing the catalog or the
 prompt so older placements are redone. Re-reviews move topics and improve their search, but don't
-delete on the model's word: a flag is logged as `topic_flagged outcome=kept_for_admin` for an
-admin. They do remove anything the denylist now blocks. Typed subjects that have topics under them
+delete on the model's word: a flagged topic is held for an admin (`topic_flagged
+outcome=held_for_admin`), so its followers keep it but nobody else sees it until an admin approves
+or removes it. A re-review whose replies are unusable leaves the topic as it was. They do remove anything the denylist now blocks. Typed subjects that have topics under them
 are skipped, since they never move.
 
 Measured 2026-11-28 (26 typed topics plus 2 seeded, gemma4:e4b, CPU): 10/26 placed acceptably

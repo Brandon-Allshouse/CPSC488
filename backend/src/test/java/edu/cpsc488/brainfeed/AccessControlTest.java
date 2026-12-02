@@ -106,6 +106,7 @@ class AccessControlTest {
             new String[]{"GET", "/api/admin/actions/export", null},
             new String[]{"GET", "/api/admin/topics", null},
             new String[]{"DELETE", "/api/admin/topics/1", "{\"reason\":\"x\"}"},
+            new String[]{"POST", "/api/admin/topics/1/approve", null},
             new String[]{"GET", "/api/admin/quiz-reports", null},
             new String[]{"POST", "/api/admin/quiz-reports/video000001/rewrite", "{\"reason\":\"x\"}"},
             new String[]{"DELETE", "/api/admin/quiz-reports/video000001", "{\"reason\":\"x\"}"},

@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.admin;
 
 import edu.cpsc488.brainfeed.db.TestDatabase;
+import edu.cpsc488.brainfeed.topics.TopicReviewer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -169,6 +170,67 @@ class AdminRepositoryTest {
         TestDatabase.exec("INSERT INTO topics (parent_id, name, search_query, source, created_by) VALUES (?, 'Baking Bread', 'bread', 'ai', ?)", subject, user);
         assertTrue(admins.removeAiTopic(admin, null, subject, "spam"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'ai'"));
+    }
+
+    // SECURITY.md gap 17: topics the AI review hasn't cleared are only seen by their followers.
+    @Test
+    void topicsNeedingAnAdminComeFirstWithTheirStatus() {
+        int listed = addAiTopic("Comets", "now()", false);
+        int waiting = addAiTopic("Knitting", null, false);
+        int held = addAiTopic("Origami", "now()", true);
+        List<AdminRepository.AiTopic> topics = admins.aiTopics(10);
+        assertEquals(List.of(held, waiting, listed), topics.stream().map(AdminRepository.AiTopic::id).toList());
+        assertEquals(List.of(AdminRepository.TOPIC_HELD, AdminRepository.TOPIC_WAITING, AdminRepository.TOPIC_LISTED),
+                topics.stream().map(AdminRepository.AiTopic::status).toList());
+    }
+
+    @Test
+    void approvingAHeldTopicListsItAndIsLogged() {
+        int held = addAiTopic("Origami", "now() - interval '1 hour'", true);
+        String reviewedAt = TestDatabase.text("SELECT reviewed_at FROM topics WHERE id = ?", held);
+        assertTrue(admins.approveAiTopic(admin, "203.0.113.5", held));
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", held));
+        assertEquals("f", TestDatabase.text("SELECT held_for_admin FROM topics WHERE id = ?", held));
+        // the review's own time stays
+        assertEquals(reviewedAt, TestDatabase.text("SELECT reviewed_at FROM topics WHERE id = ?", held));
+        AdminRepository.AdminAction action = admins.recentActions(10).get(0);
+        assertEquals("approve_topic", action.action());
+        assertEquals("Origami (#" + held + ")", action.target());
+        assertEquals("203.0.113.5", action.ip());
+    }
+
+    @Test
+    void approvingAWaitingTopicStopsTheReviewOverrulingTheAdmin() {
+        int waiting = addAiTopic("Knitting", null, false);
+        assertTrue(admins.approveAiTopic(admin, null, waiting));
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", waiting));
+        // counts as reviewed by this version, so TopicReviewer.pending skips it
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", waiting));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE source = 'ai' AND reviewed_at IS NULL"));
+    }
+
+    @Test
+    void onlyTopicsNotEveryoneSeesCanBeApproved() {
+        int listed = addAiTopic("Comets", "now()", false);
+        assertFalse(admins.approveAiTopic(admin, null, listed));
+        assertFalse(admins.approveAiTopic(admin, null, math));
+        assertFalse(admins.approveAiTopic(admin, null, 99_999));
+        assertTrue(admins.recentActions(10).isEmpty());
+    }
+
+    @Test
+    void approvingTwiceIsLoggedOnce() {
+        int held = addAiTopic("Origami", "now()", true);
+        assertTrue(admins.approveAiTopic(admin, null, held));
+        assertFalse(admins.approveAiTopic(admin, null, held));
+        assertEquals(1, admins.recentActions(10).size());
+    }
+
+    /** A typed topic under Space, reviewed at reviewedAt (SQL, or null for not yet), maybe held. */
+    private int addAiTopic(String name, String reviewedAt, boolean held) {
+        return (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, created_by, "
+                + "reviewed_at, held_for_admin) VALUES (?, ?, 'q', 'ai', ?, " + (reviewedAt == null ? "NULL" : reviewedAt)
+                + ", ?) RETURNING id", TestDatabase.topicId("Space"), name, user, held);
     }
 
     @Test

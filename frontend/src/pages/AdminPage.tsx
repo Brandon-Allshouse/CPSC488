@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  approveAiTopic,
   banUser,
   banVideo,
   dismissQuizReports,
@@ -51,7 +52,7 @@ import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import { fetchMfaStatus } from '../api/mfa';
 import { MAX_ADMIN_REASON, parseYoutubeId } from '../validation';
 import { AdminSection, BanReasonForm, DateAndIp, EmptyRow, SearchForm, TwoStepRequired } from '@/components/admin/AdminParts';
-import { ACTION_LABELS, formatDate, MILD_ACTIONS } from '@/components/admin/adminLabels';
+import { ACTION_LABELS, formatDate, MILD_ACTIONS, TOPIC_STATUS_LABELS } from '@/components/admin/adminLabels';
 import ReportedQuizCard from '@/components/admin/ReportedQuizCard';
 import SecurityLogSection from '@/components/admin/SecurityLogSection';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
@@ -574,7 +575,7 @@ export default function AdminPage(navigation: PageNavigation) {
         id="admin-ai-topics"
         title="AI-added topics"
         icon={<Sparkles />}
-        description="Topics users added with the AI topic finder. Removing one also removes its videos and blocks the name, so it can't be added again."
+        description="Topics users added with the AI topic finder. Only the people who follow a new topic see it until the AI review passes it. Ones the review couldn't clear are held here, first in the list, until you approve or remove them. Removing one also removes its videos and blocks the name, so it can't be added again."
       >
         <Table>
           <TableHeader>
@@ -584,11 +585,12 @@ export default function AdminPage(navigation: PageNavigation) {
               <TableHead scope="col">Added by</TableHead>
               <TableHead scope="col">Date</TableHead>
               <TableHead scope="col">Picked by</TableHead>
+              <TableHead scope="col">Seen by</TableHead>
               <TableHead scope="col" className="text-right">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {aiTopics.length === 0 && <EmptyRow columns={6}>{shown('No AI-added topics yet.')}</EmptyRow>}
+            {aiTopics.length === 0 && <EmptyRow columns={7}>{shown('No AI-added topics yet.')}</EmptyRow>}
             {aiTopics.map((topic) => (
               <TableRow key={topic.id}>
                 <TableCell className="font-medium">{topic.name}</TableCell>
@@ -596,6 +598,7 @@ export default function AdminPage(navigation: PageNavigation) {
                 <TableCell className="text-muted-foreground">{topic.addedBy ?? 'Deleted account'}</TableCell>
                 <TableCell className="text-muted-foreground">{formatDate(topic.createdAt)}</TableCell>
                 <TableCell className="tabular-nums">{topic.picks}</TableCell>
+                <TableCell className="text-muted-foreground">{TOPIC_STATUS_LABELS[topic.status]}</TableCell>
                 <TableCell className="text-right">
                   {pendingBan === `topic:${topic.id}` ? (
                     <BanReasonForm
@@ -607,14 +610,27 @@ export default function AdminPage(navigation: PageNavigation) {
                       }
                     />
                   ) : (
-                    <Button
-                      size="sm"
-                      variant="destructive-outline"
-                      aria-label={`Remove ${topic.name}`}
-                      onClick={() => setPendingBan(`topic:${topic.id}`)}
-                    >
-                      Remove
-                    </Button>
+                    <div className="flex justify-end gap-2">
+                      {topic.status !== 'listed' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Approve ${topic.name}`}
+                          disabled={acting}
+                          onClick={() => runAction(() => approveAiTopic(topic.id), `Approved "${topic.name}".`, async () => {})}
+                        >
+                          Approve
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="destructive-outline"
+                        aria-label={`Remove ${topic.name}`}
+                        onClick={() => setPendingBan(`topic:${topic.id}`)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
                   )}
                 </TableCell>
               </TableRow>

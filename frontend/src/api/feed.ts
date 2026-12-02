@@ -11,6 +11,11 @@ export interface Topic {
   parentId: number | null;
   /** true if a user added it with the topic finder. The name was typed by a user: plain text only. */
   ai?: boolean;
+  /**
+   * true for a typed topic the AI review hasn't passed yet. Only the people who follow it see it
+   * until then (the backend leaves it out for everyone else).
+   */
+  waiting?: boolean;
 }
 
 // Matches Video.java. title and channelTitle come from YouTube: only ever render them as plain

@@ -102,7 +102,7 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   which must match `AdminController.TWO_STEP_REQUIRED`), and the page swaps to the same card if an
   admin request gets that answer later (say, two-step was turned off in another tab). With it on:
   overview numbers, user and video search with bans, banned
-  videos, AI-added topics, reported quizzes, Quick reads, recent admin actions with a CSV download,
+  videos, AI-added topics (who can see each, with Approve for ones the AI review held back), reported quizzes, Quick reads, recent admin actions with a CSV download,
   and the security log. **Reported quizzes** lists videos by report count with the summary, every
   question with its answer marked, the explanation, the reason counts and what reporters typed;
   "Rewrite" (a new quiz is written the next time the video is opened; points stay) and "Dismiss"

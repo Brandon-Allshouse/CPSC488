@@ -88,6 +88,7 @@ public class AdminController {
         routes.get("/api/admin/security-log", this::handleSecurityLog);
         routes.get("/api/admin/topics", this::handleAiTopics);
         routes.delete("/api/admin/topics/{id}", this::handleRemoveTopic);
+        routes.post("/api/admin/topics/{id}/approve", this::handleApproveTopic);
         routes.get("/api/admin/quiz-reports", this::handleQuizReports);
         routes.post("/api/admin/quiz-reports/{youtubeId}/rewrite", this::handleRewriteQuiz);
         routes.delete("/api/admin/quiz-reports/{youtubeId}", this::handleDismissQuizReports);
@@ -220,7 +221,10 @@ public class AdminController {
         ctx.status(204);
     }
 
-    /** GET /api/admin/topics: the newest AI-added topics, with who added them and how many picked them. */
+    /**
+     * GET /api/admin/topics: AI-added topics, the ones waiting for the review or held by it first,
+     * with who added them, how many picked them and whether everyone can see them.
+     */
     private void handleAiTopics(Context ctx) {
         admin(ctx);
         ctx.json(Map.of("topics", admins.aiTopics(LIST_LIMIT)));
@@ -235,6 +239,20 @@ public class AdminController {
             throw ApiException.notFound("No AI-added topic with that id. Seeded topics can't be removed here.");
         }
         SecurityLog.success("admin_remove_topic", ctx, admin.id(), "target=" + topicId);
+        ctx.status(204);
+    }
+
+    /**
+     * POST /api/admin/topics/{id}/approve: lets everyone see a typed topic the AI review held back
+     * (or hasn't reviewed yet, e.g. while Ollama is down). No body.
+     */
+    private void handleApproveTopic(Context ctx) {
+        User admin = admin(ctx);
+        int topicId = parseTopicId(ctx.pathParam("id"));
+        if (!admins.approveAiTopic(admin.id(), ctx.ip(), topicId)) {
+            throw ApiException.notFound("No AI-added topic with that id is waiting for approval.");
+        }
+        SecurityLog.success("admin_approve_topic", ctx, admin.id(), "target=" + topicId);
         ctx.status(204);
     }
 
