@@ -144,9 +144,11 @@ public class FeedController {
 
     // Every handler counts the request first, before the session lookup or any input check, so a
     // flood of junk is limited too.
+    // A signed-in viewer also gets the typed topics they follow that are still waiting for the AI
+    // review; nobody else sees those yet (SECURITY.md gap 17).
     private void handleTopics(Context ctx) {
         readLimit.checkIp(ctx);
-        ctx.json(Map.of("topics", topics.listAll()));
+        ctx.json(Map.of("topics", topics.listAll(viewerId(ctx))));
     }
 
     /** GET /api/me/interests: the topic ids the user picked, empty if none yet. */
@@ -160,7 +162,7 @@ public class FeedController {
     private void handlePutInterests(Context ctx) {
         User user = requireWriter(ctx);
         List<Integer> ids = NumberInput.topicIds(RequestBodies.parse(ctx, InterestsRequest.class).topicIds());
-        Set<Integer> picked = checkTopicIds(ids, knownTopicIds(ids));
+        Set<Integer> picked = checkTopicIds(ids, knownTopicIds(ids, user.id()));
         topics.replaceInterests(user.id(), picked);
         ctx.json(Map.of("topicIds", List.copyOf(picked)));
     }
@@ -204,9 +206,9 @@ public class FeedController {
     private void handleFeed(Context ctx) {
         feedLimit.checkIp(ctx);
         FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"));
-        Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds()));
-        FeedVotes votes = feedVotes(auth.currentUser(ctx).map(User::id).orElse(null),
-                ctx.queryParam("disliked"), ctx.queryParam("liked"));
+        Long viewerId = viewerId(ctx);
+        Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds(), viewerId));
+        FeedVotes votes = feedVotes(viewerId, ctx.queryParam("disliked"), ctx.queryParam("liked"));
 
         // ask for one extra video so we know if there's another page after this one
         List<Video> found = videos.page(topicIds, votes, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
@@ -299,13 +301,20 @@ public class FeedController {
     }
 
     // Only looks up the ids that were sent, not the whole catalog (up to 2,000 topics), since this
-    // runs on every feed page. Anything checkTopicIds refuses anyway skips the query.
-    private Set<Integer> knownTopicIds(List<Integer> ids) {
+    // runs on every feed page. Anything checkTopicIds refuses anyway skips the query. A typed topic
+    // still waiting for its review only counts for someone who follows it, so to anyone else its id
+    // is "Unknown topic." like an id that doesn't exist.
+    private Set<Integer> knownTopicIds(List<Integer> ids, Long viewerId) {
         if (ids == null || ids.isEmpty() || ids.size() > MAX_TOPICS_PER_REQUEST
                 || ids.stream().anyMatch(Objects::isNull)) {
             return Set.of();
         }
-        return topics.existingIds(ids);
+        return topics.existingIds(ids, viewerId);
+    }
+
+    /** The signed-in user's id, or null for a guest. */
+    private Long viewerId(Context ctx) {
+        return auth.currentUser(ctx).map(User::id).orElse(null);
     }
 
     /** The logged-in user, or a 401. */

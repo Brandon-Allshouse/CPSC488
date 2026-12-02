@@ -72,4 +72,19 @@ class TopicTargetTest {
         // a model talked into making a link-looking subject leaves the topic where it is
         assertEquals(new AiTopicRepository.Target.Stay(), target("http://evil.example", null));
     }
+
+    @Test
+    void aTopicNotEveryoneCanSeeNeverHoldsTheTopic() {
+        // a typed subject still waiting for its review (or held for an admin): placing a topic
+        // under it would put a visible topic under a hidden one
+        List<Topic> catalog = new java.util.ArrayList<>(CATALOG);
+        catalog.add(new Topic(60, "Pottery", null, true, true));
+        assertEquals(new AiTopicRepository.Target.Stay(), AiTopicRepository.target(50, "CISSP", "Pottery", null, catalog));
+    }
+
+    @Test
+    void listedOnlyDropsTopicsWaitingForReview() {
+        List<Topic> catalog = List.of(new Topic(1, "Math", null, false), new Topic(60, "Pottery", null, true, true));
+        assertEquals(List.of(new Topic(1, "Math", null, false)), AiTopicRepository.listedOnly(catalog));
+    }
 }

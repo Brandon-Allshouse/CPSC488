@@ -51,6 +51,9 @@ class AiTopicRepositoryTest {
         assertEquals(user, TestDatabase.number("SELECT created_by FROM topics WHERE id = ?", topic.id()));
         assertNull(TestDatabase.text("SELECT reviewed_at FROM topics WHERE id = ?", topic.id()));
         assertEquals("black holes explained", TestDatabase.text("SELECT search_query FROM topics WHERE id = ?", topic.id()));
+        // and only its followers see it until the review passes it (SECURITY.md gap 17)
+        assertTrue(topic.waiting());
+        assertEquals("f", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", topic.id()));
     }
 
     @Test
@@ -295,5 +298,54 @@ class AiTopicRepositoryTest {
     @Test
     void exploreIsASeededSubject() {
         assertEquals("seeded", TestDatabase.text("SELECT source FROM topics WHERE name = 'Explore' AND parent_id IS NULL"));
+    }
+
+    @Test
+    void aSecondPersonTypingAWaitingTopicsNameGetsThatTopic() {
+        long other = TestDatabase.addUser("otheruser");
+        int comets = add(user, "Comet Tails", ROOMY).topic().id();
+        AiTopicRepository.Result again = add(other, "comet tail", ROOMY);
+        assertEquals(AiTopicRepository.Outcome.EXISTS, again.outcome());
+        assertEquals(comets, again.topic().id());
+        assertTrue(again.topic().waiting());
+    }
+
+    @Test
+    void newTopicsAreNeverPlacedUnderATopicWaitingForReview() {
+        // a typed subject nobody has reviewed yet, whose name would otherwise be the best guess
+        int zorbing = (int) TestDatabase.number("INSERT INTO topics (name, search_query, source, created_by) "
+                + "VALUES ('Zorbing', 'x', 'ai', ?) RETURNING id", user);
+        assertEquals(explore, add(user, "Zorbing Gear", ROOMY).topic().parentId());
+        // once it's reviewed, it's used
+        TestDatabase.exec("UPDATE topics SET reviewed_at = now() WHERE id = ?", zorbing);
+        assertEquals(zorbing, add(user, "Zorbing Hills", ROOMY).topic().parentId());
+    }
+
+    @Test
+    void holdKeepsAWaitingTopicPrivateAndMarksItReviewed() {
+        int knitting = add(user, "Knitting", ROOMY).topic().id();
+        assertTrue(repository.hold(knitting));
+        assertEquals("t", TestDatabase.text("SELECT held_for_admin FROM topics WHERE id = ?", knitting));
+        assertEquals("f", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", knitting));
+        assertEquals(List.of(), repository.unreviewed(10));
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", knitting));
+        // already reviewed by this version: a late second hold changes nothing
+        assertFalse(repository.hold(knitting));
+    }
+
+    @Test
+    void holdNeverUndoesAnAdminsApproval() {
+        int knitting = add(user, "Knitting", ROOMY).topic().id();
+        // what AdminRepository.approveAiTopic does, landing while the review is still running
+        TestDatabase.exec("UPDATE topics SET reviewed_at = now(), review_version = ? WHERE id = ?",
+                TopicReviewer.REVIEW_VERSION, knitting);
+        assertFalse(repository.hold(knitting));
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", knitting));
+    }
+
+    @Test
+    void holdLeavesSeededTopicsAlone() {
+        assertFalse(repository.hold(space));
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", space));
     }
 }

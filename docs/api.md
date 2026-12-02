@@ -84,7 +84,7 @@ day and 20 per IP per 15 minutes (`429`). Passwords count against the login limi
 
 | Method | Path                | Body / query                       | Success response                                         |
 |--------|---------------------|------------------------------------|----------------------------------------------------------|
-| GET    | `/api/topics`       | none                               | `200 { topics: [{ id, name, parentId, ai }] }`           |
+| GET    | `/api/topics`       | none                               | `200 { topics: [{ id, name, parentId, ai, waiting }] }`  |
 | GET    | `/api/me/interests` | none (login required)              | `200 { topicIds }`, empty if none picked yet             |
 | PUT    | `/api/me/interests` | `{ topicIds }` (login required)    | `200 { topicIds }`; replaces all of the user's interests. `topicIds` is a list of 1-200 whole numbers (`"7"` and `7.5` are a `400`), all real topics |
 | GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
@@ -98,8 +98,11 @@ has its subject's id; a topic a user typed can also sit under a seeded sub-subje
 Security Certifications › CISSP). Asking for a topic's id in `/api/feed` or saving it as an
 interest includes everything under it. The list comes back with subjects first (A to Z), then the
 rest in id order (sub-subjects in the order they're usually learned). `ai` is true for topics a
-user added by typing them (see "Topic finder API"). To add a seeded topic, see
-[database.md](database.md#migrations).
+user added by typing them (see "Topic finder API"). `waiting` is true for a typed topic the AI
+review hasn't passed yet (or held for an admin): only the people who follow it get it in this list,
+and anyone else sending its id to `/api/feed` or `/api/me/interests` gets `400 Unknown topic.`, the
+same as for an id that doesn't exist. Picking a subject never brings in someone else's waiting topic.
+To add a seeded topic, see [database.md](database.md#migrations).
 
 The topic list and feed are public, so guests can use them; guests' interests stay in the browser.
 `nextPage` is null at the end. `fetching` is true when some of the topics have never been searched
@@ -336,10 +339,13 @@ on the LLM.
 |--------|------------------|------------------------|------------------|
 | POST   | `/api/me/topics` | `{ name, asTyped? }`   | `201 { topic, created: true, similar: false }` when it was just added, `200 { topic, created: false, similar }` when we had it. Either way the user now follows it. `400` for a name that breaks the rules below. `409` if the name is blocked (denylist, or removed by an admin or the AI review), the catalog is full, or the user follows 200 topics already. `429` past 60 requests an hour per account (120 per IP), 10 new topics a day per account, or 200 a day overall |
 
-`topic` is `{ id, name, parentId, ai }`. How a name is looked up (`TopicMatcher`): the same name
+`topic` is `{ id, name, parentId, ai, waiting }`. A new topic comes back with `waiting: true`: only
+the people who follow it see it until the AI review passes it. How a name is looked up (`TopicMatcher`): the same name
 ignoring case, spacing and punctuation ("Pre Algebra" is Pre-Algebra), then singular or plural
 ("black hole"), then a small typo (an edit distance of 1 for 5-8 characters, 2 from 9 on, none for
-4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A typo
+4 or fewer; the first letter and any digits must match, so "Algebra 3" is never Algebra 2). A topic
+still waiting for its review only matches the same name or its plural, never a typo, so nobody is
+shown a name they didn't type before it's been checked. A typo
 match comes back with `similar: true`; send the same name with `asTyped: true` to skip typo
 matching and add it as typed. A new topic goes under a quick guess (`SubjectGuesser`): a subject
 or one of its seeded sub-subjects, or under **Explore** (seeded in `R__schema.sql`). Its videos are fetched right
@@ -371,11 +377,12 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | GET    | `/api/admin/banned-videos`              | none              | `200 { videos }`, the 200 newest bans                                |
 | PUT    | `/api/admin/banned-videos/{youtubeId}`  | `{ reason }`      | `204`; removes it from the feed and everyone's liked lists for good  |
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
-| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent admin actions (bans, unbans, topic removals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP |
+| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent admin actions (bans, unbans, topic removals and approvals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
 | GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is plain digits from 1 (default 100), and anything above 500 means 500, however long; anything else (`abc`, `0`, `1.5`, `-1`) is a `400` |
-| GET    | `/api/admin/topics`                     | none              | `200 { topics }`, the 200 newest AI-added topics: `{ id, name, subject, addedBy, createdAt, picks }` |
+| GET    | `/api/admin/topics`                     | none              | `200 { topics }`, up to 200 AI-added topics: `{ id, name, subject, addedBy, createdAt, picks, status }`. `status` is `held` (the AI review couldn't clear it), `waiting` (not reviewed yet) or `listed` (everyone sees it); held, then waiting, come first, then the rest newest first |
 | DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
+| POST   | `/api/admin/topics/{id}/approve`        | none              | `204`; lets everyone see a `held` or `waiting` topic. It counts as reviewed, so the AI review won't run on it afterwards. Logged as `approve_topic`. `404` if there's no AI-added topic with that id or everyone already sees it |
 | GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |
 | POST   | `/api/admin/quiz-reports/{youtubeId}/rewrite` | `{ reason }` | `204`; deletes the summary and quiz and its reports, so it's written again the next time someone opens the video. Points stay (see "How scoring works"). `404` if the video has no quiz |
 | DELETE | `/api/admin/quiz-reports/{youtubeId}`   | `{ reason }`      | `204`; clears the video's reports and keeps its quiz. `404` if it has none |

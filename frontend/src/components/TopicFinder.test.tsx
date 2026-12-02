@@ -118,6 +118,14 @@ describe('TopicFinder', () => {
     expect(onAdded).toHaveBeenCalledWith(blackHoles);
   });
 
+  it('says a new topic is only theirs until the AI check is done', async () => {
+    const comets = { id: 140, name: 'Comet Tails', parentId: 2, ai: true, waiting: true };
+    vi.mocked(addTopic).mockResolvedValue({ topic: comets, created: true, similar: false });
+    renderFinder();
+    enter('comet tails');
+    expect(await screen.findByText(/Finding its videos now\. Only you can see it until our AI check is done\./)).toBeTruthy();
+  });
+
   it('a close match can be swapped for what was typed', async () => {
     vi.mocked(addTopic)
       .mockResolvedValueOnce({ topic: topics[4], created: false, similar: true })

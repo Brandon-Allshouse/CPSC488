@@ -64,6 +64,9 @@ public class VideoRepository {
      * Algebra 2, and picking Cybersecurity includes a typed CISSP under Security Certifications.
      * The schema never nests deeper than that.
      *
+     * <p>This one is for guests (no votes), so it only reads listed topics: a typed topic still
+     * waiting for its AI review never reaches a guest's feed, even under a subject they picked.
+     *
      * <p>The shuffle hashes every matching video on every page, so the hash has to be cheap:
      * hashtextextended (Postgres's own seeded hash) is about 10 times faster than md5, which made
      * a 20,000-video feed page take 30 ms instead of 9.
@@ -72,7 +75,8 @@ public class VideoRepository {
         String sql = """
                 SELECT youtube_id, title, channel_title, topic_id, published_at, duration_seconds FROM videos
                 WHERE topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
-                                   WHERE t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                   WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                     AND t.listed)
                 ORDER BY hashtextextended(youtube_id, ?) DESC, youtube_id
                 LIMIT ? OFFSET ?
                 """;
@@ -113,7 +117,10 @@ public class VideoRepository {
      * and the votes, so paging is stable until the viewer votes again; a vote reorders everything,
      * so the frontend then starts again from page 0 and skips videos it already showed.
      *
-     * <p>A guest with no votes gets the plain query, which skips the vote lookups.
+     * <p>A guest with no votes gets the plain query, which skips the vote lookups. Typed topics
+     * still waiting for their AI review only count for a signed-in viewer who follows them
+     * ({@link TopicRepository#VISIBLE_TO_VIEWER}), so picking a subject never brings in someone
+     * else's unreviewed topic.
      *
      * <p>Channels are matched by name, since that's what we store. Two channels with the same name
      * would share a penalty; that only affects the voter's own feed.
@@ -151,13 +158,14 @@ public class VideoRepository {
                 FROM videos v
                 LEFT JOIN channel_dislikes c ON c.channel_title = v.channel_title
                 WHERE v.topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
-                                     WHERE t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                     WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                       AND %s)
                   AND v.youtube_id NOT IN (SELECT youtube_id FROM votes WHERE feedback = 'disliked')
                 ORDER BY ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
                          * (1 + ? * COALESCE(c.net, 0)) DESC,
                          v.youtube_id
                 LIMIT ? OFFSET ?
-                """;
+                """.formatted(TopicRepository.VISIBLE_TO_VIEWER);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             Array ids = conn.createArrayOf("integer", topicIds.toArray());
@@ -168,10 +176,11 @@ public class VideoRepository {
             ps.setArray(5, ids);
             ps.setArray(6, ids);
             ps.setArray(7, ids);
-            ps.setLong(8, seed);
-            ps.setInt(9, CHANNEL_PENALTY);
-            ps.setInt(10, limit);
-            ps.setInt(11, offset);
+            ps.setObject(8, votes.userId(), java.sql.Types.BIGINT);
+            ps.setLong(9, seed);
+            ps.setInt(10, CHANNEL_PENALTY);
+            ps.setInt(11, limit);
+            ps.setInt(12, offset);
             return readVideos(ps);
         } catch (SQLException e) {
             throw new RuntimeException(e);

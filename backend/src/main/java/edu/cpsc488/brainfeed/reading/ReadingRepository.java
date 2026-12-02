@@ -41,8 +41,8 @@ public class ReadingRepository {
      * Topics whose reading should be looked up next: ones an admin asked to refresh first, then
      * never looked up, then the ones people picked, then the oldest. A found article is refreshed after {@code foundMaxAge} (articles
      * change), a miss is retried after {@code missingMaxAge} (one may have been written since).
-     * Typed topics wait until the AI review has passed them, so we never look up a topic the
-     * review is about to remove as harmful.
+     * Typed topics wait until the AI review has passed them (or an admin approved one it held),
+     * so we never look up a topic the review is about to remove as harmful.
      */
     List<DueTopic> due(Duration foundMaxAge, Duration missingMaxAge, int limit) {
         String sql = """
@@ -52,7 +52,7 @@ public class ReadingRepository {
                 LEFT JOIN topics p ON p.id = t.parent_id
                 LEFT JOIN topic_readings r ON r.topic_id = t.id
                 WHERE t.name <> ?
-                  AND (t.source = 'seeded' OR t.reviewed_at IS NOT NULL)
+                  AND t.listed
                   AND (r.topic_id IS NULL OR r.refresh_requested
                        OR (r.page_id IS NOT NULL AND r.fetched_at < now() - make_interval(secs => ?))
                        OR (r.page_id IS NULL AND r.fetched_at < now() - make_interval(secs => ?)))
@@ -139,8 +139,8 @@ public class ReadingRepository {
     /**
      * Readings for these topics and everything under them (the same topics the feed shows), in a
      * shuffled order fixed by {@code seed}. Two topics that found the same article (Algebra and
-     * Algebra 2, say) show it once. Typed topics still waiting for their AI review are left out, and
-     * so are topics whose reading an admin hid.
+     * Algebra 2, say) show it once. Typed topics still waiting for their AI review (or held for an
+     * admin) are left out, and so are topics whose reading an admin hid.
      */
     public List<Reading> forTopics(Collection<Integer> topicIds, long seed, int limit) {
         String sql = """
@@ -149,7 +149,7 @@ public class ReadingRepository {
                     FROM topic_readings r
                     JOIN topics t ON t.id = r.topic_id
                     WHERE r.page_id IS NOT NULL AND NOT t.reading_hidden
-                      AND (t.source = 'seeded' OR t.reviewed_at IS NOT NULL)
+                      AND t.listed
                       AND t.id IN (SELECT t2.id FROM topics t2 LEFT JOIN topics p ON p.id = t2.parent_id
                                    WHERE t2.id = ANY (?) OR t2.parent_id = ANY (?) OR p.parent_id = ANY (?))
                     ORDER BY r.page_id, r.topic_id

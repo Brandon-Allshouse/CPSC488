@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -28,19 +29,32 @@ public class TopicRepository {
         this.dataSource = dataSource;
     }
 
-    /** Subjects first, alphabetically, then sub-subjects in id order (the order they're learned in). */
-    public List<Topic> listAll() {
+    // A topic this viewer may see: everyone sees listed topics (seeded, or typed and passed by the
+    // AI review); a typed topic still waiting, or held for an admin, is only seen by the people who
+    // follow it (SECURITY.md gap 17). The viewer's id is bound twice; NULL (a guest) matches no
+    // interests. Uses the user_interests primary key, so it's one index lookup per hidden topic.
+    static final String VISIBLE_TO_VIEWER = "(t.listed OR EXISTS (SELECT 1 FROM user_interests ui "
+            + "WHERE ui.user_id = ? AND ui.topic_id = t.id))";
+
+    /**
+     * Subjects first, alphabetically, then sub-subjects in id order (the order they're learned in).
+     * Only topics this viewer may see ({@link #VISIBLE_TO_VIEWER}); {@code userId} is null for a guest.
+     */
+    public List<Topic> listAll(Long userId) {
         String sql = """
-                SELECT id, name, parent_id, source FROM topics
-                ORDER BY parent_id IS NOT NULL, CASE WHEN parent_id IS NULL THEN name END, id
-                """;
+                SELECT t.id, t.name, t.parent_id, t.source, t.listed FROM topics t
+                WHERE %s
+                ORDER BY t.parent_id IS NOT NULL, CASE WHEN t.parent_id IS NULL THEN t.name END, t.id
+                """.formatted(VISIBLE_TO_VIEWER);
         List<Topic> topics = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                topics.add(new Topic(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
-                        "ai".equals(rs.getString("source"))));
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setObject(1, userId, Types.BIGINT);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    topics.add(new Topic(rs.getInt("id"), rs.getString("name"), rs.getObject("parent_id", Integer.class),
+                            "ai".equals(rs.getString("source")), !rs.getBoolean("listed")));
+                }
             }
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -48,12 +62,17 @@ public class TopicRepository {
         return topics;
     }
 
-    /** The ones among {@code topicIds} that are real topics. */
-    public Set<Integer> existingIds(Collection<Integer> topicIds) {
+    /**
+     * The ones among {@code topicIds} that are real topics this viewer may see, so a guessed id
+     * can't be used to follow or watch someone else's topic before its review.
+     */
+    public Set<Integer> existingIds(Collection<Integer> topicIds, Long userId) {
         Set<Integer> found = new HashSet<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement("SELECT id FROM topics WHERE id = ANY (?)")) {
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT t.id FROM topics t WHERE t.id = ANY (?) AND " + VISIBLE_TO_VIEWER)) {
             ps.setArray(1, conn.createArrayOf("integer", topicIds.toArray()));
+            ps.setObject(2, userId, Types.BIGINT);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     found.add(rs.getInt("id"));

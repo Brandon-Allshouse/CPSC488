@@ -315,6 +315,21 @@ describe('InterestsPage', () => {
     expect(onSave).toHaveBeenCalledWith([50]);
   });
 
+  it('a topic still waiting for its AI check says only they can see it', async () => {
+    vi.mocked(addTopic).mockResolvedValue({
+      topic: { id: 50, name: 'Matrices', parentId: 1, ai: true, waiting: true },
+      created: true,
+      similar: false,
+    });
+    render(<InterestsPage initial={[]} onSave={vi.fn()} isGuest={false} />);
+    await screen.findByRole('button', { name: 'All of Math' });
+    fireEvent.change(topicBox(), { target: { value: 'matrices' } });
+    fireEvent.submit(topicBox().closest('form')!);
+    // a text query: role queries over the whole picker are slow enough to time out here
+    const note = await screen.findByText('only you until checked');
+    expect(note.closest('button')!.textContent).toBe('Matrices, added by a user, only you until checked');
+  });
+
   it('the list shows everything again after a topic is added', async () => {
     vi.mocked(addTopic).mockResolvedValue({
       topic: { id: 50, name: 'Matrices', parentId: 1, ai: true },

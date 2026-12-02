@@ -141,4 +141,24 @@ class TopicMatcherTest {
         // gives up past the limit
         assertEquals(3, TopicMatcher.distance("abcdef", "uvwxyz", 2));
     }
+
+    // SECURITY.md gap 17: a topic waiting for its AI review is private to its followers.
+    static final List<Topic> WITH_WAITING = List.of(
+            new Topic(1, "Math", null, false),
+            new Topic(20, "Comet Tails", 1, true, true));
+
+    @Test
+    void aTopicWaitingForReviewStillMatchesItsOwnNameAndPlural() {
+        // otherwise a second person typing the same name would make a duplicate
+        assertEquals(20, TopicMatcher.find("comet tails", WITH_WAITING, true).orElseThrow().topic().id());
+        assertEquals(TopicMatcher.Kind.EXACT, TopicMatcher.find("Comet Tail", WITH_WAITING, true).orElseThrow().kind());
+    }
+
+    @Test
+    void aTopicWaitingForReviewIsNeverATypoMatch() {
+        // a typo match would show someone a name the review hasn't passed that they never typed
+        assertEquals(Optional.empty(), TopicMatcher.find("Comet Taels", WITH_WAITING, true));
+        List<Topic> listed = List.of(new Topic(1, "Math", null, false), new Topic(20, "Comet Tails", 1, true));
+        assertEquals(TopicMatcher.Kind.SIMILAR, TopicMatcher.find("Comet Taels", listed, true).orElseThrow().kind());
+    }
 }

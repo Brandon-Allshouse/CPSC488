@@ -17,6 +17,11 @@ import java.util.Optional;
  * </ol>
  * A typo match can still be wrong ("Generics" is one letter from "Genetics"), so it's reported
  * as {@link Kind#SIMILAR} and the user can add their own spelling instead.
+ *
+ * <p>A topic still waiting for its AI review ({@link Topic#waiting()}) only matches the same name
+ * or its plural, never a typo. The same name has to match, or the second person would make a
+ * duplicate; but a typo match would show someone a name the review hasn't passed that they
+ * never typed (SECURITY.md gap 17).
  */
 final class TopicMatcher {
 
@@ -64,6 +69,9 @@ final class TopicMatcher {
         Topic best = null;
         int bestDistance = Integer.MAX_VALUE;
         for (int i = 0; i < keys.length; i++) {
+            if (catalog.get(i).waiting()) {
+                continue;
+            }
             String otherKey = keys[i];
             int allowed = allowedDistance(Math.max(key.length(), otherKey.length()));
             if (allowed == 0 || !sameStart(key, otherKey) || !keyDigits.equals(digits(otherKey))) {

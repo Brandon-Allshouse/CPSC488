@@ -13,7 +13,8 @@ import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Looks at each typed topic after it's been added, on a background thread, so adding stays
- * instant even though the model takes 10-30 seconds. The model:
+ * instant even though the model takes 10-30 seconds. Until it has passed the review, a typed topic
+ * is only seen by the people who follow it (the topics.listed column, SECURITY.md gap 17). The model:
  * <ul>
  *   <li>flags harmful topics: those are removed and their names blocked, like an admin removal,
  *       and logged in admin_actions and the security log</li>
@@ -21,9 +22,12 @@ import java.util.concurrent.RejectedExecutionException;
  *       subject or one of its seeded sub-subjects</li>
  *   <li>writes a better YouTube search than "name explained"</li>
  * </ul>
- * Topics wait in the database (reviewed_at is NULL), so a restart doesn't skip any:
- * {@link #queueWaiting()} runs at startup. Without Ollama nothing is reviewed and topics stay
- * where they were put; the denylist and admins still apply.
+ * If the model's replies can't be used, the topic is held for an admin instead of being let
+ * through: it stays private until an admin approves or removes it.
+ *
+ * <p>Topics wait in the database (reviewed_at is NULL), so a restart doesn't skip any:
+ * {@link #queueWaiting()} runs at startup. Without Ollama nothing is reviewed, so typed topics
+ * stay private to their followers until an admin approves them; the denylist still applies.
  *
  * <p>Re-reviews: each review records {@link #REVIEW_VERSION}. Topics placed by an older version
  * are reviewed again after startup, one at a time, so new subjects or a better prompt reach the
@@ -39,7 +43,7 @@ public class TopicReviewer {
      * Raise this when the catalog or the prompt changes enough that older placements should be
      * redone. 2: sub-subjects in the prompt and the Cybersecurity, IT and AI subjects (2026-11-28).
      */
-    static final int REVIEW_VERSION = 2;
+    public static final int REVIEW_VERSION = 2;
 
     // How many waiting topics a restart picks up at once; the rest wait for the next restart. The
     // same cap applies to re-reviews.
@@ -136,9 +140,12 @@ public class TopicReviewer {
      *
      * <p>A first review removes a topic the model flags, as before. A re-review doesn't: the
      * topic already passed a review, people may follow it and have its videos in their playlists,
-     * and removing is permanent, so one flag from a small model isn't enough. It's logged for an
-     * admin to look at instead. A re-review does still remove anything the denylist now blocks,
-     * since that list is exact.
+     * and removing is permanent, so one flag from a small model isn't enough. It's held for an
+     * admin instead: its followers keep it, but nobody else sees it until an admin decides. A
+     * re-review does still remove anything the denylist now blocks, since that list is exact.
+     *
+     * <p>Unusable replies hold a new topic for an admin (failing closed: it was never checked),
+     * but leave a re-reviewed topic as it is, since it already passed once.
      */
     boolean review(int topicId) {
         // Catch everything: this runs on a worker thread, where an exception would only be lost.
@@ -154,17 +161,20 @@ public class TopicReviewer {
             }
             Optional<TopicParser.Review> review = ask(topic.name());
             if (review.isEmpty()) {
-                // Every reply was bad. Leave the topic as it is rather than retry forever.
-                repository.markReviewed(topicId);
+                // Every reply was bad. Don't retry forever; and a topic nobody has checked yet
+                // mustn't become public just because the model failed.
+                if (topic.firstReview()) {
+                    hold(topic, "unreadable_review");
+                } else {
+                    repository.markReviewed(topicId);
+                }
                 return true;
             }
             if (review.get().harmful()) {
                 if (topic.firstReview()) {
                     remove(topic, "Removed automatically: the AI review flagged it as harmful.");
                 } else {
-                    security.warn("event=topic_flagged outcome=kept_for_admin user={} detail=\"topic={}\"",
-                            topic.createdBy() == null ? "-" : topic.createdBy(), topicId);
-                    repository.markReviewed(topicId);
+                    hold(topic, "flagged_on_re_review");
                 }
                 return true;
             }
@@ -190,9 +200,18 @@ public class TopicReviewer {
         }
     }
 
+    /** Hides the topic from everyone but its followers until an admin decides, and logs why. */
+    private void hold(AiTopicRepository.Pending topic, String why) {
+        if (repository.hold(topic.id())) {
+            security.warn("event=topic_flagged outcome=held_for_admin user={} detail=\"topic={} reason={}\"",
+                    topic.createdBy() == null ? "-" : topic.createdBy(), topic.id(), why);
+        }
+    }
+
     /** Asks the model about the topic, up to ATTEMPTS times. Empty if no reply could be read. */
     private Optional<TopicParser.Review> ask(String name) throws IOException, InterruptedException {
-        String prompt = TopicPrompt.userMessage(name, repository.catalog());
+        // Only topics everyone can see: an unreviewed name must not be able to steer this review.
+        String prompt = TopicPrompt.userMessage(name, AiTopicRepository.listedOnly(repository.catalog()));
         for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
             Optional<TopicParser.Review> review = TopicParser.parse(llm.chat(TopicPrompt.SYSTEM, prompt, TopicPrompt.SCHEMA,
                     TopicPrompt.MAX_REPLY_TOKENS));

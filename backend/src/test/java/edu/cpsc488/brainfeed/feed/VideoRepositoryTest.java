@@ -106,13 +106,40 @@ class VideoRepositoryTest {
         // Cybersecurity > Security Certifications > CISSP: picking either of the top two brings CISSP in
         int cybersecurity = TestDatabase.topicId("Cybersecurity");
         int certs = TestDatabase.topicId("Security Certifications");
-        int cissp = (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source) "
-                + "VALUES (?, 'CISSP', 'cissp exam prep', 'ai') RETURNING id", certs);
+        int cissp = (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, reviewed_at) "
+                + "VALUES (?, 'CISSP', 'cissp exam prep', 'ai', now()) RETURNING id", certs);
         videos.saveAll(List.of(video("video000001", cissp, "CISSP"), video("video000002", certs, "Certs"),
                 video("video000003", math, "Math")));
         assertEquals(List.of("video000001", "video000002"), ids(videos.page(List.of(cybersecurity), 1, 0, 10)));
         assertEquals(List.of("video000001", "video000002"), ids(videos.page(List.of(certs), 1, 0, 10)));
         assertEquals(List.of("video000001"), ids(videos.page(List.of(cissp), 1, 0, 10)));
+    }
+
+    // SECURITY.md gap 17: picking a subject never brings in someone else's unreviewed topic.
+    @Test
+    void aTopicWaitingForReviewOnlyReachesItsFollowersFeeds() {
+        int comets = (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, created_by) "
+                + "VALUES (?, 'Comets', 'comets', 'ai', ?) RETURNING id", space, user);
+        TestDatabase.exec("INSERT INTO user_interests (user_id, topic_id) VALUES (?, ?)", user, comets);
+        videos.saveAll(List.of(video("video000001", comets, "Comet tails"), video("video000002", space, "Planets")));
+
+        assertEquals(List.of("video000001", "video000002"), ids(videos.page(List.of(space), FeedVotes.ofUser(user), 1, 0, 10)));
+        assertEquals(List.of("video000002"), ids(videos.page(List.of(space), FeedVotes.ofUser(other), 1, 0, 10)));
+        // a guest, with and without votes
+        assertEquals(List.of("video000002"), ids(videos.page(List.of(space), 1, 0, 10)));
+        assertEquals(List.of("video000002"), ids(videos.page(List.of(space),
+                FeedVotes.ofGuest(Set.of("video000009"), Set.of()), 1, 0, 10)));
+    }
+
+    @Test
+    void aHeldTopicDropsOutOfOtherFeedsAndAnApprovedOneComesBack() {
+        int comets = (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, reviewed_at, "
+                + "held_for_admin) VALUES (?, 'Comets', 'comets', 'ai', now(), true) RETURNING id", space);
+        videos.saveAll(List.of(video("video000001", comets, "Comet tails")));
+        assertEquals(List.of(), ids(videos.page(List.of(space), FeedVotes.ofUser(other), 1, 0, 10)));
+        TestDatabase.exec("UPDATE topics SET held_for_admin = false WHERE id = ?", comets);
+        assertEquals(List.of("video000001"), ids(videos.page(List.of(space), FeedVotes.ofUser(other), 1, 0, 10)));
+        assertEquals(List.of("video000001"), ids(videos.page(List.of(space), 1, 0, 10)));
     }
 
     private static List<String> ids(List<Video> page) {

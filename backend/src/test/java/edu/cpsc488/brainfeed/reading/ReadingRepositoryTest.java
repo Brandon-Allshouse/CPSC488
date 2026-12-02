@@ -182,6 +182,19 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    void topicsHeldForAnAdminAreHiddenAndNotLookedUp() {
+        long comets = TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, reviewed_at, "
+                + "held_for_admin) VALUES (?, 'Comets', 'comets', 'ai', now(), true) RETURNING id", space);
+        // never looked up while it's held...
+        assertTrue(readings.due(FOUND, MISSING, 1000).stream().noneMatch(t -> t.id() == comets));
+        // ...and a reading it already had isn't shown
+        readings.save((int) comets, article(3, "Comet"));
+        assertTrue(readings.forTopics(Set.of(space), 1, 30).isEmpty());
+        TestDatabase.exec("UPDATE topics SET held_for_admin = false WHERE id = ?", comets);
+        assertEquals(1, readings.forTopics(Set.of(space), 1, 30).size());
+    }
+
+    @Test
     void theSeedShufflesTheOrderButKeepsItStable() {
         List<Integer> subs = IntStream.range(0, 10).mapToObj(i -> (int) TestDatabase.number(
                 "SELECT id FROM topics WHERE parent_id = ? ORDER BY id OFFSET ? LIMIT 1", math, i)).toList();

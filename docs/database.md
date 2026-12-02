@@ -19,7 +19,7 @@ way as below. The comments in that file explain each constraint; this is the ove
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. `reading_hidden` means an admin hid its Quick read. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
+| `topics` | Subjects, sub-subjects and typed topics | Up to three levels: subject › seeded sub-subject › typed topic (`parent_id` null is a subject). `review_version` is which AI review version last looked at a typed topic (NULL = 1). `source` is `seeded` or `ai` (typed by a user). `search_query` never goes to the browser. `reviewed_at` null means an AI topic is waiting for review. `held_for_admin` means the review couldn't clear it and an admin has to approve it. `listed` is computed by Postgres (`source = 'seeded' OR (reviewed_at IS NOT NULL AND NOT held_for_admin)`): only listed topics are shown to everyone, the rest only to their followers. `reading_hidden` means an admin hid its Quick read. Names unique ignoring case (`topics_name_lower_idx`) | `TopicRepository`, `AiTopicRepository` |
 | `user_interests` | Which topics each user follows | Guests' picks aren't stored | `TopicRepository`, `AiTopicRepository` |
 
 The seeded catalog is 23 subjects, 114 sub-subjects and the **Explore** subject (id 121), where a

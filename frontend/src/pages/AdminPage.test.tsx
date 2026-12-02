@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  approveAiTopic,
   banUser,
   banVideo,
   dismissQuizReports,
@@ -45,6 +46,7 @@ vi.mock('../api/admin', async (importOriginal) => ({
   unbanVideo: vi.fn(),
   fetchAdminActions: vi.fn(),
   fetchAiTopics: vi.fn(),
+  approveAiTopic: vi.fn(),
   removeAiTopic: vi.fn(),
   fetchSecurityLog: vi.fn(),
   fetchReportedQuizzes: vi.fn(),
@@ -158,10 +160,11 @@ beforeEach(() => {
   vi.mocked(banVideo).mockResolvedValue(undefined);
   vi.mocked(unbanVideo).mockResolvedValue(undefined);
   vi.mocked(fetchAiTopics).mockResolvedValue([
-    { id: 121, name: 'Black Holes', subject: 'Space', addedBy: 'otheruser', createdAt: '2026-11-10T00:00:00Z', picks: 3 },
-    { id: 122, name: 'Cooking', subject: null, addedBy: null, createdAt: '2026-11-10T00:00:00Z', picks: 0 },
+    { id: 121, name: 'Black Holes', subject: 'Space', addedBy: 'otheruser', createdAt: '2026-11-10T00:00:00Z', picks: 3, status: 'listed' },
+    { id: 122, name: 'Cooking', subject: null, addedBy: null, createdAt: '2026-11-10T00:00:00Z', picks: 0, status: 'listed' },
   ]);
   vi.mocked(removeAiTopic).mockResolvedValue(undefined);
+  vi.mocked(approveAiTopic).mockResolvedValue(undefined);
   vi.mocked(fetchReportedQuizzes).mockResolvedValue([]);
   vi.mocked(rewriteQuiz).mockResolvedValue(undefined);
   vi.mocked(dismissQuizReports).mockResolvedValue(undefined);
@@ -562,9 +565,42 @@ describe('AdminPage', () => {
     expect(removeAiTopic).toHaveBeenCalledWith(121, 'Not educational');
   });
 
+  it('says who can see each AI topic and offers Approve only for hidden ones', async () => {
+    vi.mocked(fetchAiTopics).mockResolvedValue([
+      { id: 130, name: 'Origami', subject: 'Art', addedBy: 'testuser', createdAt: '2026-11-10T00:00:00Z', picks: 1, status: 'held' },
+      { id: 131, name: 'Knitting', subject: 'Art', addedBy: 'testuser', createdAt: '2026-11-10T00:00:00Z', picks: 1, status: 'waiting' },
+      { id: 121, name: 'Black Holes', subject: 'Space', addedBy: 'otheruser', createdAt: '2026-11-10T00:00:00Z', picks: 3, status: 'listed' },
+    ]);
+    renderPage();
+    const section = await findSection('AI-added topics');
+    expect(await within(section).findByText('Followers only: held for you')).toBeTruthy();
+    expect(within(section).getByText('Followers only: AI check not done yet')).toBeTruthy();
+    expect(within(section).getByText('Everyone')).toBeTruthy();
+    expect(within(section).getByRole('button', { name: 'Approve Origami' })).toBeTruthy();
+    expect(within(section).getByRole('button', { name: 'Approve Knitting' })).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'Approve Black Holes' })).toBeNull();
+  });
+
+  it('approves a held topic and reloads the list', async () => {
+    vi.mocked(fetchAiTopics).mockResolvedValue([
+      { id: 130, name: 'Origami', subject: 'Art', addedBy: 'testuser', createdAt: '2026-11-10T00:00:00Z', picks: 1, status: 'held' },
+    ]);
+    renderPage();
+    const section = await findSection('AI-added topics');
+    const approve = await within(section).findByRole('button', { name: 'Approve Origami' });
+    vi.mocked(fetchAiTopics).mockClear();
+    // a double click sends one request
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    expect(await screen.findByText('Approved "Origami".')).toBeTruthy();
+    expect(approveAiTopic).toHaveBeenCalledTimes(1);
+    expect(approveAiTopic).toHaveBeenCalledWith(130);
+    expect(fetchAiTopics).toHaveBeenCalled();
+  });
+
   it('shows AI topic names as plain text', async () => {
     vi.mocked(fetchAiTopics).mockResolvedValue([
-      { id: 5, name: '<b>bold</b>', subject: 'Space', addedBy: 'testuser', createdAt: '2026-11-10T00:00:00Z', picks: 0 },
+      { id: 5, name: '<b>bold</b>', subject: 'Space', addedBy: 'testuser', createdAt: '2026-11-10T00:00:00Z', picks: 0, status: 'held' },
     ]);
     const { container } = renderPage();
     expect(await screen.findByText('<b>bold</b>')).toBeTruthy();

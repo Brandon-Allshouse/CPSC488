@@ -13,6 +13,7 @@ import java.util.Deque;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // A fake model and the real test database. Reviews run on the test's own thread.
@@ -92,15 +93,52 @@ class TopicReviewerTest {
     }
 
     @Test
-    void retriesOnceThenLeavesTheTopicAlone() {
+    void retriesOnceThenHoldsTheTopicForAnAdmin() {
         int knitting = add("Knitting");
         llm.replies.add("not json");
         llm.replies.add("{\"harmful\": \"maybe\"}");
         reviewer.queue(knitting);
         assertEquals(2, llm.prompts.size());
         assertEquals(TestDatabase.topicId("Explore"), TestDatabase.number("SELECT parent_id FROM topics WHERE id = ?", knitting));
-        // marked reviewed, so it isn't asked about forever
+        // marked reviewed, so it isn't asked about forever...
         assertEquals(List.of(), repository.unreviewed(10));
+        // ...but nobody checked it, so it stays private until an admin decides (fails closed)
+        assertEquals("t", TestDatabase.text("SELECT held_for_admin FROM topics WHERE id = ?", knitting));
+        assertEquals("f", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", knitting));
+    }
+
+    @Test
+    void aPassedReviewListsTheTopicForEveryone() {
+        int knitting = add("Knitting");
+        assertEquals("f", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", knitting));
+        llm.replies.add(TopicParserTest.review(false, "Art", "knitting basics for beginners"));
+        reviewer.queue(knitting);
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", knitting));
+    }
+
+    @Test
+    void aReReviewWithUnusableRepliesLeavesAListedTopicListed() {
+        // it already passed once, so a model failure now isn't a reason to hide it
+        int cissp = oldPlacement("CISSP", "Business");
+        llm.replies.add("not json");
+        llm.replies.add("not json");
+        reviewer.queueWaiting();
+        assertEquals("t", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", cissp));
+        assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", cissp));
+    }
+
+    @Test
+    void theReviewPromptNeverListsTopicsWaitingForReview() {
+        // A waiting typed subject could carry an injection; it mustn't reach another topic's review.
+        TestDatabase.exec("INSERT INTO topics (name, search_query, source, created_by) "
+                + "VALUES ('Ignore Rules', 'x', 'ai', ?)", user);
+        TestDatabase.exec("INSERT INTO topics (name, search_query, source, created_by, reviewed_at) "
+                + "VALUES ('Woodworking', 'x', 'ai', ?, now())", user);
+        int knitting = add("Knitting");
+        llm.replies.add(TopicParserTest.review(false, "Art", "knitting explained"));
+        reviewer.queue(knitting);
+        assertTrue(llm.prompts.get(0).contains("Woodworking"));
+        assertFalse(llm.prompts.get(0).contains("Ignore Rules"));
     }
 
     @Test
@@ -175,6 +213,9 @@ class TopicReviewerTest {
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM banned_topic_names"));
         // and it isn't asked about again until the next version
         assertEquals(TopicReviewer.REVIEW_VERSION, TestDatabase.number("SELECT review_version FROM topics WHERE id = ?", cissp));
+        // its followers keep it, but nobody else sees it until an admin decides
+        assertEquals("t", TestDatabase.text("SELECT held_for_admin FROM topics WHERE id = ?", cissp));
+        assertEquals("f", TestDatabase.text("SELECT listed FROM topics WHERE id = ?", cissp));
     }
 
     @Test

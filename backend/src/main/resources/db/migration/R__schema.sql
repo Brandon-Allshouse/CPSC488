@@ -594,9 +594,10 @@ CREATE TABLE IF NOT EXISTS quiz_streaks (
 -- AI topics
 -- =================================================================================================
 
--- Users can add topics with AI (topics/TopicFinder). They're added to the shared catalog right
--- away, after the backend checks every field, and the LLM reviews them in the background. The
--- topics table's source, created_by and reviewed_at columns are for this.
+-- Users can add topics with AI (topics/TopicFinder). They're added right away, after the backend
+-- checks every field, and the LLM reviews them in the background. Until the review passes them only
+-- their followers see them (the listed column, further down). The topics table's source,
+-- created_by and reviewed_at columns are for this.
 
 -- topics_name_lower_idx (no near-copies by case) is made next to the topics table, before the seeds.
 -- for the per-user and per-day limits, which count recent AI topics
@@ -839,11 +840,13 @@ WITH wanted (name, title) AS (VALUES
 DELETE FROM topic_readings WHERE topic_id IN (SELECT id FROM changed);
 
 -- Kinds of admin action added since admin_actions first shipped: rewriting a reported quiz,
--- dismissing its reports, and refreshing, hiding or unhiding a topic's Quick read.
+-- dismissing its reports, refreshing, hiding or unhiding a topic's Quick read, and approving a
+-- typed topic the AI review held back.
 ALTER TABLE admin_actions DROP CONSTRAINT IF EXISTS admin_actions_action_check;
 ALTER TABLE admin_actions ADD CONSTRAINT admin_actions_action_check CHECK (action IN (
     'ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic',
-    'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading'));
+    'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading',
+    'approve_topic'));
 
 -- An admin hid this topic's Quick read (SECURITY.md gap 22): it isn't shown until they unhide it.
 -- On the topic, not on topic_readings, because that row is replaced by every refresh and deleted
@@ -855,6 +858,18 @@ ALTER TABLE topics ADD COLUMN IF NOT EXISTS reading_hidden BOOLEAN NOT NULL DEFA
 -- its next run and clears the flag when it saves the new copy. Never fetched from the admin's
 -- request, so the admin page can't be used to flood Wikipedia.
 ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS refresh_requested BOOLEAN NOT NULL DEFAULT false;
+
+-- A typed topic the AI review couldn't clear: the model's replies were unusable, or a re-review
+-- flagged a topic that had already passed (TopicReviewer). It stays out of the shared catalog
+-- until an admin approves or removes it (SECURITY.md gap 17).
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS held_for_admin BOOLEAN NOT NULL DEFAULT false;
+
+-- Whether everyone can see the topic (SECURITY.md gap 17). A typed topic is only seen by the
+-- people who follow it until the AI review passes it, so a harmful name isn't in the shared
+-- catalog while it waits. Computed by the database so every query uses the same rule and a code
+-- path can't set it by mistake (TopicRepository, VideoRepository, ReadingRepository).
+ALTER TABLE topics ADD COLUMN IF NOT EXISTS listed BOOLEAN
+    GENERATED ALWAYS AS (source = 'seeded' OR (reviewed_at IS NOT NULL AND NOT held_for_admin)) STORED;
 
 -- "Show me on the leaderboard" on the Account page (SECURITY.md gap 15). A hidden user isn't on
 -- the board anyone else sees; they still see their own place (LeaderboardRepository).
