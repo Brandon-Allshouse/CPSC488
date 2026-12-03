@@ -123,7 +123,7 @@ services:
   # Ollama has no login, so it gets no port: only the backend can reach it.
   ollama:
     logging: *default-logging
-    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
+    image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
     environment:
       # Keep the model in memory for 30 minutes after the last summary, then free the RAM. The
       # backend also sends this with every request (OllamaClient.KEEP_ALIVE); this is the fallback.
@@ -155,7 +155,7 @@ services:
   # it's already there and finish in a second. Summaries say "unavailable" until it's done.
   ollama-pull:
     logging: *default-logging
-    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
+    image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
     environment:
       OLLAMA_HOST: http://ollama:11434
     command: ["pull", "${OLLAMA_MODEL:-gemma4:e4b}"]
