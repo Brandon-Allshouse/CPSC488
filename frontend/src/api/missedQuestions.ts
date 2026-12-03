@@ -14,16 +14,19 @@ export interface MissedQuestion {
   yourChoice: number;
   missedAt: string;
 }
+/** The missed questions from one topic's videos. */
 export interface MissedTopic {
   topicId: number;
   topic: string;
   subject: string | null;
   questions: MissedQuestion[];
 }
+/** The whole review list, grouped by topic. */
 export interface MissedQuestions {
   total: number;
   topics: MissedTopic[];
 }
+/** What a retry gets back. The right answer is only revealed here, after the user has tried again. */
 export interface RetryResult {
   correct: boolean;
   answerIndex: number;

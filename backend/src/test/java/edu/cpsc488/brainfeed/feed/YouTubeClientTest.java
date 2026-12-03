@@ -269,6 +269,7 @@ class YouTubeClientTest {
 
     // --- reading the reply: a local server stands in for YouTube ---
 
+    // A local HTTP server on a free port, so the size and time limits are tested on a real connection.
     private static HttpServer server(com.sun.net.httpserver.HttpHandler handler) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", handler);
@@ -277,6 +278,7 @@ class YouTubeClientTest {
         return server;
     }
 
+    // One GET through YouTubeClient.send, which enforces the size cap and the timeout.
     private static HttpResponse<String> fetch(HttpServer server, long maxBytes, Duration timeout) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/")).GET().build();

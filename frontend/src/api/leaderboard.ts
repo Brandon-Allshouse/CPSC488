@@ -14,6 +14,7 @@ export interface LeaderboardEntry {
   streak: number;
 }
 
+/** One period's board (this week or all time). */
 export interface LeaderboardBoard {
   /** The top 20. */
   top: LeaderboardEntry[];
@@ -21,6 +22,7 @@ export interface LeaderboardBoard {
   you: LeaderboardEntry | null;
 }
 
+/** Everything the leaderboard page shows, both periods in one answer. */
 export interface Leaderboard {
   /** When "this week" started (Monday 00:00 UTC), as an ISO date. */
   weekStart: string;

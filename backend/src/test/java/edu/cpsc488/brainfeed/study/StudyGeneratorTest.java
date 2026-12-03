@@ -164,6 +164,7 @@ class StudyGeneratorTest {
         return new StudyGenerator(repository, llm, id -> descriptions.describe(id), jobs::add, clock);
     }
 
+    // Runs queued generation jobs on this thread, including any they queue in turn.
     void runJobs() {
         while (!jobs.isEmpty()) {
             jobs.poll().run();
@@ -204,6 +205,8 @@ class StudyGeneratorTest {
     // for the transcript tests: counts how often the description was looked up
     int descriptionLookups = 0;
 
+    // A generator with the given transcript source; it counts description lookups so tests can
+    // check the fallback is only used when there's no transcript.
     StudyGenerator generatorWithTranscripts(StudyGenerator.Transcripts transcripts) {
         return new StudyGenerator(repository, llm, transcripts, id -> {
             descriptionLookups++;

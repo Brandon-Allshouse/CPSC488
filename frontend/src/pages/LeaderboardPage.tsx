@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
+// The two boards the tabs switch between; both come back in one request.
 type Period = 'week' | 'allTime';
 
 const PERIODS: { id: Period; label: string }[] = [

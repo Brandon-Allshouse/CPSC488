@@ -26,6 +26,8 @@ class DatabaseTest {
     private final List<String> calls = new ArrayList<>();
     private boolean rollbackFails;
 
+    // A data source whose one connection just records the calls made on it (and can fail on
+    // rollback), so the tests can check the commit/rollback order without a real database.
     private DataSource fakeDataSource() {
         Connection conn = (Connection) Proxy.newProxyInstance(
                 Connection.class.getClassLoader(), new Class<?>[] {Connection.class},

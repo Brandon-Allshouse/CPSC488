@@ -35,6 +35,7 @@ class ProcessRunnerTest {
         TranscriptFetcher.deleteQuietly(dir);
     }
 
+    // Writes a shell script standing in for yt-dlp, so the runner's limits are tested on a real process.
     Path script(String body) throws IOException {
         Path file = dir.resolve("fake-yt-dlp");
         Files.writeString(file, "#!/bin/sh\n" + body + "\n");

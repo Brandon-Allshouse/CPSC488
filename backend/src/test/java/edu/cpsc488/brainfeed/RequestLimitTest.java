@@ -57,6 +57,7 @@ class RequestLimitTest {
         return response(path, ip, user).statusCode();
     }
 
+    // A GET as a given IP and user; the test routes read these headers instead of a real login.
     HttpResponse<String> response(String path, String ip, long user) {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path))
                 .header("X-Test-Ip", ip).header("X-Test-User", Long.toString(user)).build();

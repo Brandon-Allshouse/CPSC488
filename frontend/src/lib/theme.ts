@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+/** The two color themes; the choice is remembered in this browser only. */
 export type Theme = 'light' | 'dark';
 
 const STORAGE_KEY = 'brainfeed-theme';

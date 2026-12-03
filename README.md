@@ -91,7 +91,7 @@ frontend code going through `/api`.
 ```
 backend/                      Java backend (Maven project; Dockerfile builds and runs it)
   src/main/java/edu/cpsc488/brainfeed/   App.java plus one package per area (auth, feed, study, topics, ...)
-  src/main/resources/db/migration/       database schema (R__schema.sql, the only schema file)
+  src/main/resources/db/migration/       R__schema.sql: the schema.sql / seed script (tables + seeded topics), the only one
   src/test/java/                         JUnit tests, in the same package as the class they test
 frontend/                     React app (Vite project)
   src/pages/                    one component per screen (LoginPage, FeedPage, YourVideosPage, ...)
@@ -584,6 +584,11 @@ These are for your own laptop only: the passwords are public, so never create th
 anyone else can reach. There are no built-in accounts, on purpose (SECURITY.md, "Default credentials").
 
 ## Database script
+
+**Looking for `schema.sql`?** It's
+[`backend/src/main/resources/db/migration/R__schema.sql`](backend/src/main/resources/db/migration/R__schema.sql):
+the schema and the seed data in one plain SQL file. (The `R__` prefix is Flyway's naming for a
+script it re-runs whenever the file changes.)
 
 The whole schema plus the seeded subjects and topics is one script,
 [`backend/src/main/resources/db/migration/R__schema.sql`](backend/src/main/resources/db/migration/R__schema.sql)

@@ -9,6 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// A component that always throws, like a page whose code failed to download.
 function Crashes(): never {
   throw new Error('chunk failed to load');
 }

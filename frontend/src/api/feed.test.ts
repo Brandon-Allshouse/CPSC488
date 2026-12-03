@@ -8,6 +8,8 @@ import {
   saveMyVideoFeedback,
 } from './feed';
 
+// Swaps in a fake fetch that answers every request with this body, and returns it so the test
+// can check what was sent.
 function fakeFetch(body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);

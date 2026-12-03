@@ -88,7 +88,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
 
   const topics = useTopics();
   const readings = useReadings(topicIds, seed);
-  const { watchTimes, historyLimit, recordPlay } = useWatchTimes(user);
+  const { watchTimes, historyLimit, recordPlay, syncWatchTimes } = useWatchTimes(user);
   const { savedIds, toggleSaved, removeNotebookVideo } = useSavedVideos(user, onLogout);
   const { playlists, error: playlistsError, retry: retryPlaylists, change: changePlaylists } = usePlaylists(user, onLogout);
   const { videos, nextPage, loading, error, finding, restartPaging, retry, addToTop } = useFeedPages({
@@ -273,7 +273,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
       </Suspense>
     );
   }
-  if (view === 'history') return <Suspense fallback={<PageLoading />}><WatchHistoryPage {...navigation} onOpenVideo={openSavedVideo} /></Suspense>;
+  if (view === 'history') return <Suspense fallback={<PageLoading />}><WatchHistoryPage {...navigation} onOpenVideo={openSavedVideo} onHistoryChanged={syncWatchTimes} /></Suspense>;
   if (view === 'leaderboard') return <Suspense fallback={<PageLoading />}><LeaderboardPage {...navigation} /></Suspense>;
   if (view === 'admin') return <Suspense fallback={<PageLoading />}><AdminPage {...navigation} /></Suspense>;
   if (view === 'account') {

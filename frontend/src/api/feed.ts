@@ -37,6 +37,7 @@ export interface Video {
 export type FeedVideo = Pick<Video, 'youtubeId' | 'title' | 'channelTitle'> &
   Partial<Pick<Video, 'topicId' | 'publishedAt' | 'durationSeconds'>>;
 
+/** One page of the feed for the picked topics. */
 export interface FeedPage {
   videos: Video[];
   /** null when there are no more videos. */
@@ -45,14 +46,17 @@ export interface FeedPage {
   fetching: boolean;
 }
 
+/** A thumbs up or down on a video; no vote at all is null. */
 export type VideoFeedback = 'liked' | 'disliked';
 
+/** The few fields lists like the notebook and liked videos need to show and reopen a video. */
 export interface SavedVideo {
   youtubeId: string;
   title: string;
   creator: string;
 }
 
+/** The signed-in user's liked and disliked videos, for "Your videos". */
 export interface MyVideoFeedback {
   likedVideos: SavedVideo[];
   dislikedVideos: SavedVideo[];

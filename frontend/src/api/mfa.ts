@@ -2,6 +2,7 @@
 
 import { request } from './client';
 
+/** Whether two-step verification is on, and how many one-time recovery codes are unused. */
 export interface MfaStatus {
   enabled: boolean;
   recoveryCodesLeft: number;

@@ -10,6 +10,7 @@ export const MAX_FINDING_CHECKS = 20;
 // so the next videos are usually there before anyone reaches the end.
 const LOAD_AHEAD_PX = 600;
 
+/** What the feed hook needs from FeedPage. */
 interface Options {
   topicIds: number[];
   /** Fixed while scrolling, so pages don't repeat videos. */

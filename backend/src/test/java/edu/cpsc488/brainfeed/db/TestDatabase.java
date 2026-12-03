@@ -39,6 +39,7 @@ public final class TestDatabase {
     private TestDatabase() {
     }
 
+    /** Checks TEST_DB_NAME (see NAME above) before it ever reaches a DROP DATABASE. */
     static String testDatabaseName(String fromEnv) {
         if (fromEnv == null || fromEnv.isBlank()) {
             return "brainfeed_test";
@@ -166,6 +167,7 @@ public final class TestDatabase {
         }
     }
 
+    // Binds the values in order as ? parameters, so test SQL never pastes values into the text.
     private static void bind(PreparedStatement ps, Object... params) throws SQLException {
         for (int i = 0; i < params.length; i++) {
             ps.setObject(i + 1, params[i]);

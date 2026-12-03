@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scrollBehavior } from './motion';
 
+// Pretends the system's "reduce motion" setting is on or off (jsdom has no matchMedia).
 function fakeMotionSetting(reduce: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: reduce && query === '(prefers-reduced-motion: reduce)' }));
 }

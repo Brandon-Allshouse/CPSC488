@@ -57,7 +57,7 @@ to about 9 minutes; the "if short on time" notes bring it down to 5.
 ## 3. Requirement 2: backend logic, data structures and security (2 minutes)
 
 **Modular functions:** 70 API routes in packages by feature: `auth`, `feed`, `study`, `progress`,
-`review`, `reading`, `saved`, `history`, `learning`, `admin`, `export`, `privacy`, `topics`. That
+`review`, `reading`, `saved`, `history`, `learning`, `admin`, `export`, `topics`. That
 is far past the 15-function minimum. The full list is in docs/api.md.
 
 **Data structures and algorithms** (pick two to show):
@@ -67,8 +67,8 @@ is far past the 15-function minimum. The full list is in docs/api.md.
   video someone is watching goes before background prefetches.
 - `feed/VideoRepository.java`: a weighted random shuffle (Efraimidis–Spirakis) shows channels you
   disliked less often, without hiding them completely.
-- `topics/TopicMatcher.java`: typo-tolerant topic matching using edit distance, so "algebra 2"
-  and "Algebra II" find the same topic.
+- `topics/TopicMatcher.java`: typo-tolerant topic matching using edit distance, so "calculas"
+  finds "Calculus" (digits must match, so "Algebra 3" never becomes "Algebra 2").
 
 **File operations:**
 - The admin page's "Download full log" writes the audit log to a CSV file and streams it
@@ -117,7 +117,7 @@ loading, empty and error states ("Try again" buttons) instead of blank screens.
 ## 5. Requirement 4: testing, error handling and documentation (1.5 minutes)
 
 **Testing:**
-- 1,172 backend JUnit tests, run against a real PostgreSQL test database, and 784 frontend
+- 1,206 backend JUnit tests, run against a real PostgreSQL test database, and 791 frontend
   Vitest tests. All pass.
 - GitHub Actions runs both on every push, and a weekly job scans the Java libraries for known
   vulnerabilities.
@@ -207,7 +207,7 @@ The feedback asked for four things. Say what each one looks like now and show on
 ## 7. Wrap-up (30 seconds)
 
 - A complete, end-to-end system: a persistent PostgreSQL database with full CRUD, a secure Java
-  backend, a React frontend where every feature is wired to the backend, more than 1,950
+  backend, a React frontend where every feature is wired to the backend, nearly 2,000
   automated tests, and full documentation.
 - Next steps if asked: password reset by email (that needs an email service), and more open
   learning sources such as OpenStax.

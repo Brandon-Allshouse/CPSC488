@@ -10,7 +10,7 @@ import {
   type SavedVideo,
   type Video,
 } from '../api/feed';
-import { fetchWatchHistory, recordWatch } from '../api/history';
+import { clearWatchHistory, fetchWatchHistory, recordWatch } from '../api/history';
 import { fetchReadings, type Reading } from '../api/readings';
 import { scrollInto, useFakeIntersectionObserver, keepObserversOf } from '../test/fakeIntersectionObserver';
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
@@ -1089,6 +1089,30 @@ describe('FeedPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Play: Test video 1' }));
     expect(recordWatch).not.toHaveBeenCalled();
+  });
+
+  it("updates the sidebar's Today count after the watch history is cleared", async () => {
+    vi.mocked(clearWatchHistory).mockResolvedValue(undefined);
+    vi.mocked(fetchWatchHistory).mockResolvedValue({
+      videos: [{ youtubeId: 'video000009', title: 'Watched earlier', creator: 'Test Channel', watchedAt: new Date().toISOString() }],
+      limit: 25,
+    });
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    scrollToBottom();
+    await screen.findByText('Test video 1');
+    const today = () => [...container.querySelectorAll('dt')].find((dt) => dt.textContent === 'Today')?.nextElementSibling?.textContent;
+    await vi.waitFor(() => expect(today()).toBe('1'));
+
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(menuItem('Watch history'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, clear' }));
+    await screen.findByText('Nothing here yet');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
+
+    await screen.findByText('Test video 1');
+    expect(today()).toBe('0');
   });
 
   it('opens the watch history from the menu, and a video from it back in the feed', async () => {

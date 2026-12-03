@@ -6,6 +6,7 @@
 // real number with the history; this is only used until that answer arrives.
 export const HISTORY_LIMIT = 25;
 
+// The only fields these helpers read, so they work on any list of watched videos.
 interface Watched {
   watchedAt: string;
 }
@@ -32,6 +33,7 @@ export function formatCapped(count: number, limit: number) {
   return count >= limit ? `${limit}+` : String(count);
 }
 
+/** The headings the watch history page groups videos under. */
 export type DayGroup = 'Today' | 'Yesterday' | 'This week' | 'Older';
 
 /** Splits a newest-first list into Today / Yesterday / This week / Older, keeping the order. */

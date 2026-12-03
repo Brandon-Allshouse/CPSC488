@@ -13,6 +13,8 @@ import { thumbnailUrl } from '@/lib/youtube';
 interface Props extends PageNavigation {
   /** Goes back to the feed and shows this video there. */
   onOpenVideo: (video: WatchedVideo) => void;
+  /** Gets the history as shown here after each load, remove or clear, so the feed's counts match. */
+  onHistoryChanged?: (videos: WatchedVideo[]) => void;
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -33,7 +35,7 @@ export function timeAgo(date: string, now = Date.now()) {
 }
 
 /** Watch history: the videos the user pressed play on, newest first, grouped by day, with remove and clear. */
-export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) {
+export default function WatchHistoryPage({ onOpenVideo, onHistoryChanged, ...navigation }: Props) {
   const { user, onLogout } = navigation;
   const [videos, setVideos] = useState<WatchedVideo[]>([]);
   const [limit, setLimit] = useState<number | null>(null);
@@ -83,6 +85,11 @@ export default function WatchHistoryPage({ onOpenVideo, ...navigation }: Props) 
       cancelled = true;
     };
   }, [user, retry]);
+
+  // Only after a real load: a failed one leaves `videos` empty, which isn't the true history.
+  useEffect(() => {
+    if (loaded) onHistoryChanged?.(videos);
+  }, [loaded, videos]);
 
   // Runs one remove or clear at a time; the buttons are off while it's sending. The ref catches a
   // double click that lands before they re-render disabled.

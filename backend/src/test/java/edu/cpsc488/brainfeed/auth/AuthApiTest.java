@@ -29,6 +29,7 @@ class AuthApiTest {
 
     ApiServer server;
 
+    /** The real auth controller on the test database, with fast hashing and the breach check off. */
     static AuthController auth(boolean https) {
         var data = TestDatabase.get();
         // breach check off: tests shouldn't call Have I Been Pwned
@@ -49,6 +50,7 @@ class AuthApiTest {
         server.close();
     }
 
+    // The session cookie a response set, under either name (__Host- is only used over HTTPS).
     String sessionCookie(HttpResponse<String> response) {
         return response.headers().allValues("Set-Cookie").stream()
                 .filter(c -> c.startsWith("brainfeed_session=") || c.startsWith("__Host-brainfeed_session="))

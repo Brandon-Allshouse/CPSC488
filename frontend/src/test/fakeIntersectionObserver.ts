@@ -6,6 +6,7 @@ import { vi } from 'vitest';
 
 type Callback = (entries: Partial<IntersectionObserverEntry>[]) => void;
 
+// Stands in for one IntersectionObserver; it only remembers its callback and targets.
 class FakeObserver {
   targets: Element[] = [];
 

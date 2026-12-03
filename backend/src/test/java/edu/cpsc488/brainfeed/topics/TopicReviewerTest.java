@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // A fake model and the real test database. Reviews run on the test's own thread.
 class TopicReviewerTest {
 
+    // Hands back queued replies in order (an IOException in the queue is thrown, as if the model
+    // were down) and records each prompt and reply cap so tests can check what was asked.
     static class FakeLlm implements Llm {
         final Deque<Object> replies = new ArrayDeque<>();
         final List<String> prompts = new ArrayList<>();

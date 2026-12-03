@@ -285,6 +285,7 @@ class MissedQuestionRepositoryTest {
         assertEquals(before, scores());
     }
 
+    // Every quiz attempt and streak as one string, to prove a retry never changes points or streaks.
     static String scores() {
         return TestDatabase.text("""
                 SELECT (SELECT string_agg(concat_ws(',', user_id, youtube_id, question_index, choice, correct, points, answered_at), ';' ORDER BY id)

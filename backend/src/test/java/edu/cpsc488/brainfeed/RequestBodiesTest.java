@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 // Bad or missing JSON bodies give a 400 (or keep their 413), never a 500.
 class RequestBodiesTest {
 
+    // A one-field body type for RequestBodies.parse to read into.
     record Body(String name) {
     }
 

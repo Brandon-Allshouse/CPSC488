@@ -16,6 +16,7 @@ const labels: Record<LearningStatus, string> = {
   completed: 'Completed',
 };
 const selectClassName = 'h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
+// The list filter: one status, everything, or just the videos due for a review.
 type Filter = LearningStatus | 'all' | 'due';
 interface Props {
   onOpenVideo: (video: SavedVideo) => void;

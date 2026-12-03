@@ -120,6 +120,7 @@ class FeedApiTest {
                 server.json(full).get("error").asText());
     }
 
+    // The video ids on the first math feed page, with a fixed seed so runs compare.
     private List<String> feedIds() {
         List<String> ids = new ArrayList<>();
         server.json(server.get("/api/feed?topics=" + math + "&seed=7&page=0")).get("videos")

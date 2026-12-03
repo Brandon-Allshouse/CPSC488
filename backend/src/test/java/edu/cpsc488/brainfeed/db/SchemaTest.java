@@ -152,6 +152,7 @@ class SchemaTest {
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM topics WHERE name = 'Black Holes' AND created_by IS NULL"));
     }
 
+    // The seeded sub-subjects under one subject, in id order, as "a,b,c".
     private static String children(String subject) {
         return TestDatabase.text("SELECT string_agg(t.name, ',' ORDER BY t.id) FROM topics t JOIN topics s ON s.id = t.parent_id "
                 + "WHERE s.name = ? AND t.source = 'seeded'", subject);

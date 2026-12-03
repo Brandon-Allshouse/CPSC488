@@ -49,5 +49,11 @@ export function useWatchTimes(user: User | null) {
       .catch(() => undefined);
   });
 
-  return { watchTimes, historyLimit, recordPlay };
+  // The Watch history page passes the list it shows (after loading, removing or clearing), since
+  // the feed stays mounted behind it and "Today" in the sidebar would otherwise keep old numbers.
+  const syncWatchTimes = useStableCallback((videos: WatchTime[]) => {
+    if (user) setWatchTimes(videos.map(({ youtubeId, watchedAt }) => ({ youtubeId, watchedAt })));
+  });
+
+  return { watchTimes, historyLimit, recordPlay, syncWatchTimes };
 }

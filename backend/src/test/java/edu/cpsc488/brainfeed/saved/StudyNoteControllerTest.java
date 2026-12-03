@@ -137,6 +137,8 @@ class StudyNoteControllerTest {
         return new User(id, "user" + id + "@example.com", "user" + id, NOW, false);
     }
 
+    // In-memory notes keyed by "user:video". Like the real table, a note only saves for a video
+    // that user has in their notebook (added to saved first), else save returns empty.
     private static class FakeNotes extends StudyNoteRepository {
         final Set<String> saved = ConcurrentHashMap.newKeySet();
         final Map<String, StudyNote> values = new ConcurrentHashMap<>();

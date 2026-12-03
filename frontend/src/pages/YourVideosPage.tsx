@@ -19,6 +19,7 @@ import { scrollBehavior } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { MAX_PLAYLIST_NAME } from '../validation';
 
+// The tabs across the top of the page.
 type Tab = 'saved' | 'progress' | 'review' | 'liked' | 'disliked';
 
 interface Props extends PageNavigation {

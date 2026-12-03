@@ -3,6 +3,7 @@
 
 import { request } from './client';
 
+/** The user's own note on one notebook video. */
 export interface StudyNote {
   youtubeId: string;
   note: string;

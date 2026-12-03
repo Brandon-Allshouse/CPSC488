@@ -6,6 +6,7 @@ interface Props {
   children: ReactNode;
 }
 
+// failed: something below crashed, so show the reload message instead of the app.
 interface State {
   failed: boolean;
 }

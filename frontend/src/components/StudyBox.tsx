@@ -17,6 +17,7 @@ export const STUDY_SLOW_POLL_MS = 5000;
 // Stop asking after this long and offer "Try again" instead of spinning forever.
 export const STUDY_GIVE_UP_MS = 3 * 60 * 1000;
 
+// One state per thing the box can show, so it can never show a summary and an error at once.
 type State =
   | { kind: 'idle' }
   | { kind: 'working' }

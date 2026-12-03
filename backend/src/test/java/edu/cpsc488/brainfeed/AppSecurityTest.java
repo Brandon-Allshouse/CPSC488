@@ -16,11 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // The protections every route gets from App.configure (SECURITY.md, "Injection and web security").
 class AppSecurityTest {
 
+    // The smallest JSON body the echo route can parse, for the body-handling checks.
     record Body(String name) {
     }
 
     private ApiServer server;
 
+    // A server with a few throwaway routes: one that works, one that echoes a body, one that
+    // crashes with internals in the message and one whose database is down.
     private ApiServer start(boolean https) {
         server = new ApiServer(https, routes -> {
             routes.get("/api/ok", ctx -> ctx.json(Map.of("ok", true)));
