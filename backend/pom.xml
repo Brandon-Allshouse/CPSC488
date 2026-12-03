@@ -16,7 +16,7 @@
              don't overwrite each other's compiled classes. -->
         <brainfeed.buildDir>${project.basedir}/target</brainfeed.buildDir>
         <javalin.version>7.2.4</javalin.version>
-        <jackson.version>2.22.4</jackson.version>
+        <jackson.version>2.23.0</jackson.version>
         <flyway.version>13.12.2</flyway.version>
     </properties>
 
