@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addToPlaylist, createPlaylist, deletePlaylist, fetchMyPlaylists, removeFromPlaylist } from './playlists';
 
+// Swaps in a fake fetch that answers every request with this body, and returns it so the test
+// can check what was sent. A 204 gets an empty body, like the real backend.
 function fakeFetch(body: unknown, status = 200) {
   const fetchMock = vi
     .fn()

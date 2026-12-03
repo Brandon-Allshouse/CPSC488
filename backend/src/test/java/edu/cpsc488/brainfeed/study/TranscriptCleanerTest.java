@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // The fixtures in src/test/resources/transcripts are shaped like real yt-dlp json3 files.
 class TranscriptCleanerTest {
 
+    // A saved caption file from src/test/resources/transcripts.
     static String fixture(String name) throws IOException {
         try (InputStream in = TranscriptCleanerTest.class.getResourceAsStream("/transcripts/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

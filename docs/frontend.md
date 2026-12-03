@@ -28,7 +28,8 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   lists the next five videos (click one to jump to it). ↓/J and ↑/K still move through the feed.
 - **Your progress** (left column, signed-in users): videos watched today, saved videos and liked
   videos. "Today" comes from the watch history, which only keeps 25 videos, so it shows "25+" when
-  the history is full. Built in `lib/activity.ts`; there's no stats endpoint yet.
+  the history is full, and it follows removals and "Clear history" on the Watch history page. Built
+  in `lib/activity.ts`; there's no stats endpoint yet.
 - **Thumbs up / down** on each video. A dislike shows "Got it. This video won't come back in your
   feed, and you'll see less from (channel)." The card stays put so the dislike can be undone, and
   the next pages leave it out. Guests can vote too: their newest 50 likes and 50 dislikes are kept

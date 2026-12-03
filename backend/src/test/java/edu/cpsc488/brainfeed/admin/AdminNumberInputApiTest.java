@@ -52,6 +52,7 @@ class AdminNumberInputApiTest {
         server.close();
     }
 
+    // A 400 with our own plain message, not a stack trace or a parser error.
     private void assertPlain400(HttpResponse<String> response, String message, String input) {
         assertEquals(400, response.statusCode(), input + ": " + response.body());
         assertEquals(message, server.json(response).get("error").asText(), input);

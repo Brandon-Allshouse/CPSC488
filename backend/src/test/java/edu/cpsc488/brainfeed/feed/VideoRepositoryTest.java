@@ -368,6 +368,7 @@ class VideoRepositoryTest {
                 feedIds(FeedVotes.ofGuest(Set.of("unknown0001"), Set.of("unknown0002")), 200));
     }
 
+    // The feed with no votes, minus the given videos: what a voter's feed should match when votes only hide those.
     private List<String> plainWithout(String... hidden) {
         List<String> gone = List.of(hidden);
         return feedIds(FeedVotes.NONE, 200).stream().filter(id -> !gone.contains(id)).toList();

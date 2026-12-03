@@ -31,6 +31,10 @@ public final class ApiServer implements AutoCloseable {
     private final HttpClient client;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /**
+     * Starts Javalin on a free port with the app's real security setup (App.configure) and only the
+     * routes the test registers. The client keeps cookies, so a login carries over like in a browser.
+     */
     public ApiServer(boolean https, Consumer<RoutesConfig> routes) {
         app = Javalin.create(config -> {
             App.configure(config, https, Set.of(ORIGIN));
@@ -55,6 +59,7 @@ public final class ApiServer implements AutoCloseable {
                 .method(method, json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json)));
     }
 
+    /** Sends any request as-is, so tests can leave out the Origin or Content-Type on purpose. */
     public HttpResponse<String> send(HttpRequest.Builder request) {
         try {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -67,6 +72,7 @@ public final class ApiServer implements AutoCloseable {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path));
     }
 
+    /** The response body parsed as JSON. */
     public JsonNode json(HttpResponse<String> response) {
         try {
             return mapper.readTree(response.body());

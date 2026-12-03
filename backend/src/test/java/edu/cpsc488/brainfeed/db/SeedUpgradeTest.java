@@ -72,16 +72,19 @@ class SeedUpgradeTest {
         return TestDatabase.text(sql.replace("{s}", SCHEMA), params);
     }
 
+    // Adds a reviewed AI topic in the scratch schema ({s}) and returns its id.
     private long addAi(String name, String parentSql) {
         return number("INSERT INTO {s}.topics (name, search_query, source, parent_id, reviewed_at) "
                 + "VALUES (?, 'x explained', 'ai', " + parentSql + ", now()) RETURNING id", name);
     }
 
+    // Where a topic ended up: "<parent name> <source>", with - for no parent.
     private String place(long id) {
         return text("SELECT coalesce(p.name, '-') || ' ' || t.source FROM {s}.topics t "
                 + "LEFT JOIN {s}.topics p ON p.id = t.parent_id WHERE t.id = ?", id);
     }
 
+    // Every topic row as text, to check that running the script again changes nothing.
     private String snapshot() {
         return text("SELECT string_agg(id || ' ' || name || ' ' || coalesce(parent_id::text, '-') || ' ' || source, "
                 + "E'\\n' ORDER BY id) FROM {s}.topics");

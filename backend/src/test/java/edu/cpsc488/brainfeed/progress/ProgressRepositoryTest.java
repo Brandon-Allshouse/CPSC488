@@ -70,6 +70,7 @@ class ProgressRepositoryTest {
         math = TestDatabase.topicId("Math");
     }
 
+    // Adds the nth math video with a ready quiz and returns its id.
     private String quiz(int n) {
         String id = String.format("video%06d", n);
         TestDatabase.addVideo(id, math);

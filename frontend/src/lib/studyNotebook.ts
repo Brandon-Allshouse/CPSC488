@@ -4,7 +4,9 @@ import { saveFile } from './download';
 
 /** Same limit as the backend and the database CHECK. */
 export const MAX_STUDY_NOTE_LENGTH = 2000;
+/** Notes looked up by video id. */
 export type StudyNotes = Record<string, StudyNote>;
+/** The notebook's "Notes" filter. */
 export type NoteFilter = 'all' | 'with-notes' | 'without-notes';
 
 /** True when a note has real text in it, not just spaces. */

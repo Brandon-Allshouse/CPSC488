@@ -14,6 +14,7 @@ export function isTwoStepRequired(err: unknown): boolean {
   return err instanceof ApiError && err.status === HttpStatus.Forbidden && err.message === TWO_STEP_REQUIRED;
 }
 
+/** The counts at the top of the admin page. */
 export interface AdminStats {
   users: number;
   bannedUsers: number;
@@ -22,6 +23,7 @@ export interface AdminStats {
   bannedVideos: number;
 }
 
+/** One account in the admin users table, with the fields only admins may see. */
 export interface AdminUser {
   id: number;
   username: string;
@@ -37,6 +39,7 @@ export interface AdminUser {
   lastLoginAt: string | null;
 }
 
+/** A feed video as the admin video search lists it, ready to ban. */
 export interface AdminVideo {
   youtubeId: string;
   title: string;
@@ -44,6 +47,7 @@ export interface AdminVideo {
   topic: string;
 }
 
+/** A video kept out of every feed, with who banned it and why. */
 export interface BannedVideo {
   youtubeId: string;
   // null when the video was banned before we ever fetched it
@@ -54,6 +58,7 @@ export interface BannedVideo {
   bannedAt: string;
 }
 
+/** One row of the admin audit log (also what the CSV export holds). */
 export interface AdminAction {
   id: number;
   admin: string | null;

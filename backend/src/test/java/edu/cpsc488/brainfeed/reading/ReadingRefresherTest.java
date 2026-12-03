@@ -26,6 +26,7 @@ class ReadingRefresherTest {
     List<String> asked;
     MutableClock clock;
 
+    // A clock the test can move forward by hand, so "refresh after a week" runs instantly.
     static class MutableClock extends Clock {
         Instant now = Instant.parse("2026-11-30T12:00:00Z");
 

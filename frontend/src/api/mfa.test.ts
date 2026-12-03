@@ -8,6 +8,8 @@ const setup = {
   qr: { size: 3, rows: ['101', '010', '111'] },
 };
 
+// Swaps in a fake fetch that answers every request with this body, and returns it so the test
+// can check what was sent. A 204 gets an empty body, like the real backend.
 function fakeFetch(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue(
     status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status }),

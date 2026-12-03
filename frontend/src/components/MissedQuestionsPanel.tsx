@@ -15,6 +15,7 @@ interface Props {
   onSessionExpired: () => void;
 }
 
+// A retry the user just made and what the backend said, so the result shows under the question.
 type Attempt = { choice: number; result: RetryResult };
 
 // A question's key: its video plus its number in that video's quiz.

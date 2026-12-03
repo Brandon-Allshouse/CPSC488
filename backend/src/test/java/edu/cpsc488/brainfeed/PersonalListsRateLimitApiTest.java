@@ -89,6 +89,10 @@ class PersonalListsRateLimitApiTest {
         server.close();
     }
 
+    /**
+     * Sends {@code count} requests from 16 threads at once and counts the replies by status code
+     * (index = status), so a limit is tested under real parallel load.
+     */
     static int[] burst(int count, Supplier<HttpResponse<String>> request) throws Exception {
         List<Callable<Integer>> calls = new ArrayList<>();
         for (int i = 0; i < count; i++) {

@@ -20,6 +20,7 @@ class NumberInputTest {
         return MAPPER.readTree("{\"v\":" + value + "}").get("v");
     }
 
+    // Runs the call, checks it was refused with a 400, and returns the error so its message can be checked.
     private static ApiException refused(org.junit.jupiter.api.function.Executable call) {
         ApiException e = assertThrows(ApiException.class, call);
         assertEquals(400, e.status());

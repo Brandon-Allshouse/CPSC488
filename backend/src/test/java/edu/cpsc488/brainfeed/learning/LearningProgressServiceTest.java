@@ -72,6 +72,7 @@ class LearningProgressServiceTest {
         assertEquals(404, assertThrows(ApiException.class, () -> service.review(17, "video000001")).status());
     }
 
+    // The service over a fake repository that returns these rows for user 17 and ignores writes.
     private LearningProgressService service(List<LearningProgress> items) {
         return new LearningProgressService(new LearningProgressRepository(null) {
             @Override public List<LearningProgress> list(long userId) {

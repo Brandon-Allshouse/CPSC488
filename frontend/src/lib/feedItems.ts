@@ -8,6 +8,7 @@ import type { Reading } from '../api/readings';
 /** A Quick read after every this many videos: often enough to notice, rare enough not to annoy. */
 export const VIDEOS_PER_READING = 5;
 
+/** One card in the feed. videoIndex is the video's place among the videos alone, skipping readings. */
 export type FeedItem =
   | { kind: 'video'; video: FeedVideo; videoIndex: number }
   | { kind: 'reading'; reading: Reading };

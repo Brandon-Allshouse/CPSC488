@@ -11,6 +11,7 @@ export interface WatchedVideo {
   watchedAt: string;
 }
 
+/** The history page's data: the videos plus the cap the backend keeps. */
 export interface WatchHistory {
   videos: WatchedVideo[];
   /** How many videos the history keeps (older ones drop off). */

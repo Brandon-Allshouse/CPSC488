@@ -47,6 +47,7 @@ class WikipediaClientTest {
         }
     }
 
+    // One page in the shape Wikipedia's query API returns (formatversion=2).
     static String page(int index, long pageId, String title, String extract) {
         return """
                 {"pageid": %d, "ns": 0, "title": "%s", "index": %d, "extract": "%s"}""".formatted(pageId, title, index, extract);

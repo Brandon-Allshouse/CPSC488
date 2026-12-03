@@ -67,6 +67,7 @@ class MfaApiTest {
     TestClock clock;
     Path logFile;
 
+    // Login plus two-step routes on the test database, with the test's own clock for the codes.
     ApiServer start(boolean https) {
         var data = TestDatabase.get();
         Mfa mfa = TestMfa.service(data, clock);
@@ -154,6 +155,7 @@ class MfaApiTest {
         return server.send("POST", "/api/auth/mfa", codeJson(code));
     }
 
+    // The Set-Cookie header for one cookie, or "" if the response didn't set it.
     String cookie(HttpResponse<String> response, String name) {
         return response.headers().allValues("Set-Cookie").stream()
                 .filter(c -> c.startsWith(name + "="))

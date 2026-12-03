@@ -1,6 +1,11 @@
 import { downloadFile, request } from './client';
 
+// Typed wrappers around the learning progress endpoints (/api/me/learning-progress). All need a
+// login and only touch the signed-in user's own notebook videos.
+
+/** Where a notebook video stands. Same values as the learning_progress.status CHECK. */
 export type LearningStatus = 'planned' | 'in_progress' | 'completed';
+/** A notebook video's progress, plus when it's next due for a review (null if not completed). */
 export interface LearningItem {
   progress: {
     youtubeId: string;
@@ -14,6 +19,7 @@ export interface LearningItem {
   reviewDueAt: string | null;
   dueForReview: boolean;
 }
+/** Every notebook video's progress and the totals shown above the list. */
 export interface LearningSnapshot {
   items: LearningItem[];
   summary: {

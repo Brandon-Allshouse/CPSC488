@@ -10,6 +10,7 @@ const REASONS: { id: ReportReason; label: string }[] = [
   { id: 'other', label: 'Something else' },
 ];
 
+// The report form's steps. guest: a signed-out user tried, so the box says to sign in instead.
 type State =
   | { kind: 'closed' }
   | { kind: 'open'; error?: string }

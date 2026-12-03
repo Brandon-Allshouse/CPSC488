@@ -21,6 +21,7 @@ function fakeFetch(response: Response) {
   return fetchMock;
 }
 
+// A JSON reply the way the backend sends one, Content-Type included.
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }

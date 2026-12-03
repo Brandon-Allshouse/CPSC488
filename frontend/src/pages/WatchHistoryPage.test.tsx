@@ -147,6 +147,28 @@ describe('WatchHistoryPage', () => {
     expect(fetchWatchHistory).not.toHaveBeenCalled();
   });
 
+  it('passes the history back after loading, removing and clearing, so the feed counts stay right', async () => {
+    const onHistoryChanged = vi.fn();
+    const lastIds = () => (onHistoryChanged.mock.lastCall?.[0] as WatchedVideo[] | undefined)?.map((video) => video.youtubeId);
+    render(<WatchHistoryPage user={testUser} {...handlers} onHistoryChanged={onHistoryChanged} />);
+    await vi.waitFor(() => expect(lastIds()).toEqual(['video000001', 'video000002']));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Test video 1 from your history' }));
+    await vi.waitFor(() => expect(lastIds()).toEqual(['video000002']));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, clear' }));
+    await vi.waitFor(() => expect(lastIds()).toEqual([]));
+  });
+
+  it("doesn't pass back an empty history when loading failed", async () => {
+    vi.mocked(fetchWatchHistory).mockRejectedValue(new ApiError(500, 'Something went wrong on our end.'));
+    const onHistoryChanged = vi.fn();
+    render(<WatchHistoryPage user={testUser} {...handlers} onHistoryChanged={onHistoryChanged} />);
+    await screen.findByRole('alert');
+    expect(onHistoryChanged).not.toHaveBeenCalled();
+  });
+
   it('shows an error if the history could not be loaded', async () => {
     vi.mocked(fetchWatchHistory).mockRejectedValue(new ApiError(500, 'Something went wrong on our end.'));
     renderPage();

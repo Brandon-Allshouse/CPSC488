@@ -140,6 +140,7 @@ class FeedRefresherTest {
         return list;
     }
 
+    // Runs the background jobs the refresher queued, on this thread, so the test decides when.
     private void runWaitingWork() {
         List<Runnable> work = new ArrayList<>(waiting);
         waiting.clear();
