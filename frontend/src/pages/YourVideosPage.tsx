@@ -226,7 +226,7 @@ export default function YourVideosPage({
                     type="button"
                     className="cursor-pointer text-left underline-offset-4 transition-colors duration-150 hover:text-primary hover:underline"
                     title="Watch in your feed"
-                    onClick={() => onOpenVideo(video)}
+                    onClick={() => leaveNotebook(() => onOpenVideo(video))}
                   >
                     {video.title}
                   </button>

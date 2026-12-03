@@ -498,6 +498,31 @@ describe('YourVideosPage', () => {
     expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Personal study notes' }).value).toBe('Finish these notes later.');
   });
 
+  it('protects an unsaved note when opening a playlist video', async () => {
+    vi.mocked(fetchSavedVideos).mockResolvedValue([
+      { youtubeId: 'video000004', title: 'Notebook lesson', channelTitle: 'Study channel', topicId: 1, publishedAt: '2026-10-01T00:00:00Z' },
+    ]);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage();
+    const edit = await screen.findByRole<HTMLButtonElement>('button', { name: 'Edit note for Notebook lesson' });
+    await waitFor(() => expect(edit.disabled).toBe(false));
+    fireEvent.click(edit);
+    const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Personal study notes' });
+    fireEvent.change(draft, { target: { value: 'Review before the final' } });
+    await screen.findByText('Unsaved changes');
+
+    const title = screen.getByRole('button', { name: savedVideo.title });
+    fireEvent.click(title);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(handlers.onOpenVideo).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Personal study notes' }).value).toBe('Review before the final');
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(title);
+    expect(handlers.onOpenVideo).toHaveBeenCalledTimes(1);
+    expect(handlers.onOpenVideo).toHaveBeenCalledWith(savedVideo);
+  });
+
   it('asks before leaving for the Account page with an unsaved note', async () => {
     vi.mocked(fetchSavedVideos).mockResolvedValue([
       { youtubeId: 'video000004', title: 'Notebook lesson', channelTitle: 'Study channel', topicId: 1, publishedAt: '2026-10-01T00:00:00Z' },
