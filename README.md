@@ -55,7 +55,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   (Your videos → Learning progress)
 - Admin page: ban users, blacklist videos, approve or remove topics users added, rewrite or dismiss reported
   quizzes, refresh or hide a topic's Quick read, see a log of every admin action, and read the
-  security log (logins, failed logins, blocked requests)
+  security log (logins, failed logins, blocked requests). One tab per area, with a "needs
+  attention" summary on top and search and filters on every list
 - Account page (Profile menu → Account): see your sign-in details, choose whether you show on the
   leaderboard, change your username or password, turn on two-step verification, and delete your
   account and everything in it for good (asks for your password again, plus a code if two-step

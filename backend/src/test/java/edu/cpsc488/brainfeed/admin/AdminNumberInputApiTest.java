@@ -79,6 +79,19 @@ class AdminNumberInputApiTest {
     }
 
     @Test
+    void aVideoTopicFilterThatIsntATopicIdIsA400() {
+        // Read with NumberInput like ?page=, which ignores spaces around the number, so " 5" (and
+        // "+5", which a query string reads as " 5") are the topic 5, not an error.
+        for (String bad : new String[]{"abc", "1.5", "-1", "0", "1e3", "0x10", "NaN", "Infinity", "%2B5",
+                "99999999999999999999", "2147483648", "%D9%A5", "%EF%BC%91", "1,000", "1%20OR%201%3D1"}) {
+            assertPlain400(server.get("/api/admin/videos?topic=" + bad), AdminController.BAD_TOPIC, bad);
+        }
+        assertEquals(200, server.get("/api/admin/videos?topic=").statusCode());
+        assertEquals(200, server.get("/api/admin/videos?topic=%20").statusCode());
+        assertEquals(200, server.get("/api/admin/videos?topic=2147483647").statusCode());
+    }
+
+    @Test
     void aRealButUnknownIdIsStillA404() {
         // the same ids written properly get past the number check
         assertEquals(404, server.send("DELETE", "/api/admin/users/999999/ban", null).statusCode());

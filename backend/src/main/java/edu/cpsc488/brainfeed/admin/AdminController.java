@@ -7,10 +7,12 @@ import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.SecurityLogFile;
 import edu.cpsc488.brainfeed.auth.User;
 import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.feed.NumberInput;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -41,6 +43,15 @@ public class AdminController {
     private static final String ADMIN_ATTRIBUTE = "brainfeed.admin";
     private static final String ADMINS_ONLY = "Admins only.";
     private static final String USER_NOT_FOUND = "User not found.";
+
+    // The list filters' 400 messages. The admin page only ever sends allowed values, so these are
+    // for hand-made URLs.
+    static final String BAD_USER_STATUS = "Status must be all, active, banned or admin.";
+    static final String BAD_READING_STATUS = "Status must be all, shown, hidden, refresh or missing.";
+    static final String BAD_ACTION = "Unknown action.";
+    static final String BAD_TOPIC = "Topic must be a topic id (a whole number from 1 up).";
+    // ?action=all is the same as leaving it out, so the page's "All actions" choice can send it.
+    private static final String ALL = "all";
 
     // Numbers in URLs are plain ASCII digits. Java's parseInt also takes "+5" and digits from other
     // scripts like "٥", which no link of ours ever has. The length cap keeps a huge number from
@@ -150,10 +161,16 @@ public class AdminController {
         ctx.json(admins.stats());
     }
 
-    /** GET /api/admin/users?q=text — matches username, email or IP address; no q lists the newest users. */
+    /**
+     * GET /api/admin/users?q=text&status=all|active|banned|admin — matches username, email or IP
+     * address; no q lists the newest users. The status filter runs in the database, so it isn't
+     * only applied to the 50 rows the page gets.
+     */
     private void handleSearchUsers(Context ctx) {
         admin(ctx);
-        ctx.json(Map.of("users", admins.searchUsers(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
+        AdminRepository.UserStatus status = parseChoice(ctx.queryParam("status"),
+                AdminRepository.UserStatus.class, AdminRepository.UserStatus.ALL, BAD_USER_STATUS);
+        ctx.json(Map.of("users", admins.searchUsers(likePattern(ctx.queryParam("q")), status, SEARCH_LIMIT)));
     }
 
     /**
@@ -185,10 +202,14 @@ public class AdminController {
         ctx.status(204);
     }
 
-    /** GET /api/admin/videos?q=words — videos in the feed by title, channel or id. */
+    /**
+     * GET /api/admin/videos?q=words&topic=id — videos in the feed by title, channel or id. A topic
+     * narrows it to that topic, and a subject to its sub-topics too.
+     */
     private void handleSearchVideos(Context ctx) {
         admin(ctx);
-        ctx.json(Map.of("videos", admins.searchVideos(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
+        Integer topicId = parseTopicFilter(ctx.queryParam("topic"));
+        ctx.json(Map.of("videos", admins.searchVideos(likePattern(ctx.queryParam("q")), topicId, SEARCH_LIMIT)));
     }
 
     /** GET /api/admin/banned-videos: the newest video bans, with who banned each and why. */
@@ -290,10 +311,15 @@ public class AdminController {
         ctx.status(204);
     }
 
-    /** GET /api/admin/readings?q=name: topics with a Quick read (or a hidden one), by topic name. */
+    /**
+     * GET /api/admin/readings?q=name&status=all|shown|hidden|refresh|missing — topics with a Quick
+     * read (or a hidden one), by topic name. status=missing also lists topics never looked up.
+     */
     private void handleReadings(Context ctx) {
         admin(ctx);
-        ctx.json(Map.of("readings", admins.readings(likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
+        AdminRepository.ReadingStatus status = parseChoice(ctx.queryParam("status"),
+                AdminRepository.ReadingStatus.class, AdminRepository.ReadingStatus.ALL, BAD_READING_STATUS);
+        ctx.json(Map.of("readings", admins.readings(likePattern(ctx.queryParam("q")), status, SEARCH_LIMIT)));
     }
 
     /**
@@ -333,10 +359,14 @@ public class AdminController {
         ctx.status(204);
     }
 
-    /** GET /api/admin/actions: the most recent admin actions, with the admin's IP. */
+    /**
+     * GET /api/admin/actions?action=name&q=text — the 50 newest admin actions of that kind (all
+     * kinds when missing or "all") whose admin, target or reason matches, with the admin's IP.
+     */
     private void handleActions(Context ctx) {
         admin(ctx);
-        ctx.json(Map.of("actions", admins.recentActions(SEARCH_LIMIT)));
+        String action = parseAction(ctx.queryParam("action"));
+        ctx.json(Map.of("actions", admins.recentActions(action, likePattern(ctx.queryParam("q")), SEARCH_LIMIT)));
     }
 
     /**
@@ -347,6 +377,48 @@ public class AdminController {
         admin(ctx);
         int limit = parseLimit(ctx.queryParam("limit"));
         ctx.json(Map.of("events", securityLog == null ? List.of() : securityLog.readRecent(limit)));
+    }
+
+    /**
+     * A filter value that must be one of {@code type}'s values, written in lower case ("banned"
+     * for BANNED). Missing or blank means {@code fallback}; anything else is a 400 with {@code message}.
+     */
+    static <E extends Enum<E>> E parseChoice(String value, Class<E> type, E fallback, String message) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        for (E choice : type.getEnumConstants()) {
+            if (choice.name().toLowerCase(Locale.ROOT).equals(value)) {
+                return choice;
+            }
+        }
+        throw ApiException.badRequest(message);
+    }
+
+    /** The ?action= filter: one of AdminRepository.ACTIONS, or null for all of them. */
+    static String parseAction(String value) {
+        if (value == null || value.isBlank() || value.equals(ALL)) {
+            return null;
+        }
+        if (!AdminRepository.ACTIONS.contains(value)) {
+            throw ApiException.badRequest(BAD_ACTION);
+        }
+        return value;
+    }
+
+    /**
+     * The ?topic= filter: a topic id that fits a Postgres integer, or null when missing or blank.
+     * An id with no topic is allowed and just finds nothing, like any other search.
+     */
+    static Integer parseTopicFilter(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        Long id = NumberInput.parse(value);
+        if (id == null || id < 1 || id > Integer.MAX_VALUE) {
+            throw ApiException.badRequest(BAD_TOPIC);
+        }
+        return id.intValue();
     }
 
     /**

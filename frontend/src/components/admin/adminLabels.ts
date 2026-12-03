@@ -1,5 +1,5 @@
 // Words the admin page shows for the backend's action and event names, and its date format.
-import type { AdminAction, AiTopic, ReportedQuiz } from '../../api/admin';
+import type { AdminAction, AiTopic, ReadingStatusFilter, ReportedQuiz, UserStatusFilter } from '../../api/admin';
 
 export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   ban_user: 'Banned user',
@@ -79,6 +79,38 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   missed_question_retry_rate_limited: 'Too many retries',
   leaderboard_rate_limited: 'Too many leaderboard requests',
 };
+
+// The filter buttons above each list, as [value, label] pairs in the order they're shown.
+export const USER_STATUS_FILTERS: [UserStatusFilter, string][] = [
+  ['all', 'All'],
+  ['active', 'Active'],
+  ['banned', 'Banned'],
+  ['admin', 'Admins'],
+];
+
+export const READING_STATUS_FILTERS: [ReadingStatusFilter, string][] = [
+  ['all', 'All'],
+  ['shown', 'Shown'],
+  ['hidden', 'Hidden'],
+  ['refresh', 'Refresh asked'],
+  ['missing', 'No article yet'],
+];
+
+/** review = waiting or held, the ones an admin may need to act on. */
+export type TopicStatusFilter = 'all' | 'review' | AiTopic['status'];
+
+export const TOPIC_STATUS_FILTERS: [TopicStatusFilter, string][] = [
+  ['all', 'All'],
+  ['review', 'Needs review'],
+  ['held', 'Held'],
+  ['waiting', 'Waiting'],
+  ['listed', 'Listed'],
+];
+
+/** True for a typed topic only its followers can see yet: it waits for the AI check or for an admin. */
+export function needsReview(topic: AiTopic) {
+  return topic.status !== 'listed';
+}
 
 // A date in the admin's own locale, without the time.
 export function formatDate(value: string) {

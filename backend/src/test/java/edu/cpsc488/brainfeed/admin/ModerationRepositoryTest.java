@@ -189,6 +189,40 @@ class ModerationRepositoryTest {
                 .map(AdminRepository.AdminReading::topic).toList());
     }
 
+    private List<String> readingTopics(String search, AdminRepository.ReadingStatus status) {
+        return admins.readings(AdminController.likePattern(search), status, 500).stream()
+                .map(AdminRepository.AdminReading::topic).toList();
+    }
+
+    @Test
+    void readingsFilterByStatus() {
+        int math = TestDatabase.topicId("Math");
+        int algebra = TestDatabase.topicId("Algebra 2");
+        int calculus = TestDatabase.topicId("Calculus");
+        int space = TestDatabase.topicId("Space");
+        saveReading(math, 1L, "Mathematics");
+        saveReading(algebra, 2L, "Algebra");
+        saveReading(calculus, null, null);
+        TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?", algebra);
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
+
+        assertEquals(List.of("Space", "Algebra 2", "Calculus", "Math"), readingTopics("", AdminRepository.ReadingStatus.ALL));
+        assertEquals(List.of("Algebra 2", "Math"), readingTopics("", AdminRepository.ReadingStatus.SHOWN));
+        assertEquals(List.of("Space"), readingTopics("", AdminRepository.ReadingStatus.HIDDEN));
+        assertEquals(List.of("Algebra 2"), readingTopics("", AdminRepository.ReadingStatus.REFRESH));
+        // missing: looked up with nothing found, and topics never looked up at all
+        List<String> missing = readingTopics("", AdminRepository.ReadingStatus.MISSING);
+        assertTrue(missing.contains("Calculus"));
+        assertTrue(missing.contains("Programming"), "a topic with no stored row yet");
+        assertFalse(missing.contains("Math"));
+        assertFalse(missing.contains("Space"), "hidden ones are under hidden");
+        // the search and the filter both apply
+        // Precalculus has never been looked up, Calculus found nothing
+        assertEquals(List.of("Calculus", "Precalculus"), readingTopics("calc", AdminRepository.ReadingStatus.MISSING));
+        assertTrue(readingTopics("calc", AdminRepository.ReadingStatus.SHOWN).isEmpty());
+        assertEquals(List.of("Math"), readingTopics("math", AdminRepository.ReadingStatus.SHOWN));
+    }
+
     @Test
     void refreshingMarksTheReadingDueAndLogsIt() {
         int math = TestDatabase.topicId("Math");

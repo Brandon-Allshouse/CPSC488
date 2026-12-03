@@ -95,6 +95,11 @@ class AccessControlTest {
     static final List<String[]> ADMIN_ROUTES = List.of(
             new String[]{"GET", "/api/admin/stats", null},
             new String[]{"GET", "/api/admin/users", null},
+            // the list filters don't change who gets in
+            new String[]{"GET", "/api/admin/users?q=test&status=banned", null},
+            new String[]{"GET", "/api/admin/videos?topic=1", null},
+            new String[]{"GET", "/api/admin/readings?status=missing", null},
+            new String[]{"GET", "/api/admin/actions?action=ban_user&q=test", null},
             new String[]{"PUT", "/api/admin/users/1/ban", "{\"reason\":\"x\"}"},
             new String[]{"DELETE", "/api/admin/users/1/ban", null},
             new String[]{"GET", "/api/admin/videos", null},

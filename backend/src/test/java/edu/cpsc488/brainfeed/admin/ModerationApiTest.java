@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Test;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -137,6 +139,96 @@ class ModerationApiTest {
         assertEquals(204, server.send("DELETE", "/api/admin/readings/" + math + "/hidden", null).statusCode());
         assertEquals(1, server.json(server.get(feed)).get("readings").size());
         assertEquals(404, server.send("DELETE", "/api/admin/readings/" + math + "/hidden", null).statusCode());
+    }
+
+    // The admin page's list filters run on the server, so they reach past the first 50 rows.
+    @Test
+    void userListFiltersByStatus() {
+        server.send("PUT", "/api/admin/users/" + TestDatabase.number("SELECT id FROM users WHERE username = 'testuser'") + "/ban",
+                "{\"reason\":\"Spam\"}");
+        assertEquals(List.of("testadmin", "testuser"), names(server.get("/api/admin/users"), "users", "username"));
+        assertEquals(List.of("testadmin", "testuser"), names(server.get("/api/admin/users?status="), "users", "username"));
+        assertEquals(List.of("testadmin", "testuser"), names(server.get("/api/admin/users?status=all"), "users", "username"));
+        assertEquals(List.of(), names(server.get("/api/admin/users?status=active"), "users", "username"));
+        assertEquals(List.of("testuser"), names(server.get("/api/admin/users?status=banned"), "users", "username"));
+        assertEquals(List.of("testadmin"), names(server.get("/api/admin/users?status=admin"), "users", "username"));
+        assertEquals(List.of("testuser"), names(server.get("/api/admin/users?q=test%40sru&status=banned"), "users", "username"));
+        assertEquals(List.of(), names(server.get("/api/admin/users?q=admin%40sru&status=banned"), "users", "username"));
+        for (String bad : new String[]{"banned%27--", "BANNED", "deleted", "shown"}) {
+            assertError(server.get("/api/admin/users?status=" + bad), AdminController.BAD_USER_STATUS);
+        }
+    }
+
+    @Test
+    void videoListFiltersByTopicAndSubject() {
+        int algebra = TestDatabase.topicId("Algebra 2");
+        int space = TestDatabase.topicId("Space");
+        TestDatabase.addVideo("video000002", algebra);
+        TestDatabase.addVideo("video000003", space);
+        assertEquals(3, server.json(server.get("/api/admin/videos")).get("videos").size());
+        // a subject brings its sub-topics along
+        assertEquals(List.of(VIDEO, "video000002"), sorted(names(server.get("/api/admin/videos?topic=" + math), "videos", "youtubeId")));
+        assertEquals(List.of("video000002"), names(server.get("/api/admin/videos?topic=" + algebra), "videos", "youtubeId"));
+        assertEquals(List.of("video000002"), names(server.get("/api/admin/videos?q=video000002&topic=" + math), "videos", "youtubeId"));
+        assertEquals(List.of(), names(server.get("/api/admin/videos?q=video000003&topic=" + math), "videos", "youtubeId"));
+        assertEquals(List.of(), names(server.get("/api/admin/videos?topic=999999"), "videos", "youtubeId"));
+        assertError(server.get("/api/admin/videos?topic=math"), AdminController.BAD_TOPIC);
+    }
+
+    @Test
+    void quickReadListFiltersByStatus() {
+        int algebra = TestDatabase.topicId("Algebra 2");
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, page_id, title, extract) VALUES (?, 1, 'Mathematics', 'Math is the study of numbers.')", math);
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, page_id, title, extract) VALUES (?, 2, 'Algebra', 'Algebra uses letters.')", algebra);
+        assertEquals(204, server.send("POST", "/api/admin/readings/" + algebra + "/refresh", null).statusCode());
+        assertEquals(204, server.send("PUT", "/api/admin/readings/" + TestDatabase.topicId("Space") + "/hidden", "{\"reason\":\"Wrong article\"}").statusCode());
+
+        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings"), "readings", "topic"));
+        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings?status=all"), "readings", "topic"));
+        assertEquals(List.of("Algebra 2", "Math"), names(server.get("/api/admin/readings?status=shown"), "readings", "topic"));
+        assertEquals(List.of("Space"), names(server.get("/api/admin/readings?status=hidden"), "readings", "topic"));
+        assertEquals(List.of("Algebra 2"), names(server.get("/api/admin/readings?status=refresh"), "readings", "topic"));
+        // never looked up, so only the missing filter lists it
+        assertEquals(List.of("Trigonometry"), names(server.get("/api/admin/readings?q=Trigonometry&status=missing"), "readings", "topic"));
+        assertEquals(List.of("Math"), names(server.get("/api/admin/readings?q=Math&status=shown"), "readings", "topic"));
+        for (String bad : new String[]{"visible", "HIDDEN", "active"}) {
+            assertError(server.get("/api/admin/readings?status=" + bad), AdminController.BAD_READING_STATUS);
+        }
+    }
+
+    @Test
+    void actionLogFiltersByActionAndSearch() {
+        assertEquals(204, server.send("DELETE", "/api/admin/quiz-reports/" + VIDEO, "{\"reason\":\"Checked, it's right\"}").statusCode());
+        assertEquals(204, server.send("PUT", "/api/admin/banned-videos/video000009", "{\"reason\":\"Spam channel\"}").statusCode());
+
+        assertEquals(List.of("video000009", VIDEO), names(server.get("/api/admin/actions"), "actions", "target"));
+        assertEquals(List.of("video000009", VIDEO), names(server.get("/api/admin/actions?action=all"), "actions", "target"));
+        assertEquals(List.of("video000009"), names(server.get("/api/admin/actions?action=ban_video"), "actions", "target"));
+        assertEquals(List.of(VIDEO), names(server.get("/api/admin/actions?q=checked"), "actions", "target"));
+        assertEquals(2, names(server.get("/api/admin/actions?q=TESTADMIN"), "actions", "target").size());
+        assertEquals(List.of("video000009"), names(server.get("/api/admin/actions?action=ban_video&q=spam"), "actions", "target"));
+        assertEquals(List.of(), names(server.get("/api/admin/actions?action=ban_video&q=checked"), "actions", "target"));
+        for (String bad : new String[]{"BAN_VIDEO", "delete_user", "ban_video%27%20OR%20%271%27%3D%271"}) {
+            assertError(server.get("/api/admin/actions?action=" + bad), AdminController.BAD_ACTION);
+        }
+        // the search keeps its usual length cap
+        assertEquals(400, server.get("/api/admin/actions?q=" + "a".repeat(101)).statusCode());
+    }
+
+    private List<String> names(HttpResponse<String> response, String list, String field) {
+        assertEquals(200, response.statusCode(), response.body());
+        List<String> out = new ArrayList<>();
+        server.json(response).get(list).forEach(row -> out.add(row.get(field).asText()));
+        return out;
+    }
+
+    private static List<String> sorted(List<String> values) {
+        return values.stream().sorted().toList();
+    }
+
+    private void assertError(HttpResponse<String> response, String message) {
+        assertEquals(400, response.statusCode(), response.body());
+        assertEquals(message, server.json(response).get("error").asText());
     }
 
     @Test
