@@ -149,6 +149,47 @@ describe('admin api', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Vandalized' });
   });
 
+  it('leaves default filters out of the list URLs', async () => {
+    const fetchMock = fakeFetch({ users: [], videos: [], readings: [], actions: [] });
+    await searchUsers('');
+    await searchUsers('', 'all');
+    await searchVideos('', null);
+    await searchReadings('', 'all');
+    await fetchAdminActions({ action: 'all', search: '' });
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/admin/users',
+      '/api/admin/users',
+      '/api/admin/videos',
+      '/api/admin/readings',
+      '/api/admin/actions',
+    ]);
+  });
+
+  it('sends the filters that are set', async () => {
+    const fetchMock = fakeFetch({ users: [], videos: [], readings: [], actions: [] });
+    await searchUsers('test', 'banned');
+    await searchUsers('', 'admin');
+    await searchVideos('plants', 25);
+    await searchVideos('', 1);
+    await searchReadings('alg', 'missing');
+    await searchReadings('', 'refresh');
+    await fetchAdminActions({ action: 'ban_user' });
+    await fetchAdminActions({ action: 'hide_reading', search: 'vandal&x=1' });
+    await fetchAdminActions({ search: 'all' });
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/admin/users?q=test&status=banned',
+      '/api/admin/users?status=admin',
+      '/api/admin/videos?q=plants&topic=25',
+      '/api/admin/videos?topic=1',
+      '/api/admin/readings?q=alg&status=missing',
+      '/api/admin/readings?status=refresh',
+      '/api/admin/actions?action=ban_user',
+      // encoded, so the search can't add its own parameters; a search for "all" is still sent
+      '/api/admin/actions?action=hide_reading&q=vandal%26x%3D1',
+      '/api/admin/actions?q=all',
+    ]);
+  });
+
   it('reads the security log, 100 events unless asked for another number', async () => {
     const event = { time: '2026-11-28T12:00:00Z', event: 'login', outcome: 'failure', user: '-', ip: '192.0.2.1', detail: 'wrong password' };
     const fetchMock = fakeFetch({ events: [event] });

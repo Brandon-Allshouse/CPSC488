@@ -101,10 +101,26 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   "Go to Account" button and asks the backend for nothing admin-only; the backend refuses every
   `/api/admin/*` request from such an admin anyway (403 with `TWO_STEP_REQUIRED` in `api/admin.ts`,
   which must match `AdminController.TWO_STEP_REQUIRED`), and the page swaps to the same card if an
-  admin request gets that answer later (say, two-step was turned off in another tab). With it on:
-  overview numbers, user and video search with bans, banned
-  videos, AI-added topics (who can see each, with Approve for ones the AI review held back), reported quizzes, Quick reads, recent admin actions with a CSV download,
-  and the security log. **Reported quizzes** lists videos by report count with the summary, every
+  admin request gets that answer later (say, two-step was turned off in another tab). With it on,
+  the top is a short **Overview**: the five site totals plus "Needs attention" tiles (topics waiting
+  for or held from the AI review, reported quizzes, failed events in the loaded security log),
+  counted from lists already loaded. Each tile is a button that opens its tab, already filtered
+  (Topics on "Needs review", the security log on "Failures only"). Below that is a tab bar (Users,
+  Videos, Topics, Reported quizzes, Quick reads, Activity; arrow keys/Home/End move between tabs,
+  counts on Topics and Reported quizzes when something is waiting). Only the open tab is drawn, and
+  the open tab is kept in `sessionStorage` (`brainfeed.admin.tab`) so coming back keeps it. Each list
+  has a toolbar (search, filter buttons or a select, and a "12 shown" line; a server search that
+  comes back with 50 rows says "Showing the newest 50. Narrow the search to see others.") and scrolls
+  in its own box with a sticky header, so the page stays short. Filters on the server (re-run on
+  change; only the newest answer is kept): user status, video topic (a subject includes its topics),
+  Quick read status ("No article yet" also lists topics never looked up) and admin action type plus
+  text. Filters on the page: banned videos by text, topics by status and name, reported quizzes by
+  reason (and sorted by most reported or newest report), and the security log by event, failures
+  and text. Videos switches between "In the feed" and "Banned", with ban-by-link on top; Activity
+  switches between admin actions (with the CSV download) and the security log. Each tab is its own
+  component in `components/admin/` (`UsersTab`, `VideosTab`, `TopicsTab`, `QuizReportsTab`,
+  `ReadingsTab`, `ActivityTab`, `AdminOverview`); the page keeps the shared state and requests.
+  **Reported quizzes** lists videos by report count with the summary, every
   question with its answer marked, the explanation, the reason counts and what reporters typed;
   "Rewrite" (a new quiz is written the next time the video is opened; points stay) and "Dismiss"
   (keeps the quiz, clears the reports) each ask for a reason first. **Quick reads** searches topics

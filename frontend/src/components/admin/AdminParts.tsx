@@ -1,11 +1,13 @@
 // Small building blocks shared by the admin page's sections.
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { KeyRound, Search } from 'lucide-react';
+import { ADMIN_SEARCH_LIMIT } from '../../api/admin';
+import { cn } from '@/lib/utils';
 import { MAX_ADMIN_REASON, MAX_ADMIN_SEARCH } from '../../validation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { TableCell, TableRow } from '@/components/ui/table';
+import { Table, TableCell, TableRow } from '@/components/ui/table';
 import { formatDate } from './adminLabels';
 
 // What each reason form says: the words for its label and its confirm button.
@@ -86,15 +88,16 @@ export function AdminSection({ id, title, description, icon, children }: {
 }
 
 /** A search box with a Search button, used above the users, videos and Quick reads tables. */
-export function SearchForm({ label, placeholder, value, onChange, onSubmit }: {
+export function SearchForm({ label, placeholder, value, onChange, onSubmit, className }: {
   label: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit: (e: FormEvent) => void;
+  className?: string;
 }) {
   return (
-    <form className="admin-search flex gap-2" onSubmit={onSubmit} role="search">
+    <form className={cn('admin-search flex min-w-0 flex-1 gap-2', className)} onSubmit={onSubmit} role="search">
       <div className="relative flex-1">
         <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -152,3 +155,120 @@ export function EmptyRow({ columns, children }: { columns: number; children: Rea
     </TableRow>
   );
 }
+
+// Things every tab gets from the page: whether the first load is done (until then an empty list
+// means "Loading…"), whether an action is running, and which row's reason form is open.
+export interface TabState {
+  loaded: boolean;
+  acting: boolean;
+  /** Which row's reason form is open, e.g. "user:5" or "video:dQw4w9WgXcQ". */
+  pending: string | null;
+  onPending: (key: string | null) => void;
+}
+
+/** "Loading…" until the first load is done, then the list's own empty text. */
+export function emptyText(loaded: boolean, empty: string) {
+  return loaded ? empty : 'Loading…';
+}
+
+// A row of toggle buttons where one is picked, used for every filter with a few choices and for
+// switching views. aria-pressed tells screen readers which one is on.
+export function FilterChips<T extends string>({ label, options, value, onChange, counts }: {
+  label: string;
+  options: [T, string][];
+  value: T;
+  onChange: (value: T) => void;
+  /** A number to show after a choice's label, e.g. how many rows it would show. */
+  counts?: Partial<Record<T, number>>;
+}) {
+  return (
+    <div role="group" aria-label={label} className="admin-filter-chips flex flex-wrap gap-1">
+      {options.map(([key, text]) => (
+        <Button
+          key={key}
+          size="sm"
+          variant={value === key ? 'secondary' : 'ghost'}
+          aria-pressed={value === key}
+          className={cn('rounded-full', value === key && 'ring-1 ring-primary/40')}
+          onClick={() => onChange(key)}
+        >
+          {text}
+          {counts?.[key] !== undefined && <span className="tabular-nums opacity-70">{counts[key]}</span>}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+// The look of a native select, matching Input. Native so long lists (every topic) stay usable
+// with the keyboard and on phones.
+export const selectClassName =
+  'h-10 max-w-full rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
+
+/**
+ * A text box that filters a list already on the page as you type, with no Search button. Inside a
+ * role="search" landmark so it's easy to find.
+ */
+export function FilterInput({ label, placeholder, value, onChange }: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div role="search" className="relative min-w-48 flex-1">
+      <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        className="pl-9"
+        value={value}
+        maxLength={MAX_ADMIN_SEARCH}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+/** The row of search box and filters above a list. Wraps on small screens. */
+export function Toolbar({ children }: { children: ReactNode }) {
+  return <div className="admin-toolbar flex flex-wrap items-center gap-2">{children}</div>;
+}
+
+// How many rows the list shows, e.g. "12 shown" or "3 of 12 shown" after a filter on the page.
+// A server search that came back full (50 rows) probably left some out, so it says that instead.
+export function ResultCount({ loaded, shown, total, full, order = 'newest' }: {
+  loaded: boolean;
+  shown: number;
+  /** All rows before a filter on the page; leave out when the server did all the filtering. */
+  total?: number;
+  /** The server sent back ADMIN_SEARCH_LIMIT rows, so there may be more it left out. */
+  full?: boolean;
+  /** How the server picks which rows to send: the newest ones, or the first by name. */
+  order?: 'newest' | 'first';
+}) {
+  if (!loaded) return null;
+  return (
+    <p className="admin-result-count text-xs text-muted-foreground" aria-live="polite">
+      {full
+        ? `Showing the ${order} ${ADMIN_SEARCH_LIMIT}. Narrow the search to see others.`
+        : total !== undefined && total !== shown
+          ? `${shown} of ${total} shown`
+          : `${shown} shown`}
+    </p>
+  );
+}
+
+// A table that scrolls on its own with its header kept in view, so a long list doesn't make the
+// whole page long.
+export function ScrollTable({ children }: { children: ReactNode }) {
+  return (
+    <div className="admin-table max-h-[30rem] overflow-y-auto rounded-md border">
+      <Table>{children}</Table>
+    </div>
+  );
+}
+
+/** The class for a ScrollTable's TableHeader, so it stays at the top while the rows scroll. */
+export const stickyHeader = 'sticky top-0 z-10 bg-card';

@@ -9,6 +9,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 // Tests the input checks and ban rules in AdminController, without a database. The SQL is tested
@@ -99,6 +100,68 @@ class AdminControllerTest {
         assertBadRequest(() -> AdminController.parseTopicId("99999999999"));
         assertBadRequest(() -> AdminController.parseTopicId("1;DROP TABLE topics"));
         assertBadRequest(() -> AdminController.parseTopicId(null));
+    }
+
+    @Test
+    void userStatusFilterTakesOnlyKnownValues() {
+        assertEquals(AdminRepository.UserStatus.ALL, userStatus(null));
+        assertEquals(AdminRepository.UserStatus.ALL, userStatus(""));
+        assertEquals(AdminRepository.UserStatus.ALL, userStatus("all"));
+        assertEquals(AdminRepository.UserStatus.ACTIVE, userStatus("active"));
+        assertEquals(AdminRepository.UserStatus.BANNED, userStatus("banned"));
+        assertEquals(AdminRepository.UserStatus.ADMIN, userStatus("admin"));
+        for (String bad : new String[]{"BANNED", "Banned", " banned", "deleted", "banned_at IS NULL", "1"}) {
+            ApiException e = assertThrows(ApiException.class, () -> userStatus(bad));
+            assertEquals(400, e.status(), bad);
+            assertEquals("Status must be all, active, banned or admin.", e.getMessage(), bad);
+        }
+    }
+
+    @Test
+    void readingStatusFilterTakesOnlyKnownValues() {
+        assertEquals(AdminRepository.ReadingStatus.ALL, readingStatus(null));
+        assertEquals(AdminRepository.ReadingStatus.SHOWN, readingStatus("shown"));
+        assertEquals(AdminRepository.ReadingStatus.HIDDEN, readingStatus("hidden"));
+        assertEquals(AdminRepository.ReadingStatus.REFRESH, readingStatus("refresh"));
+        assertEquals(AdminRepository.ReadingStatus.MISSING, readingStatus("missing"));
+        // a user status isn't a reading status
+        ApiException e = assertThrows(ApiException.class, () -> readingStatus("banned"));
+        assertEquals("Status must be all, shown, hidden, refresh or missing.", e.getMessage());
+    }
+
+    @Test
+    void actionFilterTakesOnlyRealActions() {
+        assertNull(AdminController.parseAction(null));
+        assertNull(AdminController.parseAction(""));
+        assertNull(AdminController.parseAction("all"));
+        for (String action : AdminRepository.ACTIONS) {
+            assertEquals(action, AdminController.parseAction(action));
+        }
+        for (String bad : new String[]{"ALL", "ban", "delete_user", "ban_user' OR '1'='1"}) {
+            ApiException e = assertThrows(ApiException.class, () -> AdminController.parseAction(bad));
+            assertEquals("Unknown action.", e.getMessage(), bad);
+        }
+    }
+
+    @Test
+    void topicFilterIsAnOptionalTopicId() {
+        assertNull(AdminController.parseTopicFilter(null));
+        assertNull(AdminController.parseTopicFilter(" "));
+        assertEquals(7, AdminController.parseTopicFilter("7"));
+        assertEquals(Integer.MAX_VALUE, AdminController.parseTopicFilter("2147483647"));
+        for (String bad : new String[]{"0", "-1", "abc", "1.5", "+5", "2147483648", "1 OR 1=1"}) {
+            assertBadRequest(() -> AdminController.parseTopicFilter(bad));
+        }
+    }
+
+    private static AdminRepository.UserStatus userStatus(String value) {
+        return AdminController.parseChoice(value, AdminRepository.UserStatus.class, AdminRepository.UserStatus.ALL,
+                AdminController.BAD_USER_STATUS);
+    }
+
+    private static AdminRepository.ReadingStatus readingStatus(String value) {
+        return AdminController.parseChoice(value, AdminRepository.ReadingStatus.class,
+                AdminRepository.ReadingStatus.ALL, AdminController.BAD_READING_STATUS);
     }
 
     @Test

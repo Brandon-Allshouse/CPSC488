@@ -226,6 +226,94 @@ class AdminRepositoryTest {
         assertEquals(1, admins.recentActions(10).size());
     }
 
+    private List<String> usernames(String search, AdminRepository.UserStatus status) {
+        return admins.searchUsers(AdminController.likePattern(search), status, 50).stream()
+                .map(AdminRepository.AdminUser::username).toList();
+    }
+
+    @Test
+    void userSearchFiltersByStatus() {
+        long banned = TestDatabase.addUser("testuser2");
+        admins.banUser(admin, null, banned, "spam");
+        // newest first
+        assertEquals(List.of("testuser2", "testuser", "testadmin"), usernames("", AdminRepository.UserStatus.ALL));
+        assertEquals(List.of("testuser"), usernames("", AdminRepository.UserStatus.ACTIVE));
+        assertEquals(List.of("testuser2"), usernames("", AdminRepository.UserStatus.BANNED));
+        assertEquals(List.of("testadmin"), usernames("", AdminRepository.UserStatus.ADMIN));
+        // the search and the filter both apply
+        assertEquals(List.of("testuser2"), usernames("testuser", AdminRepository.UserStatus.BANNED));
+        assertTrue(usernames("testadmin", AdminRepository.UserStatus.BANNED).isEmpty());
+        // the old call still lists everyone
+        assertEquals(3, admins.searchUsers(AdminController.likePattern(""), 50).size());
+    }
+
+    private List<String> videoIds(String search, Integer topicId) {
+        return admins.searchVideos(AdminController.likePattern(search), topicId, 50).stream()
+                .map(AdminRepository.AdminVideo::youtubeId).sorted().toList();
+    }
+
+    @Test
+    void videoSearchByASubjectIncludesItsSubTopics() {
+        int algebra = TestDatabase.topicId("Algebra 2");
+        int space = TestDatabase.topicId("Space");
+        TestDatabase.addVideo("video000001", math);
+        TestDatabase.addVideo("video000002", algebra);
+        TestDatabase.addVideo("video000003", space);
+        assertEquals(List.of("video000001", "video000002", "video000003"), videoIds("", null));
+        // Algebra 2 is under Math, so picking Math finds it too
+        assertEquals(List.of("video000001", "video000002"), videoIds("", math));
+        // a sub-topic is only itself
+        assertEquals(List.of("video000002"), videoIds("", algebra));
+        assertEquals(List.of("video000003"), videoIds("", space));
+        assertEquals(List.of("video000002"), videoIds("video000002", math));
+        assertTrue(videoIds("video000003", math).isEmpty());
+        assertTrue(videoIds("", 999_999).isEmpty());
+    }
+
+    private List<String> actionTargets(String action, String search) {
+        return admins.recentActions(action, AdminController.likePattern(search), 50).stream()
+                .map(AdminRepository.AdminAction::target).toList();
+    }
+
+    @Test
+    void actionLogFiltersByActionAndSearch() {
+        long other = TestDatabase.addUser("testuser2");
+        admins.banUser(admin, null, user, "spam links");
+        admins.banUser(admin, null, other, "rude comments");
+        admins.unbanUser(admin, null, user);
+        admins.banVideo(admin, null, "video000001", "off-topic");
+        // a removal by the AI review: no admin, no IP, no reason
+        TestDatabase.exec("INSERT INTO admin_actions (admin_id, ip, action, target) VALUES (NULL, NULL, 'remove_topic', 'Bad Topic (#99)')");
+
+        assertEquals(5, actionTargets(null, "").size());
+        assertEquals(List.of("testuser2 (#" + other + ")", "testuser (#" + user + ")"), actionTargets("ban_user", ""));
+        assertEquals(List.of("video000001"), actionTargets("ban_video", ""));
+        assertTrue(actionTargets("hide_reading", "").isEmpty());
+        // matches the target, the reason or the admin, any case
+        assertEquals(List.of("testuser2 (#" + other + ")"), actionTargets(null, "TESTUSER2"));
+        assertEquals(List.of("testuser2 (#" + other + ")"), actionTargets(null, "rude"));
+        assertEquals(4, actionTargets(null, "testadmin").size());
+        assertEquals(List.of("Bad Topic (#99)"), actionTargets(null, "ai review"));
+        // both at once
+        assertEquals(List.of("testuser (#" + user + ")"), actionTargets("unban_user", "testuser"));
+        assertTrue(actionTargets("unban_user", "rude").isEmpty());
+        // a wildcard is plain text
+        assertTrue(actionTargets(null, "%").isEmpty());
+        // the export's call still gets everything
+        assertEquals(5, admins.recentActions(50).size());
+    }
+
+    @Test
+    void actionLogKeepsOnlyTheNewestMatches() {
+        for (int i = 1; i <= 3; i++) {
+            admins.banVideo(admin, null, "video00000" + i, "spam");
+        }
+        admins.banUser(admin, null, user, "spam");
+        // the limit applies after the filter, so the user ban isn't what fills it
+        List<AdminRepository.AdminAction> two = admins.recentActions("ban_video", AdminController.likePattern(""), 2);
+        assertEquals(List.of("video000003", "video000002"), two.stream().map(AdminRepository.AdminAction::target).toList());
+    }
+
     /** A typed topic under Space, reviewed at reviewedAt (SQL, or null for not yet), maybe held. */
     private int addAiTopic(String name, String reviewedAt, boolean held) {
         return (int) TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, created_by, "

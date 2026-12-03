@@ -45,6 +45,8 @@ vi.mock('../api/admin', () => ({
   fetchReportedQuizzes: vi.fn().mockResolvedValue([]),
   searchReadings: vi.fn().mockResolvedValue([]),
   isTwoStepRequired: vi.fn(() => false),
+  ADMIN_SEARCH_LIMIT: 50,
+  SECURITY_LOG_SHOWN: 100,
 }));
 
 // The admin page checks two-step verification before loading anything; say it's on.
@@ -794,7 +796,8 @@ describe('FeedPage', () => {
     fireEvent.click(menuItem('Admin'));
 
     expect(await screen.findByRole('heading', { name: 'Admin' })).toBeTruthy();
-    expect(await screen.findByText('No banned videos.')).toBeTruthy();
+    // the admin page opens on its Users tab
+    expect(await screen.findByText('No users found.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to feed' }));
     expect(screen.queryByRole('heading', { name: 'Admin' })).toBeNull();
   });

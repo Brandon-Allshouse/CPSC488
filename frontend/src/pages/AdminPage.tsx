@@ -1,20 +1,5 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import {
-  Ban,
-  BookOpen,
-  CircleAlert,
-  CircleCheck,
-  Download,
-  Film,
-  Flag,
-  History,
-  Loader2,
-  ShieldCheck,
-  Sparkles,
-  ShieldOff,
-  UserX,
-  Users,
-} from 'lucide-react';
+import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { CircleAlert, CircleCheck, Flag, Loader2, ShieldAlert, ShieldOff, Sparkles } from 'lucide-react';
 import {
   approveAiTopic,
   banUser,
@@ -35,48 +20,91 @@ import {
   searchReadings,
   searchUsers,
   searchVideos,
+  SECURITY_LOG_SHOWN,
   unbanUser,
   unbanVideo,
   unhideReading,
   type AdminAction,
+  type AdminActionType,
   type AdminReading,
   type AdminStats,
   type AdminUser,
   type AdminVideo,
   type AiTopic,
   type BannedVideo,
+  type ReadingStatusFilter,
   type ReportedQuiz,
   type SecurityEvent,
+  type UserStatusFilter,
 } from '../api/admin';
 import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import { fetchMfaStatus } from '../api/mfa';
-import { MAX_ADMIN_REASON, parseYoutubeId } from '../validation';
-import { AdminSection, BanReasonForm, DateAndIp, EmptyRow, SearchForm, TwoStepRequired } from '@/components/admin/AdminParts';
-import { ACTION_LABELS, formatDate, MILD_ACTIONS, TOPIC_STATUS_LABELS } from '@/components/admin/adminLabels';
-import ReportedQuizCard from '@/components/admin/ReportedQuizCard';
-import SecurityLogSection from '@/components/admin/SecurityLogSection';
+import { parseYoutubeId } from '../validation';
+import ActivityTab, { type ActivityView } from '@/components/admin/ActivityTab';
+import AdminOverview from '@/components/admin/AdminOverview';
+import { TwoStepRequired, type TabState } from '@/components/admin/AdminParts';
+import { needsReview, type TopicStatusFilter } from '@/components/admin/adminLabels';
+import QuizReportsTab from '@/components/admin/QuizReportsTab';
+import ReadingsTab from '@/components/admin/ReadingsTab';
+import TopicsTab from '@/components/admin/TopicsTab';
+import UsersTab from '@/components/admin/UsersTab';
+import VideosTab from '@/components/admin/VideosTab';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 
-// The page's state and requests live here; the pieces it's drawn with are in components/admin.
-// Only reachable from the profile menu when user.admin is true. Hiding the menu item is just
-// convenience: every request here is checked again by the backend, which answers 403 to non-admins.
+const TABS = [
+  { key: 'users', label: 'Users' },
+  { key: 'videos', label: 'Videos' },
+  { key: 'topics', label: 'Topics' },
+  { key: 'quizzes', label: 'Reported quizzes' },
+  { key: 'readings', label: 'Quick reads' },
+  { key: 'activity', label: 'Activity' },
+] as const;
+
+export type AdminTab = (typeof TABS)[number]['key'];
+
+// Where the open tab is remembered for this browser tab, so coming back to the page keeps it.
+export const ADMIN_TAB_KEY = 'brainfeed.admin.tab';
+
+// The remembered tab, or Users. Storage can be off or throw (private windows), which just means
+// starting on Users.
+function savedTab(): AdminTab {
+  try {
+    const saved = sessionStorage.getItem(ADMIN_TAB_KEY);
+    return TABS.find((tab) => tab.key === saved)?.key ?? 'users';
+  } catch {
+    return 'users';
+  }
+}
+
+// The page's state and requests live here; each tab's list is drawn by its own component in
+// components/admin. Only reachable from the profile menu when user.admin is true. Hiding the menu
+// item is just convenience: every request here is checked again by the backend, which answers 403
+// to non-admins.
 export default function AdminPage(navigation: PageNavigation) {
   const { user, onLogout } = navigation;
+  const [tab, setTab] = useState<AdminTab>(savedTab);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [userStatus, setUserStatus] = useState<UserStatusFilter>('all');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [videoSearch, setVideoSearch] = useState('');
+  const [videoTopic, setVideoTopic] = useState<number | null>(null);
   const [videos, setVideos] = useState<AdminVideo[]>([]);
   const [bannedVideos, setBannedVideos] = useState<BannedVideo[]>([]);
   const [actions, setActions] = useState<AdminAction[]>([]);
+  const [actionType, setActionType] = useState<AdminActionType | 'all'>('all');
+  const [actionSearch, setActionSearch] = useState('');
   const [aiTopics, setAiTopics] = useState<AiTopic[]>([]);
+  // Kept here rather than in the tabs so an attention tile can open a tab already filtered.
+  const [topicStatus, setTopicStatus] = useState<TopicStatusFilter>('all');
+  const [activityView, setActivityView] = useState<ActivityView>('actions');
+  const [failuresOnly, setFailuresOnly] = useState(false);
   const [reportedQuizzes, setReportedQuizzes] = useState<ReportedQuiz[]>([]);
   const [readingSearch, setReadingSearch] = useState('');
+  const [readingStatus, setReadingStatus] = useState<ReadingStatusFilter>('all');
   const [readings, setReadings] = useState<AdminReading[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   // Which row's "Ban" button was pressed, e.g. "user:5" or "video:dQw4w9WgXcQ".
@@ -90,6 +118,7 @@ export default function AdminPage(navigation: PageNavigation) {
   const userSearchRun = useRef(0);
   const videoSearchRun = useRef(0);
   const readingSearchRun = useRef(0);
+  const actionSearchRun = useRef(0);
   const [loaded, setLoaded] = useState(false);
   // A table failed on the first load, so its "nothing found" row can't be trusted: the error
   // gets a "Try again" that loads every table again.
@@ -101,6 +130,15 @@ export default function AdminPage(navigation: PageNavigation) {
   const [twoStep, setTwoStep] = useState<'checking' | 'on' | 'off' | 'failed'>('checking');
   // Bumped by "Try again" after a failed check, which runs the check again.
   const [checkTries, setCheckTries] = useState(0);
+
+  // Remember the open tab. Storage errors are ignored: the page works the same without it.
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ADMIN_TAB_KEY, tab);
+    } catch {
+      // nothing to do
+    }
+  }, [tab]);
 
   // 401: the session is gone, so back to login. 403: two-step got turned off (say, in another tab)
   // or not an admin (anymore). Anything else: its message.
@@ -118,17 +156,16 @@ export default function AdminPage(navigation: PageNavigation) {
 
   // The parts of the page every ban or unban changes.
   async function refreshSummary() {
-    const [newStats, newBanned, newActions, newTopics, newEvents, newReports] = await Promise.all([
+    const [newStats, newBanned, newTopics, newEvents, newReports] = await Promise.all([
       fetchAdminStats(),
       fetchBannedVideos(),
-      fetchAdminActions(),
       fetchAiTopics(),
       fetchSecurityLog(),
       fetchReportedQuizzes(),
+      reloadActions(),
     ]);
     setStats(newStats);
     setBannedVideos(newBanned);
-    setActions(newActions);
     setAiTopics(newTopics);
     setSecurityEvents(newEvents);
     setReportedQuizzes(newReports);
@@ -193,12 +230,9 @@ export default function AdminPage(navigation: PageNavigation) {
     // Runs when the page opens and on "Try again"; the user doesn't change while it's open.
   }, [user, checkTries]);
 
-  // Until the first load is done, an empty table means "still loading", not "nothing there".
-  const shown = (empty: string) => (loaded ? empty : 'Loading…');
-
   // Runs a ban or unban, then reloads what it changed. Shows the outcome either way. One at a
   // time: the ref catches a double click that lands before the buttons re-render disabled.
-  async function runAction(action: () => Promise<void>, done: string, reload: () => Promise<void>) {
+  async function runAction(action: () => Promise<void>, done: string, reload: () => Promise<void> = async () => {}) {
     if (actingRef.current) return;
     actingRef.current = true;
     setActing(true);
@@ -233,46 +267,49 @@ export default function AdminPage(navigation: PageNavigation) {
   }
 
   // Only the newest search may fill a table, so a slow earlier one can't replace newer results.
-  const reloadUsers = () => {
+  // A filter that was just changed is passed in, since the state holding it updates a render later.
+  const reloadUsers = (status = userStatus) => {
     const run = ++userSearchRun.current;
-    return searchUsers(userSearch).then((found) => {
+    return searchUsers(userSearch, status).then((found) => {
       if (run === userSearchRun.current) setUsers(found);
     });
   };
   // Same as reloadUsers, for the videos table.
-  const reloadVideos = () => {
+  const reloadVideos = (topicId = videoTopic) => {
     const run = ++videoSearchRun.current;
-    return searchVideos(videoSearch).then((found) => {
+    return searchVideos(videoSearch, topicId).then((found) => {
       if (run === videoSearchRun.current) setVideos(found);
     });
   };
 
   // Same as reloadUsers, for the Quick reads table.
-  const reloadReadings = () => {
+  const reloadReadings = (status = readingStatus) => {
     const run = ++readingSearchRun.current;
-    return searchReadings(readingSearch).then((found) => {
+    return searchReadings(readingSearch, status).then((found) => {
       if (run === readingSearchRun.current) setReadings(found);
     });
   };
 
-  // The search forms run their search and show any error at the top of the page.
-  function submitReadingSearch(e: FormEvent) {
-    e.preventDefault();
+  // Same as reloadUsers, for the admin actions table.
+  const reloadActions = (action = actionType) => {
+    const run = ++actionSearchRun.current;
+    return fetchAdminActions({ action, search: actionSearch }).then((found) => {
+      if (run === actionSearchRun.current) setActions(found);
+    });
+  };
+
+  // Runs a search right away (a filter was picked or a search submitted), showing any error at
+  // the top of the page.
+  function search(reload: () => Promise<void>) {
     setError(null);
-    reloadReadings().catch(handleError);
+    reload().catch(handleError);
   }
 
-  function submitUserSearch(e: FormEvent) {
+  // The search forms run their search on submit.
+  const onSubmit = (reload: () => Promise<void>) => (e: FormEvent) => {
     e.preventDefault();
-    setError(null);
-    reloadUsers().catch(handleError);
-  }
-
-  function submitVideoSearch(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    reloadVideos().catch(handleError);
-  }
+    search(reload);
+  };
 
   // Bans a video from a pasted link or id, which works even for videos not in the feed yet.
   async function submitVideoLink(e: FormEvent) {
@@ -287,6 +324,26 @@ export default function AdminPage(navigation: PageNavigation) {
       setVideoLinkReason('');
       await reloadVideos();
     });
+  }
+
+  // Arrow keys, Home and End move focus between tabs, as screen reader users expect from a tab
+  // list. Only the open tab is in the Tab order; Enter or Space opens the focused one.
+  function moveTabFocus(event: KeyboardEvent<HTMLDivElement>) {
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const last = buttons.length - 1;
+    const moves: Partial<Record<string, number>> = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    buttons[next].focus();
+  }
+
+  // Switching tabs closes any open reason form, since its row is no longer on screen.
+  function openTab(key: AdminTab) {
+    setTab(key);
+    setPendingBan(null);
   }
 
   if (!user?.admin) {
@@ -323,13 +380,15 @@ export default function AdminPage(navigation: PageNavigation) {
     );
   }
 
-  const statTiles: [string, number | undefined, ReactNode][] = [
-    ['Users', stats?.users, <Users key="users" />],
-    ['Banned users', stats?.bannedUsers, <UserX key="banned-users" />],
-    ['Admins', stats?.admins, <ShieldCheck key="admins" />],
-    ['Videos', stats?.videos, <Film key="videos" />],
-    ['Banned videos', stats?.bannedVideos, <Ban key="banned-videos" />],
-  ];
+  // Counts for the attention tiles and tab badges, all from lists already loaded.
+  const topicsToReview = aiTopics.filter(needsReview).length;
+  const failedEvents = securityEvents.filter((event) => event.outcome === 'failure').length;
+  const badges: Partial<Record<AdminTab, [number, string]>> = {
+    topics: [topicsToReview, 'need review'],
+    quizzes: [reportedQuizzes.length, 'reported'],
+  };
+
+  const tabState: TabState = { loaded, acting, pending: pendingBan, onPending: setPendingBan };
 
   return (
     <PageLayout {...navigation} name="admin" title="Admin" description="Ban users and videos, fix reported quizzes and Quick reads, and see what other admins did.">
@@ -351,468 +410,162 @@ export default function AdminPage(navigation: PageNavigation) {
         </Alert>
       )}
 
-      <AdminSection id="admin-overview" title="Overview" icon={<ShieldCheck />}>
-        <dl className="admin-stats grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {statTiles.map(([label, value, icon]) => (
-            <div key={label} className="rounded-lg border bg-background/50 p-4 transition-colors duration-150 hover:border-primary/50">
-              <dt className="flex items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">
-                {icon}
-                {label}
-              </dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums">{value ?? '–'}</dd>
-            </div>
-          ))}
-        </dl>
-      </AdminSection>
+      <AdminOverview
+        stats={stats}
+        attention={[
+          {
+            label: 'Topics to review',
+            count: loaded ? topicsToReview : undefined,
+            hint: 'Waiting for the AI check or held for you',
+            icon: <Sparkles />,
+            onOpen: () => { setTopicStatus('review'); openTab('topics'); },
+          },
+          {
+            label: 'Reported quizzes',
+            count: loaded ? reportedQuizzes.length : undefined,
+            hint: 'Summaries and quizzes users flagged',
+            icon: <Flag />,
+            onOpen: () => openTab('quizzes'),
+          },
+          {
+            label: 'Failed security events',
+            count: loaded ? failedEvents : undefined,
+            hint: `In the newest ${SECURITY_LOG_SHOWN} log lines`,
+            icon: <ShieldAlert />,
+            onOpen: () => { setActivityView('security'); setFailuresOnly(true); openTab('activity'); },
+          },
+        ]}
+      />
 
-      <AdminSection
-        id="admin-users"
-        title="Users"
-        icon={<Users />}
-        description="Banning logs the user out everywhere and blocks their login. Search by IP to find other accounts from the same place."
-      >
-        <SearchForm
-          label="Search users"
-          placeholder="Username, email or IP address"
-          value={userSearch}
-          onChange={setUserSearch}
-          onSubmit={submitUserSearch}
-        />
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Username</TableHead>
-              <TableHead scope="col">Email</TableHead>
-              <TableHead scope="col">Joined</TableHead>
-              <TableHead scope="col">Last login</TableHead>
-              <TableHead scope="col">Status</TableHead>
-              <TableHead scope="col" className="text-right">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {users.length === 0 && <EmptyRow columns={6}>{shown('No users found.')}</EmptyRow>}
-            {users.map((row) => (
-              <TableRow key={row.id}>
-                <TableCell className="font-medium">{row.username}</TableCell>
-                <TableCell className="text-muted-foreground">{row.email}</TableCell>
-                <TableCell>
-                  <DateAndIp date={row.createdAt} ip={row.signupIp} />
-                </TableCell>
-                <TableCell>
-                  <DateAndIp date={row.lastLoginAt} ip={row.lastLoginIp} />
-                </TableCell>
-                <TableCell>
-                  {row.admin ? (
-                    <Badge>Admin</Badge>
-                  ) : row.bannedAt ? (
-                    <Badge variant="destructive">{`Banned: ${row.banReason}`}</Badge>
-                  ) : (
-                    <Badge variant="success">Active</Badge>
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
-                  {row.admin || row.id === user.id ? null : row.bannedAt ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Unban ${row.username}`}
-                      disabled={acting}
-                      onClick={() => runAction(() => unbanUser(row.id), `Unbanned ${row.username}.`, reloadUsers)}
-                    >
-                      Unban
-                    </Button>
-                  ) : pendingBan === `user:${row.id}` ? (
-                    <BanReasonForm
-                      label={row.username}
-                      onCancel={() => setPendingBan(null)}
-                      onConfirm={(reason) => runAction(() => banUser(row.id, reason), `Banned ${row.username}.`, reloadUsers)}
-                    />
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="destructive-outline"
-                      aria-label={`Ban ${row.username}`}
-                      onClick={() => setPendingBan(`user:${row.id}`)}
-                    >
-                      Ban
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </AdminSection>
+      <div role="tablist" aria-label="Admin tools" className="flex gap-1 overflow-x-auto border-b" onKeyDown={moveTabFocus}>
+        {TABS.map(({ key, label }) => {
+          const [count, what] = badges[key] ?? [0, ''];
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`admin-tab-${key}`}
+              aria-selected={tab === key}
+              tabIndex={tab === key ? 0 : -1}
+              aria-controls="admin-panel"
+              className={cn(
+                '-mb-px flex cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground',
+                tab === key && 'border-primary text-primary hover:text-primary',
+              )}
+              onClick={() => { if (key !== tab) openTab(key); }}
+            >
+              {label}
+              {loaded && count > 0 && (
+                <>
+                  <span aria-hidden="true" className="rounded-full bg-primary/15 px-1.5 text-xs text-primary tabular-nums">{count}</span>
+                  <span className="sr-only">{`, ${count} ${what}`}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-      <AdminSection
-        id="admin-videos"
-        title="Videos"
-        icon={<Film />}
-        description="Banned videos leave the feed and everyone's liked lists, and are never fetched again."
-      >
-        <form className="admin-search flex flex-col gap-2 rounded-lg border border-dashed p-3 sm:flex-row" onSubmit={submitVideoLink}>
-          <Input
-            aria-label="YouTube link or video id"
-            placeholder="YouTube link or video id"
-            className="sm:flex-[2]"
-            value={videoLink}
-            onChange={(e) => setVideoLink(e.target.value)}
+      <div id="admin-panel" role="tabpanel" aria-labelledby={`admin-tab-${tab}`} className="flex flex-col gap-4">
+        {tab === 'users' && (
+          <UsersTab
+            {...tabState}
+            users={users}
+            selfId={user.id}
+            search={userSearch}
+            onSearchChange={setUserSearch}
+            onSearch={onSubmit(() => reloadUsers())}
+            status={userStatus}
+            onStatusChange={(status) => { setUserStatus(status); search(() => reloadUsers(status)); }}
+            onBan={(row, reason) => runAction(() => banUser(row.id, reason), `Banned ${row.username}.`, () => reloadUsers())}
+            onUnban={(row) => runAction(() => unbanUser(row.id), `Unbanned ${row.username}.`, () => reloadUsers())}
           />
-          <Input
-            aria-label="Reason for banning this link"
-            placeholder="Reason"
-            className="sm:flex-1"
-            value={videoLinkReason}
-            maxLength={MAX_ADMIN_REASON}
-            onChange={(e) => setVideoLinkReason(e.target.value)}
-          />
-          <Button type="submit" variant="destructive" disabled={acting || videoLink.trim() === '' || videoLinkReason.trim() === ''}>
-            <Ban aria-hidden="true" />
-            Ban video
-          </Button>
-        </form>
-        <p className="admin-hint -mt-2 text-xs text-muted-foreground">Works for any YouTube video, even ones not in the feed yet.</p>
-        <SearchForm
-          label="Search videos"
-          placeholder="Title, channel or id"
-          value={videoSearch}
-          onChange={setVideoSearch}
-          onSubmit={submitVideoSearch}
-        />
-        {/* Up to 50 results, so this list scrolls on its own instead of making the page huge. */}
-        <div className="max-h-[28rem] overflow-y-auto rounded-md border">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-card">
-              <TableRow>
-                <TableHead scope="col">Title</TableHead>
-                <TableHead scope="col">Channel</TableHead>
-                <TableHead scope="col">Topic</TableHead>
-                <TableHead scope="col" className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {videos.length === 0 && <EmptyRow columns={4}>{shown('No videos found.')}</EmptyRow>}
-              {videos.map((video) => (
-                <TableRow key={video.youtubeId}>
-                  <TableCell className="max-w-80 truncate font-medium" title={video.title}>
-                    {video.title}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{video.channelTitle}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{video.topic}</Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {pendingBan === `video:${video.youtubeId}` ? (
-                      <BanReasonForm
-                        label={video.title}
-                        onCancel={() => setPendingBan(null)}
-                        onConfirm={(reason) =>
-                          runAction(() => banVideo(video.youtubeId, reason), `Banned "${video.title}".`, reloadVideos)
-                        }
-                      />
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="destructive-outline"
-                        aria-label={`Ban ${video.title}`}
-                        onClick={() => setPendingBan(`video:${video.youtubeId}`)}
-                      >
-                        Ban
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </AdminSection>
-
-      <AdminSection
-        id="admin-banned-videos"
-        title="Banned videos"
-        icon={<Ban />}
-        description="An unbanned video comes back the next time its topic is refreshed."
-      >
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Video</TableHead>
-              <TableHead scope="col">Reason</TableHead>
-              <TableHead scope="col">Banned by</TableHead>
-              <TableHead scope="col">Date</TableHead>
-              <TableHead scope="col" className="text-right">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {bannedVideos.length === 0 && <EmptyRow columns={5}>{shown('No banned videos.')}</EmptyRow>}
-            {bannedVideos.map((video) => (
-              <TableRow key={video.youtubeId}>
-                <TableCell className="max-w-72 truncate font-medium">{video.title ?? video.youtubeId}</TableCell>
-                <TableCell>{video.reason}</TableCell>
-                <TableCell className="text-muted-foreground">{video.bannedBy ?? 'Deleted account'}</TableCell>
-                <TableCell className="text-muted-foreground">{formatDate(video.bannedAt)}</TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Unban ${video.title ?? video.youtubeId}`}
-                    disabled={acting}
-                    onClick={() =>
-                      runAction(() => unbanVideo(video.youtubeId), `Unbanned ${video.title ?? video.youtubeId}.`, reloadVideos)
-                    }
-                  >
-                    Unban
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </AdminSection>
-
-      <AdminSection
-        id="admin-ai-topics"
-        title="AI-added topics"
-        icon={<Sparkles />}
-        description="Topics users added with the AI topic finder. Only the people who follow a new topic see it until the AI review passes it. Ones the review couldn't clear are held here, first in the list, until you approve or remove them. Removing one also removes its videos and blocks the name, so it can't be added again."
-      >
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Topic</TableHead>
-              <TableHead scope="col">Subject</TableHead>
-              <TableHead scope="col">Added by</TableHead>
-              <TableHead scope="col">Date</TableHead>
-              <TableHead scope="col">Picked by</TableHead>
-              <TableHead scope="col">Seen by</TableHead>
-              <TableHead scope="col" className="text-right">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {aiTopics.length === 0 && <EmptyRow columns={7}>{shown('No AI-added topics yet.')}</EmptyRow>}
-            {aiTopics.map((topic) => (
-              <TableRow key={topic.id}>
-                <TableCell className="font-medium">{topic.name}</TableCell>
-                <TableCell className="text-muted-foreground">{topic.subject ?? 'New subject'}</TableCell>
-                <TableCell className="text-muted-foreground">{topic.addedBy ?? 'Deleted account'}</TableCell>
-                <TableCell className="text-muted-foreground">{formatDate(topic.createdAt)}</TableCell>
-                <TableCell className="tabular-nums">{topic.picks}</TableCell>
-                <TableCell className="text-muted-foreground">{TOPIC_STATUS_LABELS[topic.status]}</TableCell>
-                <TableCell className="text-right">
-                  {pendingBan === `topic:${topic.id}` ? (
-                    <BanReasonForm
-                      verb="remove"
-                      label={topic.name}
-                      onCancel={() => setPendingBan(null)}
-                      onConfirm={(reason) =>
-                        runAction(() => removeAiTopic(topic.id, reason), `Removed "${topic.name}".`, async () => {})
-                      }
-                    />
-                  ) : (
-                    <div className="flex justify-end gap-2">
-                      {topic.status !== 'listed' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`Approve ${topic.name}`}
-                          disabled={acting}
-                          onClick={() => runAction(() => approveAiTopic(topic.id), `Approved "${topic.name}".`, async () => {})}
-                        >
-                          Approve
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="destructive-outline"
-                        aria-label={`Remove ${topic.name}`}
-                        onClick={() => setPendingBan(`topic:${topic.id}`)}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </AdminSection>
-
-      <AdminSection
-        id="admin-quiz-reports"
-        title="Reported quizzes"
-        icon={<Flag />}
-        description="Summaries and quizzes users said are wrong, most reported first. Rewrite deletes it so the AI writes a new one the next time the video is opened; points already earned stay. Dismiss keeps it and clears the reports."
-      >
-        {reportedQuizzes.length === 0 && <p className="py-4 text-center text-sm text-muted-foreground">{shown('No reported quizzes.')}</p>}
-        {reportedQuizzes.map((quiz) => (
-          <ReportedQuizCard
-            key={quiz.youtubeId}
-            quiz={quiz}
-            pending={pendingBan === `rewrite:${quiz.youtubeId}` ? 'rewrite' : pendingBan === `dismiss:${quiz.youtubeId}` ? 'dismiss' : null}
-            onAsk={(kind) => setPendingBan(`${kind}:${quiz.youtubeId}`)}
-            onCancel={() => setPendingBan(null)}
-            onRewrite={(reason) =>
-              runAction(() => rewriteQuiz(quiz.youtubeId, reason), `The quiz for "${quiz.title}" will be written again.`, async () => {})
-            }
-            onDismiss={(reason) =>
-              runAction(() => dismissQuizReports(quiz.youtubeId, reason), `Dismissed the reports on "${quiz.title}".`, async () => {})
+        )}
+        {tab === 'videos' && (
+          <VideosTab
+            {...tabState}
+            videos={videos}
+            bannedVideos={bannedVideos}
+            search={videoSearch}
+            onSearchChange={setVideoSearch}
+            onSearch={onSubmit(() => reloadVideos())}
+            topicId={videoTopic}
+            onTopicChange={(topicId) => { setVideoTopic(topicId); search(() => reloadVideos(topicId)); }}
+            link={videoLink}
+            onLinkChange={setVideoLink}
+            linkReason={videoLinkReason}
+            onLinkReasonChange={setVideoLinkReason}
+            onBanLink={submitVideoLink}
+            onBan={(video, reason) => runAction(() => banVideo(video.youtubeId, reason), `Banned "${video.title}".`, () => reloadVideos())}
+            onUnban={(video) =>
+              runAction(() => unbanVideo(video.youtubeId), `Unbanned ${video.title ?? video.youtubeId}.`, () => reloadVideos())
             }
           />
-        ))}
-      </AdminSection>
-
-      <AdminSection
-        id="admin-readings"
-        title="Quick reads"
-        icon={<BookOpen />}
-        description="Wikipedia openings shown in the feed. Refresh has it looked up again within about 10 minutes. Hide stops showing it, even after refreshes, until you unhide it."
-      >
-        <SearchForm
-          label="Search Quick reads"
-          placeholder="Topic name"
-          value={readingSearch}
-          onChange={setReadingSearch}
-          onSubmit={submitReadingSearch}
-        />
-        <div className="max-h-[28rem] overflow-y-auto rounded-md border">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-card">
-              <TableRow>
-                <TableHead scope="col">Topic</TableHead>
-                <TableHead scope="col">Article</TableHead>
-                <TableHead scope="col">Updated</TableHead>
-                <TableHead scope="col">Status</TableHead>
-                <TableHead scope="col" className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {readings.length === 0 && <EmptyRow columns={5}>{shown('No Quick reads found.')}</EmptyRow>}
-              {/* Wikipedia text: plain text only. The link is built by the backend from a page id. */}
-              {readings.map((reading) => (
-                <TableRow key={reading.topicId}>
-                  <TableCell>
-                    <div className="font-medium">{reading.topic}</div>
-                    {reading.subject && <div className="text-xs text-muted-foreground">{reading.subject}</div>}
-                  </TableCell>
-                  <TableCell className="max-w-96">
-                    {reading.title && reading.url ? (
-                      <a href={reading.url} target="_blank" rel="noopener noreferrer" className="font-medium underline-offset-2 hover:underline">
-                        {reading.title}
-                      </a>
-                    ) : (
-                      <span className="text-muted-foreground">{reading.fetchedAt ? 'No article fits' : 'Not looked up yet'}</span>
-                    )}
-                    {reading.extract && <p className="line-clamp-2 text-xs text-muted-foreground">{reading.extract}</p>}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    {reading.fetchedAt ? formatDate(reading.fetchedAt) : 'Never'}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-1">
-                      {reading.hidden ? <Badge variant="destructive">Hidden</Badge> : <Badge variant="success">Shown</Badge>}
-                      {reading.refreshRequested && <Badge variant="secondary">Refresh asked</Badge>}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {pendingBan === `reading:${reading.topicId}` ? (
-                      <BanReasonForm
-                        verb="hide"
-                        label={reading.topic}
-                        onCancel={() => setPendingBan(null)}
-                        onConfirm={(reason) =>
-                          runAction(() => hideReading(reading.topicId, reason), `Hid the Quick read for ${reading.topic}.`, reloadReadings)
-                        }
-                      />
-                    ) : (
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          aria-label={`Refresh the Quick read for ${reading.topic}`}
-                          disabled={acting || reading.fetchedAt === null || reading.refreshRequested}
-                          onClick={() =>
-                            runAction(
-                              () => refreshReading(reading.topicId),
-                              `The Quick read for ${reading.topic} will be looked up again within about 10 minutes.`,
-                              reloadReadings,
-                            )
-                          }
-                        >
-                          Refresh
-                        </Button>
-                        {reading.hidden ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            aria-label={`Unhide the Quick read for ${reading.topic}`}
-                            disabled={acting}
-                            onClick={() =>
-                              runAction(() => unhideReading(reading.topicId), `The Quick read for ${reading.topic} is shown again.`, reloadReadings)
-                            }
-                          >
-                            Unhide
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="destructive-outline"
-                            aria-label={`Hide the Quick read for ${reading.topic}`}
-                            onClick={() => setPendingBan(`reading:${reading.topicId}`)}
-                          >
-                            Hide
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </AdminSection>
-
-      <AdminSection id="admin-actions" title="Recent admin actions" icon={<History />}>
-        <div className="mb-3 flex justify-end">
-          <Button variant="outline" size="sm" onClick={() => void exportAuditLog()} disabled={downloading}>
-            <Download aria-hidden="true" />
-            {downloading ? 'Preparing file...' : 'Download full log (CSV)'}
-          </Button>
-        </div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Date</TableHead>
-              <TableHead scope="col">Admin</TableHead>
-              <TableHead scope="col">Action</TableHead>
-              <TableHead scope="col">Target</TableHead>
-              <TableHead scope="col">IP</TableHead>
-              <TableHead scope="col">Reason</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {actions.length === 0 && <EmptyRow columns={6}>{shown('Nothing yet.')}</EmptyRow>}
-            {actions.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell className="text-muted-foreground">{formatDate(entry.createdAt)}</TableCell>
-                <TableCell>{entry.admin ?? 'Deleted account'}</TableCell>
-                <TableCell>
-                  <Badge variant={MILD_ACTIONS.includes(entry.action) ? 'secondary' : 'destructive'}>
-                    {ACTION_LABELS[entry.action]}
-                  </Badge>
-                </TableCell>
-                <TableCell className="font-mono text-xs">{entry.target}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{entry.ip ?? 'Unknown'}</TableCell>
-                <TableCell>{entry.reason ?? ''}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </AdminSection>
-
-      <SecurityLogSection events={securityEvents} loaded={loaded} refreshing={reloadingLog} onRefresh={() => void reloadSecurityLog()} />
+        )}
+        {tab === 'topics' && (
+          <TopicsTab
+            {...tabState}
+            topics={aiTopics}
+            status={topicStatus}
+            onStatusChange={setTopicStatus}
+            onApprove={(topic) => runAction(() => approveAiTopic(topic.id), `Approved "${topic.name}".`)}
+            onRemove={(topic, reason) => runAction(() => removeAiTopic(topic.id, reason), `Removed "${topic.name}".`)}
+          />
+        )}
+        {tab === 'quizzes' && (
+          <QuizReportsTab
+            {...tabState}
+            quizzes={reportedQuizzes}
+            onRewrite={(quiz, reason) => runAction(() => rewriteQuiz(quiz.youtubeId, reason), `The quiz for "${quiz.title}" will be written again.`)}
+            onDismiss={(quiz, reason) => runAction(() => dismissQuizReports(quiz.youtubeId, reason), `Dismissed the reports on "${quiz.title}".`)}
+          />
+        )}
+        {tab === 'readings' && (
+          <ReadingsTab
+            {...tabState}
+            readings={readings}
+            search={readingSearch}
+            onSearchChange={setReadingSearch}
+            onSearch={onSubmit(() => reloadReadings())}
+            status={readingStatus}
+            onStatusChange={(status) => { setReadingStatus(status); search(() => reloadReadings(status)); }}
+            onRefresh={(reading) =>
+              runAction(
+                () => refreshReading(reading.topicId),
+                `The Quick read for ${reading.topic} will be looked up again within about 10 minutes.`,
+                () => reloadReadings(),
+              )
+            }
+            onHide={(reading, reason) =>
+              runAction(() => hideReading(reading.topicId, reason), `Hid the Quick read for ${reading.topic}.`, () => reloadReadings())
+            }
+            onUnhide={(reading) =>
+              runAction(() => unhideReading(reading.topicId), `The Quick read for ${reading.topic} is shown again.`, () => reloadReadings())
+            }
+          />
+        )}
+        {tab === 'activity' && (
+          <ActivityTab
+            loaded={loaded}
+            view={activityView}
+            onViewChange={setActivityView}
+            actions={actions}
+            actionType={actionType}
+            onActionTypeChange={(action) => { setActionType(action); search(() => reloadActions(action)); }}
+            actionSearch={actionSearch}
+            onActionSearchChange={setActionSearch}
+            onActionSearch={onSubmit(() => reloadActions())}
+            downloading={downloading}
+            onDownload={() => void exportAuditLog()}
+            events={securityEvents}
+            failuresOnly={failuresOnly}
+            onFailuresOnlyChange={setFailuresOnly}
+            refreshingLog={reloadingLog}
+            onRefreshLog={() => void reloadSecurityLog()}
+          />
+        )}
+      </div>
     </PageLayout>
   );
 }

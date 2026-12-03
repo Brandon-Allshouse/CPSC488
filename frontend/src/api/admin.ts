@@ -110,14 +110,38 @@ export interface AiTopic {
   status: 'listed' | 'waiting' | 'held';
 }
 
+// The most rows the user, video, Quick read and admin action searches send back
+// (AdminController.SEARCH_LIMIT). A list this long probably has more the admin can't see yet.
+export const ADMIN_SEARCH_LIMIT = 50;
+
+/** Which users the users table asks for. */
+export type UserStatusFilter = 'all' | 'active' | 'banned' | 'admin';
+
+/** Which Quick reads the table asks for: refresh = a refresh is waiting, missing = no article fits. */
+export type ReadingStatusFilter = 'all' | 'shown' | 'hidden' | 'refresh' | 'missing';
+
+/** One kind of admin action, as the backend names it. */
+export type AdminActionType = AdminAction['action'];
+
+// Builds a query string from the filters that are set. Left-out values ('all' or empty) aren't
+// sent at all, so the backend uses its default and the old URLs stay the same.
+function withParams(path: string, params: Record<string, string | undefined>): string {
+  const set = Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined && entry[1] !== '');
+  return set.length === 0 ? path : `${path}?${new URLSearchParams(set)}`;
+}
+
 /** The counts for the Overview tiles: users, banned users, admins, videos and banned videos. */
 export async function fetchAdminStats(): Promise<AdminStats> {
   return request<AdminStats>('/api/admin/stats');
 }
 
-/** Users whose username, email or either IP matches `search`, newest first (at most 50). */
-export async function searchUsers(search: string): Promise<AdminUser[]> {
-  const { users } = await request<{ users: AdminUser[] }>(`/api/admin/users?${new URLSearchParams({ q: search })}`);
+/**
+ * Users whose username, email or either IP matches `search`, newest first (at most 50). `status`
+ * narrows it to active, banned or admin accounts on the server, so it isn't only the first 50.
+ */
+export async function searchUsers(search: string, status: UserStatusFilter = 'all'): Promise<AdminUser[]> {
+  const path = withParams('/api/admin/users', { q: search, status: status === 'all' ? undefined : status });
+  const { users } = await request<{ users: AdminUser[] }>(path);
   return users;
 }
 
@@ -131,11 +155,13 @@ export async function unbanUser(userId: number): Promise<void> {
   await request<void>(`/api/admin/users/${userId}/ban`, { method: 'DELETE' });
 }
 
-/** Videos in the feed whose title, channel or id matches `search` (at most 50). */
-export async function searchVideos(search: string): Promise<AdminVideo[]> {
-  const { videos } = await request<{ videos: AdminVideo[] }>(
-    `/api/admin/videos?${new URLSearchParams({ q: search })}`,
-  );
+/**
+ * Videos in the feed whose title, channel or id matches `search`, newest first (at most 50).
+ * `topicId` keeps one topic's videos; a subject's id includes its sub-topics.
+ */
+export async function searchVideos(search: string, topicId: number | null = null): Promise<AdminVideo[]> {
+  const path = withParams('/api/admin/videos', { q: search, topic: topicId === null ? undefined : String(topicId) });
+  const { videos } = await request<{ videos: AdminVideo[] }>(path);
   return videos;
 }
 
@@ -158,9 +184,18 @@ export async function unbanVideo(youtubeId: string): Promise<void> {
   await request<void>(`/api/admin/banned-videos/${encodeURIComponent(youtubeId)}`, { method: 'DELETE' });
 }
 
-/** The 50 newest admin actions (bans, removals, quiz and Quick read fixes). The CSV has them all. */
-export async function fetchAdminActions(): Promise<AdminAction[]> {
-  const { actions } = await request<{ actions: AdminAction[] }>('/api/admin/actions');
+/**
+ * The 50 newest admin actions (bans, removals, quiz and Quick read fixes), optionally only one
+ * kind and only ones whose admin, target or reason matches `search`. The CSV has them all.
+ */
+export async function fetchAdminActions(
+  filter: { action?: AdminActionType | 'all'; search?: string } = {},
+): Promise<AdminAction[]> {
+  const path = withParams('/api/admin/actions', {
+    action: filter.action === 'all' ? undefined : filter.action,
+    q: filter.search,
+  });
+  const { actions } = await request<{ actions: AdminAction[] }>(path);
   return actions;
 }
 
@@ -257,11 +292,13 @@ export async function dismissQuizReports(youtubeId: string, reason: string): Pro
   });
 }
 
-/** Quick reads whose topic matches `search`, including hidden ones and topics with no article. */
-export async function searchReadings(search: string): Promise<AdminReading[]> {
-  const { readings } = await request<{ readings: AdminReading[] }>(
-    `/api/admin/readings?${new URLSearchParams({ q: search })}`,
-  );
+/**
+ * Quick reads whose topic matches `search`, including hidden ones and topics with no article (at
+ * most 50). `status` keeps only shown, hidden, refresh-asked or article-less ones.
+ */
+export async function searchReadings(search: string, status: ReadingStatusFilter = 'all'): Promise<AdminReading[]> {
+  const path = withParams('/api/admin/readings', { q: search, status: status === 'all' ? undefined : status });
+  const { readings } = await request<{ readings: AdminReading[] }>(path);
   // Same check as the feed's Quick reads: a bad link is dropped, so it can't become a javascript:
   // or off-site link on the admin page.
   return readings.map((reading) => (reading.url === null || isArticleUrl(reading.url) ? reading : { ...reading, url: null }));

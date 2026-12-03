@@ -14,6 +14,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -87,19 +88,47 @@ public class AdminRepository {
     }
 
     /**
-     * Newest users first, matching the username, the email, or either IP address, so admins can
-     * find other accounts from the same place. {@code pattern} is a ready-made ILIKE pattern (see
-     * AdminController.likePattern).
+     * The ?status= filter on the admin user search. Each value carries its own fixed piece of SQL,
+     * so nothing an admin types ever becomes part of the query text.
      */
+    public enum UserStatus {
+        /** Everyone. */
+        ALL("true"),
+        /** Regular accounts that can use the site: not banned and not admins. */
+        ACTIVE("banned_at IS NULL AND NOT is_admin"),
+        /** Banned accounts. */
+        BANNED("banned_at IS NOT NULL"),
+        /** Admins. */
+        ADMIN("is_admin");
+
+        private final String sql;
+
+        UserStatus(String sql) {
+            this.sql = sql;
+        }
+    }
+
+    /** Every user matching {@code pattern}; see {@link #searchUsers(String, UserStatus, int)}. */
     public List<AdminUser> searchUsers(String pattern, int limit) {
+        return searchUsers(pattern, UserStatus.ALL, limit);
+    }
+
+    /**
+     * Newest users first, matching the username, the email, or either IP address, so admins can
+     * find other accounts from the same place, and narrowed to one {@code status}. The filter runs
+     * here rather than on the page, so it isn't only applied to the first {@code limit} rows.
+     * {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
+     */
+    public List<AdminUser> searchUsers(String pattern, UserStatus status, int limit) {
         String sql = "SELECT " + USER_COLUMNS + """
 
                 FROM users
-                WHERE username ILIKE ? ESCAPE '\\' OR email ILIKE ? ESCAPE '\\'
-                   OR host(signup_ip) ILIKE ? ESCAPE '\\' OR host(last_login_ip) ILIKE ? ESCAPE '\\'
+                WHERE (username ILIKE ? ESCAPE '\\' OR email ILIKE ? ESCAPE '\\'
+                   OR host(signup_ip) ILIKE ? ESCAPE '\\' OR host(last_login_ip) ILIKE ? ESCAPE '\\')
+                  AND (%s)
                 ORDER BY created_at DESC, id DESC
                 LIMIT ?
-                """;
+                """.formatted(status.sql);
         return query(sql, ps -> {
             for (int i = 1; i <= 4; i++) {
                 ps.setString(i, pattern);
@@ -151,12 +180,22 @@ public class AdminRepository {
         });
     }
 
-    /** Videos in the feed whose title, channel or id matches. */
+    /** Videos in the feed whose title, channel or id matches, from any topic. */
     public List<AdminVideo> searchVideos(String pattern, int limit) {
+        return searchVideos(pattern, null, limit);
+    }
+
+    /**
+     * Videos in the feed whose title, channel or id matches, newest first. With a {@code topicId},
+     * only that topic's videos and, when it's a subject, its sub-topics' too, so picking "Math"
+     * also finds the Algebra videos. Null means every topic.
+     */
+    public List<AdminVideo> searchVideos(String pattern, Integer topicId, int limit) {
         String sql = """
                 SELECT v.youtube_id, v.title, v.channel_title, t.name AS topic
                 FROM videos v JOIN topics t ON t.id = v.topic_id
-                WHERE v.title ILIKE ? ESCAPE '\\' OR v.channel_title ILIKE ? ESCAPE '\\' OR v.youtube_id ILIKE ? ESCAPE '\\'
+                WHERE (v.title ILIKE ? ESCAPE '\\' OR v.channel_title ILIKE ? ESCAPE '\\' OR v.youtube_id ILIKE ? ESCAPE '\\')
+                  AND (CAST(? AS integer) IS NULL OR t.id = ? OR t.parent_id = ?)
                 ORDER BY v.fetched_at DESC, v.youtube_id
                 LIMIT ?
                 """;
@@ -164,7 +203,10 @@ public class AdminRepository {
             ps.setString(1, pattern);
             ps.setString(2, pattern);
             ps.setString(3, pattern);
-            ps.setInt(4, limit);
+            for (int i = 4; i <= 6; i++) {
+                ps.setObject(i, topicId, Types.INTEGER);
+            }
+            ps.setInt(7, limit);
         }, rs -> new AdminVideo(rs.getString("youtube_id"), rs.getString("title"),
                 rs.getString("channel_title"), rs.getString("topic")));
     }
@@ -416,20 +458,51 @@ public class AdminRepository {
     }
 
     /**
-     * Topics with a stored reading (or hidden), matching a name pattern: hidden ones first, then
-     * by name. {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
+     * The ?status= filter on the admin Quick reads list. Like {@link UserStatus}, each value is a
+     * fixed piece of SQL ({@code t} is the topic, {@code r} its stored reading, if any).
      */
+    public enum ReadingStatus {
+        /** Topics with a stored reading, found or not, plus hidden ones (the list before filters existed). */
+        ALL("r.topic_id IS NOT NULL OR t.reading_hidden"),
+        /** What readers see: not hidden, with an article. */
+        SHOWN("NOT t.reading_hidden AND r.title IS NOT NULL"),
+        /** Hidden by an admin. */
+        HIDDEN("t.reading_hidden"),
+        /** Waiting for the lookup an admin asked for. */
+        REFRESH("r.refresh_requested"),
+        /**
+         * Not hidden but nothing to show: never looked up yet, or looked up with no article found.
+         * Includes topics with no stored row at all, which ALL leaves out.
+         */
+        MISSING("NOT t.reading_hidden AND r.title IS NULL");
+
+        private final String sql;
+
+        ReadingStatus(String sql) {
+            this.sql = sql;
+        }
+    }
+
+    /** Readings matching a name pattern; see {@link #readings(String, ReadingStatus, int)}. */
     public List<AdminReading> readings(String pattern, int limit) {
+        return readings(pattern, ReadingStatus.ALL, limit);
+    }
+
+    /**
+     * Topics matching a name pattern, narrowed to one {@code status}: hidden ones first, then by
+     * name. {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
+     */
+    public List<AdminReading> readings(String pattern, ReadingStatus status, int limit) {
         String sql = """
                 SELECT t.id, t.name, p.name AS subject, r.page_id, r.title, r.extract, r.fetched_at,
                        t.reading_hidden, coalesce(r.refresh_requested, false) AS refresh_requested
                 FROM topics t
                 LEFT JOIN topics p ON p.id = t.parent_id
                 LEFT JOIN topic_readings r ON r.topic_id = t.id
-                WHERE (r.topic_id IS NOT NULL OR t.reading_hidden) AND t.name ILIKE ? ESCAPE '\\'
+                WHERE (%s) AND t.name ILIKE ? ESCAPE '\\'
                 ORDER BY t.reading_hidden DESC, lower(t.name), t.id
                 LIMIT ?
-                """;
+                """.formatted(status.sql);
         return query(sql, ps -> {
             ps.setString(1, pattern);
             ps.setInt(2, limit);
@@ -499,17 +572,45 @@ public class AdminRepository {
             + " AND a.action = 'remove_topic' THEN '" + AI_REVIEW + "' ELSE u.username END";
 
     /**
-     * The newest admin actions, newest first, for the admin page and the CSV export. Removals by the
-     * background AI review show {@link #AI_REVIEW} as the admin.
+     * Every kind of admin action, as stored in admin_actions.action. The ?action= filter on the
+     * admin log only takes one of these.
+     */
+    public static final List<String> ACTIONS = List.of("ban_user", "unban_user", "ban_video", "unban_video",
+            "remove_topic", "approve_topic", "rewrite_quiz", "dismiss_quiz_reports", "refresh_reading",
+            "hide_reading", "unhide_reading");
+
+    /**
+     * The newest admin actions, newest first, for the CSV export (which is never filtered).
+     * Removals by the background AI review show {@link #AI_REVIEW} as the admin.
      */
     public List<AdminAction> recentActions(int limit) {
+        return recentActions(null, "%%", limit);
+    }
+
+    /**
+     * The newest admin actions of one kind ({@code action}, one of {@link #ACTIONS}, or null for
+     * all), whose admin, target or reason matches {@code pattern}, newest first. The admin is
+     * matched as shown, so searching "AI review" finds the background review's removals. Missing
+     * values (a deleted admin, no reason) count as empty text, so an empty search still lists them.
+     */
+    public List<AdminAction> recentActions(String action, String pattern, int limit) {
         String sql = """
-                SELECT a.id, %s AS admin, a.action, a.target, a.reason, host(a.ip) AS ip, a.created_at
+                SELECT a.id, %1$s AS admin, a.action, a.target, a.reason, host(a.ip) AS ip, a.created_at
                 FROM admin_actions a LEFT JOIN users u ON u.id = a.admin_id
+                WHERE (CAST(? AS text) IS NULL OR a.action = ?)
+                  AND (coalesce(%1$s, '') ILIKE ? ESCAPE '\\' OR a.target ILIKE ? ESCAPE '\\'
+                       OR coalesce(a.reason, '') ILIKE ? ESCAPE '\\')
                 ORDER BY a.created_at DESC, a.id DESC
                 LIMIT ?
                 """.formatted(ADMIN_LABEL);
-        return query(sql, ps -> ps.setInt(1, limit), rs -> new AdminAction(rs.getLong("id"),
+        return query(sql, ps -> {
+            ps.setString(1, action);
+            ps.setString(2, action);
+            for (int i = 3; i <= 5; i++) {
+                ps.setString(i, pattern);
+            }
+            ps.setInt(6, limit);
+        }, rs -> new AdminAction(rs.getLong("id"),
                 rs.getString("admin"), rs.getString("action"), rs.getString("target"),
                 rs.getString("reason"), rs.getString("ip"), rs.getObject("created_at", OffsetDateTime.class)));
     }

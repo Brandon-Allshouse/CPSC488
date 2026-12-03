@@ -370,14 +370,14 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | Method | Path                                    | Body / query      | Success response                                                     |
 |--------|-----------------------------------------|-------------------|----------------------------------------------------------------------|
 | GET    | `/api/admin/stats`                      | none              | `200 { users, bannedUsers, admins, videos, bannedVideos }`           |
-| GET    | `/api/admin/users`                      | `?q=text`         | `200 { users }`, up to 50 matching username, email or IP address, newest first |
+| GET    | `/api/admin/users`                      | `?q=text&status=` | `200 { users }`, up to 50 matching username, email or IP address, newest first. `status`: `all` (default), `active` (not banned, not admin), `banned` or `admin` |
 | PUT    | `/api/admin/users/{id}/ban`             | `{ reason }`      | `204`; bans and logs them out everywhere. `400` for yourself or an admin |
 | DELETE | `/api/admin/users/{id}/ban`             | none              | `204`; `404` if they weren't banned                                  |
-| GET    | `/api/admin/videos`                     | `?q=text`         | `200 { videos }`, up to 50 matching title, channel or id             |
+| GET    | `/api/admin/videos`                     | `?q=text&topic=`  | `200 { videos }`, up to 50 matching title, channel or id. `topic` (a topic id, optional) keeps that topic's videos, and a subject's id keeps its sub-topics' too |
 | GET    | `/api/admin/banned-videos`              | none              | `200 { videos }`, the 200 newest bans                                |
 | PUT    | `/api/admin/banned-videos/{youtubeId}`  | `{ reason }`      | `204`; removes it from the feed and everyone's liked lists for good  |
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
-| GET    | `/api/admin/actions`                    | none              | `200 { actions }`, the 50 most recent admin actions (bans, unbans, topic removals and approvals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP |
+| GET    | `/api/admin/actions`                    | `?action=&q=text` | `200 { actions }`, the 50 most recent matching admin actions (bans, unbans, topic removals and approvals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP and show the admin as `AI review`. `action` is one action name (below) or `all` (default); `q` matches the admin (including `AI review`), target or reason |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
 | GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is plain digits from 1 (default 100), and anything above 500 means 500, however long; anything else (`abc`, `0`, `1.5`, `-1`) is a `400` |
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, up to 200 AI-added topics: `{ id, name, subject, addedBy, createdAt, picks, status }`. `status` is `held` (the AI review couldn't clear it), `waiting` (not reviewed yet) or `listed` (everyone sees it); held, then waiting, come first, then the rest newest first |
@@ -386,7 +386,7 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |
 | POST   | `/api/admin/quiz-reports/{youtubeId}/rewrite` | `{ reason }` | `204`; deletes the summary and quiz and its reports, so it's written again the next time someone opens the video. Points stay (see "How scoring works"). `404` if the video has no quiz |
 | DELETE | `/api/admin/quiz-reports/{youtubeId}`   | `{ reason }`      | `204`; clears the video's reports and keeps its quiz. `404` if it has none |
-| GET    | `/api/admin/readings`                   | `?q=topic`        | `200 { readings }`, up to 50 topics with a stored Quick read (or a hidden one) whose name matches, hidden first: `{ topicId, topic, subject, title, extract, url, fetchedAt, hidden, refreshRequested }`. `title`, `extract` and `url` are null when no article fits |
+| GET    | `/api/admin/readings`                   | `?q=topic&status=` | `200 { readings }`, up to 50 topics with a stored Quick read (or a hidden one) whose name matches, hidden first: `{ topicId, topic, subject, title, extract, url, fetchedAt, hidden, refreshRequested }`. `title`, `extract` and `url` are null when no article fits. `status`: `all` (default), `shown` (not hidden, has an article), `hidden`, `refresh` (refresh asked for) or `missing` (not hidden, no article: looked up with none found, or never looked up, which `all` leaves out) |
 | POST   | `/api/admin/readings/{topicId}/refresh` | none              | `204`; the reading is looked up again on `ReadingRefresher`'s next run (within about 10 minutes), never from the request. `404` if the topic has no stored reading yet |
 | PUT    | `/api/admin/readings/{topicId}/hidden`  | `{ reason }`      | `204`; the topic's Quick read isn't shown until it's unhidden, even after refreshes. `404` for an unknown topic |
 | DELETE | `/api/admin/readings/{topicId}/hidden`  | none              | `204`; shows it again. `404` if it wasn't hidden |
@@ -396,5 +396,20 @@ lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged
 IP), and they're never included in any non-admin response. A reason (1-200 characters, one line) is
 required for every ban, topic removal, quiz rewrite, report dismissal and Quick read hide. Banning a video works for any YouTube id, even one the feed hasn't fetched
 yet.
+
+**List filters.** The filters above run in the database, so they apply to every row, not just the
+50 that come back. Each is a fixed list of values (or a topic id) and is never put into the SQL
+text. Missing or empty means no filter, so plain `GET`s work as before. Anything else is a `400`:
+
+| Parameter | Allowed | `400 { error }` |
+|---|---|---|
+| `users?status=` | `all`, `active`, `banned`, `admin` | `"Status must be all, active, banned or admin."` |
+| `readings?status=` | `all`, `shown`, `hidden`, `refresh`, `missing` | `"Status must be all, shown, hidden, refresh or missing."` |
+| `videos?topic=` | a topic id from 1 to 2147483647 (spaces around it are ignored; an id with no topic finds nothing) | `"Topic must be a topic id (a whole number from 1 up)."` |
+| `actions?action=` | `all`, `ban_user`, `unban_user`, `ban_video`, `unban_video`, `remove_topic`, `approve_topic`, `rewrite_quiz`, `dismiss_quiz_reports`, `refresh_reading`, `hide_reading`, `unhide_reading` | `"Unknown action."` |
+| `q` (all four) | up to 100 characters; `%`, `_` and `\` are searched for as plain text | `"Search is too long."` |
+
+Values are case-sensitive (`banned`, not `Banned`). The CSV export (`/api/admin/actions/export`)
+takes no filters and always has every action.
 
 There is no endpoint that makes someone an admin; see "Admin accounts" in the [README](../README.md#admin-accounts).
