@@ -221,7 +221,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
             return (
               <details
                 key={subject.id}
-                className="subject group rounded-lg border bg-background/40 transition-colors duration-150 open:bg-background/70"
+                className="subject group rounded-lg border bg-card transition-colors duration-150 open:bg-muted"
                 open={open}
               >
                 <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 font-medium select-none">
@@ -234,7 +234,7 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
                     <>
                       {/* Read out as "Math · 2 picked"; the dot is hidden on screen. */}
                       <span className="sr-only"> · </span>
-                      <span className="subject-count ml-auto rounded-full bg-primary/15 px-2 py-0.5 text-xs font-semibold text-primary">
+                      <span className="subject-count ml-auto rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
                         {picked} picked
                       </span>
                     </>
@@ -255,8 +255,8 @@ export default function InterestsPage({ initial, onSave, onCancel, isGuest, noti
                         aria-pressed={isPicked}
                         onClick={() => toggle(topic.id)}
                         className={cn(
-                          'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary/60 active:scale-95',
-                          isPicked && 'border-primary bg-primary/15 text-primary',
+                          'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary active:scale-95',
+                          isPicked && 'border-primary bg-primary-soft font-medium text-primary',
                         )}
                       >
                         {isPicked && <Check aria-hidden="true" className="size-3.5" />}

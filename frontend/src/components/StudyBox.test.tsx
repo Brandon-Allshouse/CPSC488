@@ -6,6 +6,7 @@ import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type VideoStud
 import StudyBox, { STUDY_GIVE_UP_MS, STUDY_POLL_MS, STUDY_SLOW_AFTER_MS, STUDY_SLOW_POLL_MS } from './StudyBox';
 
 vi.mock('../api/study', () => ({ fetchVideoStudy: vi.fn(), answerVideoQuestion: vi.fn() }));
+vi.mock('../api/flashcards', () => ({ fetchVideoFlashcards: vi.fn(), fetchReadingFlashcards: vi.fn(), addToDeck: vi.fn() }));
 
 const ready: VideoStudy = {
   status: 'ready',
@@ -29,6 +30,13 @@ afterEach(() => {
 });
 
 describe('StudyBox', () => {
+  it('has a Flashcards section under the summary that waits for its own click', () => {
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
+    expect(screen.getByRole('region', { name: 'Flashcards for this video' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show flashcards' })).toBeTruthy();
+    expect(fetchVideoStudy).not.toHaveBeenCalled();
+  });
+
   it('waits for a click before asking the backend', () => {
     render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
     expect(screen.getByText('Video Summary')).toBeTruthy();
@@ -49,8 +57,9 @@ describe('StudyBox', () => {
     render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
     fireEvent.click(screen.getByRole('button', { name: 'Summarize and quiz me' }));
     expect(await screen.findByText(ready.summary)).toBeTruthy();
-    expect(screen.getByText('1. What do plants use to make food?')).toBeTruthy();
-    expect(screen.getByText('2. Where does photosynthesis happen?')).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Question 1 of 2 What do plants use to make food?' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Question 2 of 2 Where does photosynthesis happen?' })).toBeTruthy();
+    expect(screen.getByText('Answered 0 of 2')).toBeTruthy();
     expect(screen.getByText(/Written by AI/)).toBeTruthy();
   });
 
@@ -270,9 +279,40 @@ describe('StudyBox answers', () => {
     await screen.findByText('Correct.');
     expect(screen.queryByText(/You got/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Roots' }));
-    expect((await screen.findByText(/You got 1 of 2 right/)).textContent).toContain('+10 points');
+    const score = await screen.findByText(/You got 1 of 2 right/);
+    expect(score.textContent).toContain('1/2');
+    expect(score.textContent).toContain('+10 points');
     fireEvent.click(screen.getByRole('button', { name: 'See the leaderboard' }));
     expect(onShowLeaderboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles a 5-question quiz: counts as you go and scores out of 5', async () => {
+    const five: VideoStudy = {
+      status: 'ready',
+      summary: 'Plants make food from light.',
+      questions: ['One', 'Two', 'Three', 'Four', 'Five'].map((n) => ({
+        question: `Question ${n}?`,
+        options: [`${n} right`, `${n} wrong`, `${n} also wrong`, `${n} still wrong`],
+      })),
+    };
+    vi.mocked(fetchVideoStudy).mockResolvedValue(five);
+    vi.mocked(answerVideoQuestion).mockImplementation(async (_id, _question, choice) =>
+      result({ correct: choice === 0, answerIndex: 0, pointsEarned: choice === 0 ? 10 : 0 }));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByRole('group', { name: 'Question 5 of 5 Question Five?' })).toBeTruthy();
+    expect(screen.getByText('Answered 0 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'One right' }));
+    expect(await screen.findByText('Answered 1 of 5 · 1 right')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Two wrong' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Three right' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Four right' }));
+    expect(screen.queryByText(/You got/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Five right' }));
+    const score = await screen.findByText(/You got 4 of 5 right/);
+    expect(score.textContent).toContain('4/5');
+    expect(score.textContent).toContain('+40 points');
+    // the last question was sent as question 4, the highest the backend takes
+    expect(answerVideoQuestion).toHaveBeenLastCalledWith('dQw4w9WgXcQ', 4, 0);
   });
 
   it('retake clears the answers', async () => {

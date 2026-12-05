@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { fetchReadings, type Reading } from '../api/readings';
 
 /**
- * Quick reads (Wikipedia openings) for the picked topics, in the feed seed's order. They're extra:
+ * Quick reads (openings from Wikipedia, Wikibooks and Wikiversity, and arXiv abstracts) for the picked topics, in the feed seed's order. They're extra:
  * if they can't be loaded the feed is just videos, with no error shown.
  */
 export function useReadings(topicIds: number[], seed: number): Reading[] {

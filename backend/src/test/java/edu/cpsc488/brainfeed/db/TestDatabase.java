@@ -91,6 +91,8 @@ public final class TestDatabase {
         exec("DELETE FROM youtube_searches");
         exec("UPDATE topics SET videos_fetched_at = NULL");
         exec("DELETE FROM topic_readings");
+        // goes with the videos and readings above already; this catches anything left over
+        exec("DELETE FROM flashcard_sets");
         exec("UPDATE topics SET reading_hidden = false WHERE reading_hidden");
     }
 

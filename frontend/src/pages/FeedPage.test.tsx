@@ -81,6 +81,14 @@ vi.mock('../api/feed', () => ({
 }));
 
 vi.mock('../api/readings', () => ({ fetchReadings: vi.fn() }));
+vi.mock('../api/flashcards', () => ({
+  fetchDeck: vi.fn().mockResolvedValue({ total: 0, due: 0, max: 500, boxes: [0, 0, 0, 0, 0], nextDueAt: null, cards: [] }),
+  reviewCard: vi.fn(),
+  removeFromDeck: vi.fn(),
+  fetchVideoFlashcards: vi.fn(),
+  fetchReadingFlashcards: vi.fn(),
+  addToDeck: vi.fn(),
+}));
 
 // The Up next column repeats the feed's titles; it has its own tests in UpNext.test.tsx. The
 // props it gets are checked here, for the video positions with Quick reads in between.
@@ -350,6 +358,16 @@ describe('FeedPage', () => {
     fireEvent.click(menuItem('Your videos'));
     expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     expect(await within(screen.getByRole('region', { name: 'Study notebook' })).findByRole('button', { name: 'Notebook lesson' })).toBeTruthy();
+  });
+
+  it('opens My flashcards from the Profile menu', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    renderFeed();
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(menuItem('Flashcards'));
+    expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Flashcards' }).getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByText(/No flashcards yet/)).toBeTruthy();
   });
 
   it('updates the feed bookmark after removing a notebook video from Your videos', async () => {
@@ -1181,11 +1199,16 @@ describe('suggestSubjects', () => {
 
 describe('FeedPage Quick reads', () => {
   const reading: Reading = {
+    id: 3,
     topicId: 28,
     topicName: 'Calculus',
+    source: 'wikipedia',
+    sourceName: 'Wikipedia',
     title: 'Calculus',
     extract: 'Calculus is the study of continuous change.',
     url: 'https://en.wikipedia.org/?curid=5176',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
   };
 
   it('asks for readings for the picked topics with the feed seed', async () => {

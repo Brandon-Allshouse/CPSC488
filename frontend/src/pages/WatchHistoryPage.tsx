@@ -189,7 +189,7 @@ export default function WatchHistoryPage({ onOpenVideo, onHistoryChanged, ...nav
           <section key={group.label} aria-labelledby={`history-${group.label}`} className="border-b last:border-b-0">
             <h2
               id={`history-${group.label}`}
-              className="bg-muted/40 px-4 py-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+              className="bg-muted px-4 py-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase"
             >
               {group.label}
             </h2>
@@ -203,7 +203,7 @@ export default function WatchHistoryPage({ onOpenVideo, onHistoryChanged, ...nav
   // One history row: thumbnail, title (opens it in the feed), channel, when, and a remove button.
   function renderVideo(video: WatchedVideo) {
     return (
-      <li key={video.youtubeId} className="flex items-center gap-4 px-4 py-3 transition-colors duration-150 hover:bg-muted/40">
+      <li key={video.youtubeId} className="flex items-center gap-4 px-4 py-3 transition-colors duration-150 hover:bg-muted">
         <img
           src={thumbnailUrl(video.youtubeId, 'mq')}
           alt=""
@@ -221,7 +221,7 @@ export default function WatchHistoryPage({ onOpenVideo, onHistoryChanged, ...nav
             {video.title}
           </button>
           <p className="truncate text-sm text-muted-foreground">{video.creator}</p>
-          <p className="text-xs text-muted-foreground/80">
+          <p className="text-xs text-muted-foreground">
             <time dateTime={video.watchedAt}>{timeAgo(video.watchedAt)}</time>
           </p>
         </div>

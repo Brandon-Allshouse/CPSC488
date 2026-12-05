@@ -23,7 +23,7 @@ export default function AuthLayout({ name, title, description, className, aside,
   const card = (
     <Card
       aria-labelledby={`${name}-title`}
-      className={cn('w-full max-w-md animate-fade-in-up border-border/70 shadow-2xl', className)}
+      className={cn('w-full max-w-md animate-fade-in-up shadow-2xl', className)}
       role="region"
     >
       <CardHeader className="gap-2">

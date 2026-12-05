@@ -89,6 +89,7 @@ export default function ReportedQuizCard({ quiz, pending, onAsk, onCancel, onRew
         ))}
       </ol>
       <p className="text-xs text-muted-foreground">
+        {`${quiz.questions.length} ${quiz.questions.length === 1 ? 'question' : 'questions'}. `}
         {`Written ${formatDate(quiz.writtenAt)} from the video's ${quiz.source === 'transcript' ? 'captions' : 'title and description'}.`}
       </p>
     </article>

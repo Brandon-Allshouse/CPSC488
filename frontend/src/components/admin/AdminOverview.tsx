@@ -32,7 +32,7 @@ export default function AdminOverview({ stats, attention }: { stats: AdminStats 
     <AdminSection id="admin-overview" title="Overview" icon={<ShieldCheck />}>
       <dl className="admin-stats grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {statTiles.map(([label, value, icon]) => (
-          <div key={label} className="rounded-lg border bg-background/50 px-3 py-2">
+          <div key={label} className="rounded-lg border bg-muted px-3 py-2">
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">
               {icon}
               {label}
@@ -51,7 +51,7 @@ export default function AdminOverview({ stats, attention }: { stats: AdminStats 
                 onClick={onOpen}
                 className={cn(
                   'flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors duration-150 outline-none hover:border-primary/50 focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                  count ? 'border-primary/40 bg-primary/5' : 'bg-background/50',
+                  count ? 'border-primary bg-primary-soft' : 'bg-muted',
                 )}
               >
                 <span aria-hidden="true" className="text-muted-foreground [&_svg]:size-4">{icon}</span>

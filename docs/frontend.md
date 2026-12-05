@@ -11,6 +11,43 @@ short source files you copy into `src/components/ui/` and own. Colors come from 
 top of `src/styles/index.css` (`background`, `card`, `primary`, `muted`, `destructive`, ...), so changing a
 color there changes it everywhere. Icons come from [lucide-react](https://lucide.dev).
 
+### Colors and contrast
+
+Both themes are built in layers, so the page, the frames around it and the cards on it never blend
+together (the first version had white cards on a near-white page, and one flat dark slab in dark mode):
+
+| Token | Used for | Light | Dark |
+| --- | --- | --- | --- |
+| `background` | the page | cool blue-gray `oklch(0.94 0.014 260)` | deep `oklch(0.18 0.02 265)` |
+| `card` / `popover` | cards, menus, inputs, outline buttons | white | lifted `oklch(0.26 …)` / `oklch(0.29 …)` |
+| `header` / `sidebar` | the top bar / the feed's side columns | white / `oklch(0.97 …)` | `oklch(0.23 …)` / `oklch(0.21 …)` |
+| `muted` | panels inside a card, table headers, row hover | same as the page | a step above cards |
+| `primary` | buttons, links, the active tab's underline, focus rings | blue `oklch(0.5 0.2 262)` | `oklch(0.74 0.15 262)` |
+| `primary-soft` | what's selected or active: picked topic chips, the current sidebar item and tab, liked/saved buttons, your leaderboard row, stat icons, the Study box, the Quick read label | pale blue | dark blue |
+| `success-soft` / `destructive-soft` | right / wrong quiz answers, success and error alerts and badges, the pressed dislike button | pale green / red | dark green / red |
+| `border` / `input` | card and divider lines / the outline of text fields and selects | `oklch(0.84 …)` / `oklch(0.62 …)` | `oklch(0.42 …)` / `oklch(0.6 …)` |
+
+Rules to keep when changing a color or a component:
+
+- Use the tokens (`bg-primary-soft`, `bg-success-soft`, `text-muted-foreground`, ...), not fixed
+  colors (`bg-white`, `text-gray-500`, `text-emerald-600`) or opacity tricks (`bg-primary/10`,
+  `text-muted-foreground/80`, `opacity-60` on text). Fixed colors ignore dark mode, and opacity
+  lowers contrast by an amount nobody checks. The video frame (`bg-black`) and the shade over a
+  thumbnail are the only exceptions.
+- Selected things get more than a color change: the `primary-soft` fill, `primary` text and a
+  `primary` border or underline, plus `aria-pressed`/`aria-selected`/`aria-current`.
+- WCAG 2.2 AA: text at least 4.5:1 against the surface it's on; field outlines, focus rings and
+  the outlines that show a selected or answered option at least 3:1 (SC 1.4.11). Focus rings stay
+  on (`:focus-visible` in `index.css`, `focus-visible:ring-*` in the components).
+
+`src/styles/contrast.test.ts` enforces this. It reads `index.css`, converts every `oklch()` token of
+`:root` and `.dark` to sRGB (`src/lib/contrast.ts`, itself tested on known colors) and checks each
+text/surface pair the app uses for 4.5:1, inputs and rings for 3:1, that cards stand apart from the
+page (at least 1.15:1 and 0.06 lightness), that borders, the header, sidebar, muted panels and soft
+fills differ from cards, and that both themes define the same tokens. A color change that breaks
+any of these fails `npm test`. A new token needs a line in `@theme inline`
+(`--color-name: var(--name);`) to work as a Tailwind class, and a pair in the test if text sits on it.
+
 ## Getting around
 
 - **The BrainFeed logo and name** (top left, on every signed-in page) go back to the feed. On the
@@ -37,20 +74,32 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   with each feed request. Signed-in users' votes are saved on the server, and signing in deletes
   the browser's guest votes. After any vote the feed asks for page 0 again (same seed, skipping
   videos already shown), since the vote reorders what comes next.
-- **Quick reads:** after every 5 videos the feed shows a card with the opening of a picked
-  topic's Wikipedia article (`ReadingCard.tsx`), as tall as a video so scrolling and ↓/J work the
+- **Quick reads:** after every 5 videos the feed shows a card with a short read about a picked
+  topic (`ReadingCard.tsx`): the opening of its Wikipedia article, a Wikibooks or Wikiversity page,
+  or an arXiv abstract. `feedItems.mixSources` deals them out source by source so two cards in a
+  row aren't from the same site. Cards are as tall as a video so scrolling and ↓/J work the
   same (on a short screen, ↓/↑ first scroll through a reading's text, then move on). If readings
   load after you've scrolled past one's spot, the feed keeps the card you're on in place. Each reading shows once, in the feed seed's order; when they run out it's just videos. The
-  card credits Wikipedia, links the CC BY-SA license and "Read the full article" (new tab,
-  `noopener noreferrer`). The text is untrusted and shown as plain React text, and
-  `api/readings.ts` drops any reading whose link isn't `https://en.wikipedia.org/?curid=<number>`.
+  card says "Quick read from Wikibooks" (or its source), and its footer gives the credit its
+  license asks for: "From Wikibooks, shortened. Text available under CC BY-SA 4.0", or for arXiv
+  "Paper abstract from arXiv, shortened. Shared under CC0 1.0" plus arXiv's requested thanks, with
+  the license linked; the link says "Read the full article", "Read it in the book", "Read the full
+  lesson" or "Read the paper" (new tab, `noopener noreferrer`). The card's element id and React key
+  use the reading's own `id`, since a topic can have one card per source. The text is untrusted
+  and shown as plain React text, and `api/readings.ts` drops any reading whose link doesn't match
+  its own source's pattern (`https://en.wikipedia.org/?curid=<n>`, the same for Wikibooks and
+  Wikiversity, `https://arxiv.org/abs/<id>`) or whose license link isn't one of the two Creative
+  Commons pages.
   If readings can't be loaded the feed is just videos, with no error. Up next still counts videos
   only (`lib/feedItems.ts` maps between card and video positions).
 - **Explore more subjects** (under "Up next"): up to four subjects the feed isn't built from yet.
   "Add" saves it to your interests (in the browser only for guests) and the feed starts over with
   it mixed in. Which four you see changes each visit (`suggestSubjects` in `FeedPage.tsx`).
 - **Video Summary** (under each video): pressing play, or "Summarize and quiz me", asks for the
-  video's summary and 2 quiz questions. The first time anyone asks for a video it takes 10-60
+  video's summary and quiz (5 questions, or 3-4 when the model's others failed the checks; an older
+  2-question quiz gets 3 more the next time it's opened). Each question is labelled "Question 2 of
+  5"; above them, "Answered 2 of 5 · 1 right" (read out politely by screen readers) and a row of
+  segments turning green or red as you go, and at the end the score as "4/5". The first time anyone asks for a video it takes 10-60
   seconds while the model writes it; after that it's saved and shows up instantly for everyone.
   Picking an answer sends it to the backend, which says whether it's right and why. Signed-in users
   see "+10 points" for a right first answer and their streak; guests see "Log in to earn points".
@@ -66,6 +115,25 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
   you were shown. Click a video title to watch it in the feed. Built in `MissedQuestionsPanel.tsx`.
+- **Flashcards** (under each video's summary in `StudyBox.tsx`, and on each Quick read in
+  `ReadingCard.tsx`; built in `FlashcardsPanel.tsx`): nothing is asked for until "Show
+  flashcards" is pressed, so scrolling never queues work. Then it polls like the summary (every 2
+  seconds, every 5 after 30, gives up after 3 minutes with "Try again") and shows one card at a
+  time with Previous/Next and "Card 2 of 8". The card (`FlipCard.tsx`) is a real button, so a
+  click, Space or Enter flips it; its label names the side showing, and a polite live region reads
+  the back after a flip. With "reduce motion" on (`prefersReducedMotion` in `lib/motion.ts`) the
+  side just changes instead of the 3D turn. Signed-in users get "Add card" and "Add all to my
+  flashcards" (cards already saved show "Added"); guests see "Log in to save cards to My
+  flashcards." A full deck or a rate limit shows the backend's message; if an admin replaced the
+  set while it was open, the new one loads. Cards are LLM text: plain React text only.
+- **Your videos → Flashcards** (signed in only; also "Flashcards" in the Profile menu and the
+  sidebar, which open this tab): tiles for cards due now, cards in the deck (of 500), cards in box
+  5 and cards reviewed this visit, then **Study**: the cards due when the tab opened, one at a
+  time. Flip it (Space or Enter), then "Got it" or "Still learning"; the server moves it between
+  the Leitner boxes and it leaves the session. When none are left it says "Done for now", how the
+  session went and the date of the next review. **All cards** lists every card with its box, next
+  review and where it came from, with a button to remove it. A card reviewed or removed in another
+  tab is skipped. Built in `FlashcardStudyPanel.tsx`.
 - **Under each video:** "YouTube" opens the video on youtube.com in a new tab, and "Copy link"
   copies that link. Copying needs https or localhost; otherwise the button says "Couldn't copy".
 - **Summary tiles** at the top of Watch history (videos watched, today, channels, top channel) and
@@ -90,7 +158,7 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
     exam prep"), and removes it if it's harmful (see [ai-features.md](ai-features.md)).
   Topics users added have a small sparkle next to their name. Picks made while typing are kept.
 - **Your videos** (Profile menu): tabs for Saved (the Study notebook, then playlists), Learning
-  progress and Review (signed-in users), Liked and Disliked. ←/→, Home and End move between the
+  progress, Review and Flashcards (signed-in users), Liked and Disliked. ←/→, Home and End move between the
   tabs; Enter or Space opens one. "Study notebook" in the Profile menu or the
   sidebar opens the same page scrolled to the notebook. The notebook searches titles, creators and
   note text, filters by videos with or without a note, and downloads all notes as a text file; the
@@ -106,28 +174,34 @@ color there changes it everywhere. Icons come from [lucide-react](https://lucide
   for or held from the AI review, reported quizzes, failed events in the loaded security log),
   counted from lists already loaded. Each tile is a button that opens its tab, already filtered
   (Topics on "Needs review", the security log on "Failures only"). Below that is a tab bar (Users,
-  Videos, Topics, Reported quizzes, Quick reads, Activity; arrow keys/Home/End move between tabs,
+  Videos, Topics, Reported quizzes, Quick reads, Flashcards, Activity; arrow keys/Home/End move between tabs,
   counts on Topics and Reported quizzes when something is waiting). Only the open tab is drawn, and
   the open tab is kept in `sessionStorage` (`brainfeed.admin.tab`) so coming back keeps it. Each list
   has a toolbar (search, filter buttons or a select, and a "12 shown" line; a server search that
   comes back with 50 rows says "Showing the newest 50. Narrow the search to see others.") and scrolls
   in its own box with a sticky header, so the page stays short. Filters on the server (re-run on
   change; only the newest answer is kept): user status, video topic (a subject includes its topics),
-  Quick read status ("No article yet" also lists topics never looked up) and admin action type plus
+  Quick read status ("Nothing found yet" also lists topics a source never looked up) and source, and admin action type plus
   text. Filters on the page: banned videos by text, topics by status and name, reported quizzes by
   reason (and sorted by most reported or newest report), and the security log by event, failures
   and text. Videos switches between "In the feed" and "Banned", with ban-by-link on top; Activity
   switches between admin actions (with the CSV download) and the security log. Each tab is its own
   component in `components/admin/` (`UsersTab`, `VideosTab`, `TopicsTab`, `QuizReportsTab`,
-  `ReadingsTab`, `ActivityTab`, `AdminOverview`); the page keeps the shared state and requests.
+  `ReadingsTab`, `FlashcardsTab`, `ActivityTab`, `AdminOverview`); the page keeps the shared state
+  and requests, except **Flashcards**, which loads its own list when opened: the 50 newest
+  flashcard sets (searchable by title) with every card, who wrote them and how many people saved
+  them, and "Rewrite" (with a reason) to delete a bad set, and the copies people saved, so a new
+  one is written the next time its video or Quick read is opened.
   **Reported quizzes** lists videos by report count with the summary, every
   question with its answer marked, the explanation, the reason counts and what reporters typed;
   "Rewrite" (a new quiz is written the next time the video is opened; points stay) and "Dismiss"
   (keeps the quiz, clears the reports) each ask for a reason first. **Quick reads** searches topics
-  by name and shows each one's Wikipedia article, when it was fetched and whether it's hidden;
-  "Refresh" has it looked up again within about 10 minutes, "Hide" (with a reason) stops showing it
-  until "Unhide", even across refreshes. All of it is shown as plain text, and an article link is
-  only shown if it's a `https://en.wikipedia.org/?curid=<number>` link (same check as the feed).
+  by name, one row per topic and source, with the source, the page or paper, when it was fetched
+  and whether it's hidden ("Hidden (whole topic)" for a topic hidden as a whole); "Refresh" has that
+  source look it up again within about 10 minutes, "Hide" (with a reason; only for a stored reading)
+  stops showing that one source's read until "Unhide", even across refreshes. "Unhide all" undoes a
+  whole-topic hide. All of it is shown as plain text, and a link is only shown if it matches its
+  source's pattern (same check as the feed).
   Tables say "Loading…" until the first answers arrive, and only one ban, unban, hide or refresh
   runs at a time, so a double click sends one request.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you

@@ -14,17 +14,41 @@ export type FeedItem =
   | { kind: 'reading'; reading: Reading };
 
 /**
- * Videos in order, with the next unused reading after every `every` videos. Each reading shows
- * once; when they run out the feed is just videos. A reading only comes after a video, so the
- * feed always opens with a video.
+ * The readings taking turns between sources (Wikipedia, then Wikibooks, then arXiv, then
+ * Wikipedia again...), each source's in the order given, so the feed shows variety instead of a
+ * run from one site. The backend already sends them this way; this keeps it so whatever it sends.
+ * Sources take their turns in the order they first appear.
+ */
+export function mixSources(readings: Reading[]): Reading[] {
+  const bySource = new Map<string, Reading[]>();
+  for (const reading of readings) {
+    const list = bySource.get(reading.source);
+    if (list) list.push(reading);
+    else bySource.set(reading.source, [reading]);
+  }
+  const queues = [...bySource.values()];
+  const mixed: Reading[] = [];
+  for (let turn = 0; mixed.length < readings.length; turn++) {
+    for (const queue of queues) {
+      if (turn < queue.length) mixed.push(queue[turn]);
+    }
+  }
+  return mixed;
+}
+
+/**
+ * Videos in order, with the next unused reading after every `every` videos, taking turns between
+ * sources (see mixSources). Each reading shows once; when they run out the feed is just videos.
+ * A reading only comes after a video, so the feed always opens with a video.
  */
 export function interleaveReadings(videos: FeedVideo[], readings: Reading[], every = VIDEOS_PER_READING): FeedItem[] {
   const items: FeedItem[] = [];
+  const mixed = mixSources(readings);
   let used = 0;
   videos.forEach((video, videoIndex) => {
     items.push({ kind: 'video', video, videoIndex });
-    if ((videoIndex + 1) % every === 0 && used < readings.length) {
-      items.push({ kind: 'reading', reading: readings[used++] });
+    if ((videoIndex + 1) % every === 0 && used < mixed.length) {
+      items.push({ kind: 'reading', reading: mixed[used++] });
     }
   });
   return items;
@@ -42,10 +66,10 @@ export function videoIndexAt(items: FeedItem[], itemIndex: number): number {
   return 0;
 }
 
-/** True if both are the same card: the same video, or the same topic's reading. */
+/** True if both are the same card: the same video, or the same reading. */
 export function sameItem(a: FeedItem, b: FeedItem): boolean {
   if (a.kind === 'video' && b.kind === 'video') return a.video.youtubeId === b.video.youtubeId;
-  if (a.kind === 'reading' && b.kind === 'reading') return a.reading.topicId === b.reading.topicId;
+  if (a.kind === 'reading' && b.kind === 'reading') return a.reading.id === b.reading.id;
   return false;
 }
 

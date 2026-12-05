@@ -83,6 +83,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const [view, setView] = useState<'feed' | 'liked' | 'history' | 'leaderboard' | 'admin' | 'account'>('feed');
   // Set when Your videos was opened from a "Study notebook" link, so it scrolls to the notebook.
   const [focusNotebook, setFocusNotebook] = useState(false);
+  // Set when Your videos was opened from a "Flashcards" link, so it opens on that tab.
+  const [focusFlashcards, setFocusFlashcards] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -246,8 +248,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     user,
     onBack: () => setView('feed'),
     onEditInterests,
-    onShowLikedVideos: () => { setFocusNotebook(false); setView('liked'); },
-    onShowNotebook: () => { setFocusNotebook(true); setView('liked'); },
+    onShowLikedVideos: () => { setFocusNotebook(false); setFocusFlashcards(false); setView('liked'); },
+    onShowNotebook: () => { setFocusNotebook(true); setFocusFlashcards(false); setView('liked'); },
+    onShowFlashcards: user ? () => { setFocusNotebook(false); setFocusFlashcards(true); setView('liked'); } : undefined,
     onShowLeaderboard: showLeaderboard,
     onShowHistory: () => setView('history'),
     onShowAdmin: () => setView('admin'),
@@ -261,6 +264,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         <YourVideosPage
           {...navigation}
           focusNotebook={focusNotebook}
+          focusFlashcards={focusFlashcards}
           onOpenVideo={openSavedVideo}
           onRemoveNotebookVideo={removeNotebookVideo}
           playlists={playlists}
@@ -288,6 +292,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         onEditInterests={onEditInterests}
         onShowLikedVideos={navigation.onShowLikedVideos}
         onShowNotebook={navigation.onShowNotebook}
+        onShowFlashcards={navigation.onShowFlashcards}
         onShowLeaderboard={navigation.onShowLeaderboard}
         onShowHistory={navigation.onShowHistory}
         onShowAdmin={navigation.onShowAdmin}
@@ -303,6 +308,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onEditInterests={onEditInterests}
           onShowLikedVideos={navigation.onShowLikedVideos}
           onShowNotebook={navigation.onShowNotebook}
+          onShowFlashcards={navigation.onShowFlashcards}
           onShowHistory={navigation.onShowHistory}
           onShowLeaderboard={navigation.onShowLeaderboard}
           onShowAdmin={navigation.onShowAdmin}
@@ -336,7 +342,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
             )}
             {items.map((item) => {
               if (item.kind === 'reading') {
-                return <ReadingCard key={`reading-${item.reading.topicId}`} reading={item.reading} />;
+                return <ReadingCard key={`reading-${item.reading.id}`} reading={item.reading} />;
               }
               const video = item.video;
               return (
@@ -412,7 +418,7 @@ function FeedMessage({ icon, role, children }: { icon: ReactNode; role?: string;
       className="feed-message mx-auto flex max-w-md animate-fade-in-up flex-col items-center gap-2 px-6 py-16 text-center"
       role={role}
     >
-      <span aria-hidden="true" className="mb-2 flex size-14 items-center justify-center rounded-full bg-muted [&_svg]:size-6">
+      <span aria-hidden="true" className="mb-2 flex size-14 items-center justify-center rounded-full border bg-card shadow-sm [&_svg]:size-6">
         {icon}
       </span>
       {children}

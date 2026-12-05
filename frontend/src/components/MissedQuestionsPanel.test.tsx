@@ -192,3 +192,16 @@ it('renders LLM and YouTube text as plain text, never HTML', async () => {
   expect(container.querySelector('img')).toBeNull();
   expect(container.textContent).toContain(sneaky);
 });
+
+it('retries the last question of a 5-question quiz by its own number', async () => {
+  // quizzes have up to 5 questions now, so a miss can be question 4 (counting from 0)
+  const fifth = structuredClone(list);
+  fifth.topics[1].questions[0].questionIndex = 4;
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(fifth);
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ ...right, answerIndex: 2 });
+  show();
+  await screen.findByText('When should you review?');
+  fireEvent.click(within(question('When should you review?')).getByRole('button', { name: /After a gap/ }));
+  expect(retryMissedQuestion).toHaveBeenCalledWith('video000002', 4, 2);
+  expect(await screen.findByText('Cleared.')).toBeTruthy();
+});

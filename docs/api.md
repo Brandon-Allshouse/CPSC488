@@ -91,7 +91,7 @@ day and 20 per IP per 15 minutes (`429`). Passwords count against the login limi
 | PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice. `409` for a new vote when the user already has 1,000 likes and dislikes |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
 | GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching }`; see below. `seed` is any whole number and `page` 0-100, both 0 when left out or blank |
-| GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ topicId, topicName, title, extract, url }] }`; see "Quick reads" |
+| GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ id, topicId, topicName, source, sourceName, title, extract, url, license, licenseUrl }] }`; see "Quick reads" |
 
 Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
 has its subject's id; a topic a user typed can also sit under a seeded sub-subject (Cybersecurity ›
@@ -159,19 +159,31 @@ may be someone else's.
 ### Quick reads
 
 `/api/readings` returns up to 30 Quick reads for the topics and everything under them (the same
-topics the feed covers). A Quick read is the opening of the topic's Wikipedia article: `title`
-is the article's title, `extract` is a few whole sentences (at most 700 characters, paragraphs
-separated by a blank line) and `url` is always `https://en.wikipedia.org/?curid=<page id>`. The
-order is shuffled by `seed`, so pass the feed's seed. Two topics that found the same article show
-it once, and typed topics only get one after their AI review. The frontend shows one after every
-5 videos, each once.
+topics the feed covers). A topic can have one from each source: the opening of its Wikipedia
+article, of a Wikibooks or Wikiversity page, or an arXiv abstract. `title` is the page's or
+paper's title and `extract` is a few whole sentences (at most 700 characters, paragraphs separated
+by a blank line), both plain text. The other fields:
+
+| Field | Meaning |
+|---|---|
+| `id` | The reading's own id (`topic_readings.id`); it stays the same when the reading is refreshed |
+| `source` | `wikipedia`, `wikibooks`, `wikiversity` or `arxiv` |
+| `sourceName` | How to credit it: `Wikipedia`, `Wikibooks`, `Wikiversity`, `arXiv` |
+| `url` | Always built by the backend from the source's fixed site and a checked id: `https://en.wikipedia.org/?curid=<n>`, `https://en.wikibooks.org/?curid=<n>`, `https://en.wikiversity.org/?curid=<n>` or `https://arxiv.org/abs/<arXiv id>` |
+| `license`, `licenseUrl` | `CC BY-SA 4.0` (the wikis) or `CC0 1.0` (arXiv), and the license's page on creativecommons.org |
+
+The fields from before sources were added (`topicId`, `topicName`, `title`, `extract`, `url`) are
+unchanged. The order is shuffled by `seed`, so pass the feed's seed, and takes turns between
+sources (one from each source, then the next one from each...). Two topics that found the same
+page show it once, and typed topics only get one after their AI review. The frontend shows one
+after every 5 videos, each once.
 
 It's public like the feed, and it only reads the `topic_readings` table: no request ever makes
-the backend contact Wikipedia. `ReadingRefresher` fills that table in the background (see
-[architecture.md](architecture.md#wikipedia-quick-reads)). Topic ids follow the feed's rules (1 to
+the backend contact a source. `ReadingRefresher` fills that table in the background (see
+[architecture.md](architecture.md#quick-reads)). Topic ids follow the feed's rules (1 to
 200 numbers, otherwise a `400`); ids that aren't topics just match nothing. A topic without a
-reading yet (or with no article that clearly fits) simply has none, and neither does a topic whose
-reading an admin hid (see the Admin API).
+reading yet (or with nothing that clearly fits) simply has none from that source, and an admin can
+hide one source's reading or all of a topic's (see the Admin API).
 
 ## Watch history API
 
@@ -274,8 +286,13 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 
 `status` is one of:
 
-- `ready`: `summary` (a string) and `questions` (1-3 of `{ question, options }`, where `options`
-  has 4 strings) are included. The right answer and explanation only come back from `answers`.
+- `ready`: `summary` (a string) and `questions` (1-5 of `{ question, options }`, where `options`
+  has 4 strings) are included. New quizzes have 3-5 questions (5 asked for; fewer when the
+  model's other questions failed the checks), and `question` in `answers` is 0-4. A quiz written
+  before quizzes had 5 questions comes back with its 1-2 questions while 3 more are written in the
+  background, under the same limits as the feed prefetch; the next request gets all of them, with
+  the old ones still first, so an answer already given keeps meaning the same question.
+  The right answer and explanation only come back from `answers`.
   `source` is `"transcript"` when the model read the video's captions and `"description"` when it
   only had the YouTube description (also for quizzes written before transcripts).
 - `pending`: it's being written. The first request for a video starts this. Ask again in a few seconds.
@@ -324,11 +341,46 @@ leaderboard. A right retry clears the question for good; a wrong one leaves it o
 | Method | Path | Body | Success response |
 |--------|------|------|------------------|
 | GET    | `/api/me/missed-questions` | none | `200 { total, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt }] }] }`. `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned. Never includes the answer or explanation. `429` past 600 a minute per IP |
-| POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared }` (`cleared` equals `correct`). `400` for a bad id or anything but whole numbers 0-2 / 0-3 (unknown fields too); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
+| POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared }` (`cleared` equals `correct`). `400` for a bad id or anything but whole numbers 0-4 / 0-3 (unknown fields too); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
 
 Misses are read straight from `quiz_attempts`; only the clears are stored, in
 `missed_question_clears`. When several right retries for one question arrive at once, one gets
 `200` and the rest `404`, which is why the Review tab allows one retry at a time.
+
+## Flashcards API
+
+Flashcards written by the LLM from one video or one Quick read (`flashcards/`), and each signed-in
+user's own deck. A source's set is written once, the first time anyone asks, and shared by
+everyone, like a summary. The generation routes are public, so guests can read and flip cards;
+saving and reviewing need a login. How the cards are written is in
+[ai-features.md](ai-features.md#flashcards).
+
+| Method | Path | Body | Success response |
+|--------|------|------|------------------|
+| GET    | `/api/videos/{youtubeId}/flashcards` | none | `200 { status, signedIn, title?, source?, cards? }`. `400` for an invalid id, `404` if the video isn't in our database, `429` past 600 a minute per IP |
+| GET    | `/api/readings/{readingId}/flashcards` | none | The same for one Quick read, by its `id` from `/api/readings` (a topic has one reading per source). `400` unless the id is plain digits from 1 up, `404` unless the feed would show that reading (nothing found, the reading or its topic hidden by an admin, or a typed topic still waiting for its AI review), `429` past 600 a minute per IP |
+| GET    | `/api/me/flashcards` | none | `200 { total, due, max, boxes, nextDueAt, cards }`: the caller's deck, soonest due first. `cards` are `{ id, front, back, box, dueAt, due, source, title, youtubeId, readingId }` (`youtubeId` or `readingId` is null, depending on the source); `boxes` counts cards in boxes 1-5; `nextDueAt` is the soonest card that isn't due yet, or null; `max` is 500. `due` is worked out with the server's clock. `401` for guests, `429` past 600 a minute per IP |
+| POST   | `/api/me/flashcards` | `{ cardIds }` | `200 { added, total }`: adds 1-10 cards (a whole set at most) to box 1, due now. Cards already in the deck are left as they are, and ids that aren't cards are skipped. `400` unless `cardIds` is a list of 1-10 positive whole JSON numbers (unknown fields too); `404` if none of the ids is a card any more (an admin had the set written again); `409` if the deck would go past 500 cards (nothing is added); `401` for guests; `429` past 120 changes a minute per account (600 per IP) |
+| POST   | `/api/me/flashcards/{cardId}/review` | `{ result }` | `200 { box, dueAt }`. `result` is `"got_it"` (up one box, at most 5) or `"still_learning"` (back to box 1); the card is next due the new box's interval from now: 1, 2, 4, 8 or 16 days. `400` for a bad id or any other `result`; `404` if the card isn't in your deck; `409` if it isn't due yet (nothing changes); `401`, `429` as above |
+| DELETE | `/api/me/flashcards/{cardId}` | none | `204`; takes the card out of your deck. `404` if it wasn't there; `400`, `401`, `429` as above |
+
+For the two generation routes, `status` is one of:
+
+- `ready`: `title` (the video's or reading's title when the set was written), `source`
+  (`"transcript"`, `"description"` or `"reading"`: what the model read) and `cards`, 4-10 of
+  `{ id, front, back, saved }`. `saved` is true when the card is already in the signed-in caller's
+  deck (always false for guests).
+- `pending`: it's being written. The first request for a source starts this. Ask again in a few seconds.
+- `busy`: 10 sets are already waiting, or this IP started 20 new sets in the last hour. Ask again
+  later; sets already written are still served.
+- `unavailable`: Ollama is off or down, the day's 200 sets are used up, or the model failed on this
+  source recently.
+
+`signedIn` says whether the caller is logged in, so the page knows whether to offer saving. Every
+front and back was written by the LLM, so the frontend shows it as plain text only. The schedule is
+only ever set by the server (`flashcards/Leitner`); a request can't name a box or a date. A deck is
+private: every query is scoped to the session's user, and someone else's card id is a `404` like a
+missing one. Deleting the account deletes the deck.
 
 ## Topic finder API
 
@@ -377,7 +429,7 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | GET    | `/api/admin/banned-videos`              | none              | `200 { videos }`, the 200 newest bans                                |
 | PUT    | `/api/admin/banned-videos/{youtubeId}`  | `{ reason }`      | `204`; removes it from the feed and everyone's liked lists for good  |
 | DELETE | `/api/admin/banned-videos/{youtubeId}`  | none              | `204`; it comes back the next time its topic is refreshed            |
-| GET    | `/api/admin/actions`                    | `?action=&q=text` | `200 { actions }`, the 50 most recent matching admin actions (bans, unbans, topic removals and approvals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides), with the admin's IP. Removals by the AI review have no admin or IP and show the admin as `AI review`. `action` is one action name (below) or `all` (default); `q` matches the admin (including `AI review`), target or reason |
+| GET    | `/api/admin/actions`                    | `?action=&q=text` | `200 { actions }`, the 50 most recent matching admin actions (bans, unbans, topic removals and approvals, quiz rewrites and dismissals, Quick read refreshes, hides and unhides, flashcard rewrites), with the admin's IP. Removals by the AI review have no admin or IP and show the admin as `AI review`. `action` is one action name (below) or `all` (default); `q` matches the admin (including `AI review`), target or reason |
 | GET    | `/api/admin/actions/export`             | none              | `200` CSV file download (`brainfeed-audit-log-YYYY-MM-DD.csv`) of up to 10,000 actions, newest first. Built in a temp file first (`export/ExportController`), cells starting with `= + - @` are prefixed with `'` so Excel won't run them |
 | GET    | `/api/admin/security-log`               | `?limit=100`      | `200 { events }`, newest first from `logs/security.log`: `{ time, event, outcome, user, ip, detail }`. `limit` is plain digits from 1 (default 100), and anything above 500 means 500, however long; anything else (`abc`, `0`, `1.5`, `-1`) is a `400` |
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, up to 200 AI-added topics: `{ id, name, subject, addedBy, createdAt, picks, status }`. `status` is `held` (the AI review couldn't clear it), `waiting` (not reviewed yet) or `listed` (everyone sees it); held, then waiting, come first, then the rest newest first |
@@ -386,15 +438,17 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |
 | POST   | `/api/admin/quiz-reports/{youtubeId}/rewrite` | `{ reason }` | `204`; deletes the summary and quiz and its reports, so it's written again the next time someone opens the video. Points stay (see "How scoring works"). `404` if the video has no quiz |
 | DELETE | `/api/admin/quiz-reports/{youtubeId}`   | `{ reason }`      | `204`; clears the video's reports and keeps its quiz. `404` if it has none |
-| GET    | `/api/admin/readings`                   | `?q=topic&status=` | `200 { readings }`, up to 50 topics with a stored Quick read (or a hidden one) whose name matches, hidden first: `{ topicId, topic, subject, title, extract, url, fetchedAt, hidden, refreshRequested }`. `title`, `extract` and `url` are null when no article fits. `status`: `all` (default), `shown` (not hidden, has an article), `hidden`, `refresh` (refresh asked for) or `missing` (not hidden, no article: looked up with none found, or never looked up, which `all` leaves out) |
-| POST   | `/api/admin/readings/{topicId}/refresh` | none              | `204`; the reading is looked up again on `ReadingRefresher`'s next run (within about 10 minutes), never from the request. `404` if the topic has no stored reading yet |
-| PUT    | `/api/admin/readings/{topicId}/hidden`  | `{ reason }`      | `204`; the topic's Quick read isn't shown until it's unhidden, even after refreshes. `404` for an unknown topic |
-| DELETE | `/api/admin/readings/{topicId}/hidden`  | none              | `204`; shows it again. `404` if it wasn't hidden |
+| GET    | `/api/admin/readings`                   | `?q=topic&status=&source=` | `200 { readings }`, up to 50 rows, one per topic and source, for topics whose name matches: hidden first, then by topic and source. `{ topicId, topic, subject, source, sourceName, readingId, title, extract, url, fetchedAt, hidden, topicHidden, refreshRequested }`. `title`, `extract` and `url` are null when nothing fits; `readingId` is null with no stored row; `hidden` is true when readers can't see it (this reading hidden, or the whole topic, which `topicHidden` says). `status`: `all` (default: stored readings plus every source of a topic hidden as a whole), `shown`, `hidden`, `refresh` (refresh asked for) or `missing` (not hidden, nothing found or never looked up by that source, which `all` leaves out). `source`: `all` (default), `wikipedia`, `wikibooks`, `wikiversity` or `arxiv`; anything else is a `400` |
+| POST   | `/api/admin/readings/{topicId}/refresh` | `?source=` (optional) | `204`; that source's reading (every stored reading of the topic without `source`) is looked up again on `ReadingRefresher`'s next run (within about 10 minutes), never from the request. `404` if there's no stored reading yet |
+| PUT    | `/api/admin/readings/{topicId}/hidden`  | `?source=` (optional), `{ reason }` | `204`; with `source`, that one reading isn't shown until it's unhidden, even after refreshes (`404` if there's no stored reading from that source). Without it, every Quick read of the topic is hidden (`404` for an unknown topic) |
+| DELETE | `/api/admin/readings/{topicId}/hidden`  | `?source=` (optional) | `204`; shows it again: that source's reading, or without `source` the whole topic (a reading hidden on its own stays hidden). `404` if it wasn't hidden that way |
+| GET    | `/api/admin/flashcards`                 | `?q=title`        | `200 { sets }`, the 50 newest flashcard sets whose title matches, each `{ id, youtubeId, readingId, title, source, model, createdAt, savedBy, cards: [{ id, front, back }] }`. `savedBy` counts the people with any of its cards in their deck |
+| POST   | `/api/admin/flashcards/{setId}/rewrite` | `{ reason }`      | `204`; deletes the set, and everyone's saved copies of its cards, so it's written again the next time someone opens its video or Quick read. Logged as `rewrite_flashcards` with the title and set id. `400` for a bad id or reason, `404` if there's no such set |
 
 A user in `users` is `{ id, username, email, createdAt, admin, bannedAt, banReason, signupIp,
 lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged in has no login
 IP), and they're never included in any non-admin response. A reason (1-200 characters, one line) is
-required for every ban, topic removal, quiz rewrite, report dismissal and Quick read hide. Banning a video works for any YouTube id, even one the feed hasn't fetched
+required for every ban, topic removal, quiz rewrite, report dismissal, Quick read hide and flashcard rewrite. Banning a video works for any YouTube id, even one the feed hasn't fetched
 yet.
 
 **List filters.** The filters above run in the database, so they apply to every row, not just the
@@ -406,8 +460,8 @@ text. Missing or empty means no filter, so plain `GET`s work as before. Anything
 | `users?status=` | `all`, `active`, `banned`, `admin` | `"Status must be all, active, banned or admin."` |
 | `readings?status=` | `all`, `shown`, `hidden`, `refresh`, `missing` | `"Status must be all, shown, hidden, refresh or missing."` |
 | `videos?topic=` | a topic id from 1 to 2147483647 (spaces around it are ignored; an id with no topic finds nothing) | `"Topic must be a topic id (a whole number from 1 up)."` |
-| `actions?action=` | `all`, `ban_user`, `unban_user`, `ban_video`, `unban_video`, `remove_topic`, `approve_topic`, `rewrite_quiz`, `dismiss_quiz_reports`, `refresh_reading`, `hide_reading`, `unhide_reading` | `"Unknown action."` |
-| `q` (all four) | up to 100 characters; `%`, `_` and `\` are searched for as plain text | `"Search is too long."` |
+| `actions?action=` | `all`, `ban_user`, `unban_user`, `ban_video`, `unban_video`, `remove_topic`, `approve_topic`, `rewrite_quiz`, `dismiss_quiz_reports`, `refresh_reading`, `hide_reading`, `unhide_reading`, `rewrite_flashcards` | `"Unknown action."` |
+| `q` (all four, and `flashcards?q=`) | up to 100 characters; `%`, `_` and `\` are searched for as plain text | `"Search is too long."` |
 
 Values are case-sensitive (`banned`, not `Banned`). The CSV export (`/api/admin/actions/export`)
 takes no filters and always has every action.

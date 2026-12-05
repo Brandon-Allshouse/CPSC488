@@ -148,6 +148,14 @@ class StudyPromptTest {
         assertEquals(List.of("question", "options", "explanation", "answer"), fields);
     }
 
+    @Test
+    void asksForFiveQuestionsOnDifferentFacts() {
+        assertTrue(StudyPrompt.SYSTEM.contains("exactly 5 multiple-choice questions, each on a different fact"));
+        var questions = StudyPrompt.SCHEMA.path("properties").path("questions");
+        assertEquals(StudyMaterial.MAX_QUESTIONS, questions.path("minItems").asInt());
+        assertEquals(StudyMaterial.MAX_QUESTIONS, questions.path("maxItems").asInt());
+    }
+
     private static <T> List<T> iterable(java.util.Iterator<T> iterator) {
         List<T> list = new java.util.ArrayList<>();
         iterator.forEachRemaining(list::add);

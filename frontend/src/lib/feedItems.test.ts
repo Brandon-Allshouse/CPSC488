@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FeedVideo } from '../api/feed';
 import type { Reading } from '../api/readings';
-import { interleaveReadings, itemIndexOfVideo, sameItem, videoIndexAt } from './feedItems';
+import { interleaveReadings, itemIndexOfVideo, mixSources, sameItem, videoIndexAt } from './feedItems';
 
 const videos: FeedVideo[] = Array.from({ length: 12 }, (_, i) => ({
   youtubeId: `video${String(i).padStart(6, '0')}`,
@@ -9,8 +9,19 @@ const videos: FeedVideo[] = Array.from({ length: 12 }, (_, i) => ({
   channelTitle: 'Test Channel',
 }));
 
-function reading(n: number): Reading {
-  return { topicId: n, topicName: `Topic ${n}`, title: `Article ${n}`, extract: 'Text.', url: `https://en.wikipedia.org/?curid=${n}` };
+function reading(n: number, source: Reading['source'] = 'wikipedia'): Reading {
+  return {
+    id: n,
+    topicId: n,
+    topicName: `Topic ${n}`,
+    source,
+    sourceName: source,
+    title: `Article ${n}`,
+    extract: 'Text.',
+    url: `https://en.wikipedia.org/?curid=${n}`,
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+  };
 }
 
 function kinds(items: ReturnType<typeof interleaveReadings>) {
@@ -36,6 +47,29 @@ describe('interleaveReadings', () => {
 
   it('never puts a reading first', () => {
     expect(kinds(interleaveReadings(videos.slice(0, 3), [reading(1)], 1))).toBe('vrvv');
+  });
+});
+
+describe('mixSources', () => {
+  it('takes turns between sources, keeping each source in order', () => {
+    const list = [reading(1), reading(2), reading(3), reading(4, 'arxiv'), reading(5, 'wikibooks'), reading(6, 'arxiv')];
+    expect(mixSources(list).map((r) => r.id)).toEqual([1, 4, 5, 2, 6, 3]);
+  });
+
+  it('leaves one source alone and keeps every reading', () => {
+    expect(mixSources([reading(1), reading(2)]).map((r) => r.id)).toEqual([1, 2]);
+    expect(mixSources([])).toEqual([]);
+  });
+
+  it('is used by the feed, so two readings from one site are not back to back', () => {
+    const items = interleaveReadings(videos, [reading(1), reading(2), reading(3, 'wikiversity')]);
+    const sources = items.flatMap((item) => (item.kind === 'reading' ? [item.reading.source] : []));
+    expect(sources).toEqual(['wikipedia', 'wikiversity']);
+  });
+
+  it('tells two sources of one topic apart', () => {
+    const items = interleaveReadings(videos, [reading(1), { ...reading(2, 'arxiv'), topicId: 1 }]);
+    expect(sameItem(items[5], items[11])).toBe(false);
   });
 });
 

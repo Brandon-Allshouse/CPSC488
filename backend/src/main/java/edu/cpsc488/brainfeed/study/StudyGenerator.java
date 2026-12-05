@@ -220,6 +220,12 @@ public class StudyGenerator {
     public Result request(String youtubeId, String ip) {
         Optional<StudyMaterial> saved = repository.find(youtubeId);
         if (saved.isPresent()) {
+            // An older 2-question quiz is served as it is, and topped up to 5 in the background
+            // under the prefetch limits, so the next time it's opened it has all 5. Only short
+            // quizzes are checked, so a full one costs no extra query.
+            if (saved.get().questions().size() < StudyMaterial.MAX_QUESTIONS) {
+                prefetch(List.of(youtubeId), ip);
+            }
             return new Result(Status.READY, saved.get());
         }
         Optional<StudyRepository.VideoInfo> video = repository.videoInfo(youtubeId);
@@ -253,8 +259,8 @@ public class StudyGenerator {
 
     /**
      * Lines up summaries for the first {@link #PREFETCH_PER_PAGE} of these videos (a feed page,
-     * in the order shown) at low priority. Skips ones already written, waiting or recently
-     * failed, and stops at any of the prefetch limits. Never throws for a full queue or a limit;
+     * in the order shown) at low priority, and top-ups for older quizzes among them. Skips ones
+     * already written, waiting or recently failed, and stops at any of the prefetch limits. Never throws for a full queue or a limit;
      * it just does less.
      *
      * @param ip who loaded the page, for {@link #PREFETCH_PER_IP_PER_HOUR}. Null skips it.
@@ -453,13 +459,20 @@ public class StudyGenerator {
         }
     }
 
-    /** Writes and saves one video's material, from its transcript if it has one, else its description. */
+    /**
+     * Writes and saves one video's material, from its transcript if it has one, else its
+     * description. A video with an older, shorter quiz gets new questions added to it instead.
+     */
     private void write(Job job, StudyRepository.VideoInfo video) {
         String youtubeId = job.youtubeId();
         try {
             // Someone may have asked twice across a restart, or it was written while waiting.
+            Optional<StudyMaterial> outdated = Optional.empty();
             if (repository.find(youtubeId).isPresent()) {
-                return;
+                outdated = repository.findOutdated(youtubeId);
+                if (outdated.isEmpty()) {
+                    return;
+                }
             }
             if (clock.instant().isBefore(pausedUntil)) {
                 return;
@@ -474,9 +487,10 @@ public class StudyGenerator {
             String prompt = transcript.isPresent()
                     ? StudyPrompt.withTranscript(video, transcript.get())
                     : StudyPrompt.userMessage(video, descriptions.describe(youtubeId).orElse(""));
-            Optional<Integer> attempt = askAndSave(youtubeId, prompt, source);
+            Optional<Integer> attempt = askAndSave(youtubeId, prompt, source, outdated);
             if (attempt.isPresent()) {
-                log.info("Wrote study material for video {} in {} ms ({}, attempt {}, from the {})", youtubeId,
+                log.info("{} study material for video {} in {} ms ({}, attempt {}, from the {})",
+                        outdated.isPresent() ? "Topped up" : "Wrote", youtubeId,
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), job.prefetch() ? "prefetch" : "requested",
                         attempt.get(), source.value());
             } else {
@@ -492,16 +506,24 @@ public class StudyGenerator {
 
     /**
      * Asks the model up to ATTEMPTS times and saves the first usable reply. StudyParser refuses a
-     * broken reply, a bad summary, or one where no question passed its checks (a wrong answer
-     * key, say). Returns which attempt worked, or empty if none did.
+     * broken reply, a bad summary, or one with fewer than 3 questions that passed its checks (a
+     * wrong answer key, say). With an outdated quiz, the new questions are added after its own
+     * ({@link StudyParser#toppedUp}) and the new summary is thrown away. Returns which attempt
+     * worked, or empty if none did.
      */
-    private Optional<Integer> askAndSave(String youtubeId, String prompt, StudyMaterial.Source source)
-            throws IOException, InterruptedException {
+    private Optional<Integer> askAndSave(String youtubeId, String prompt, StudyMaterial.Source source,
+                                         Optional<StudyMaterial> outdated) throws IOException, InterruptedException {
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
             Optional<StudyMaterial> material = StudyParser.parse(
                     llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
             if (material.isPresent()) {
-                repository.save(youtubeId, StudyParser.shuffled(material.get().withSource(source), random), llm.model());
+                StudyMaterial fresh = StudyParser.shuffled(material.get().withSource(source), random);
+                if (outdated.isPresent()) {
+                    // Saved even if every new question repeated an old fact, so it isn't asked again.
+                    repository.topUp(youtubeId, outdated.get(), StudyParser.toppedUp(outdated.get(), fresh));
+                } else {
+                    repository.save(youtubeId, fresh, llm.model());
+                }
                 return Optional.of(attempt);
             }
         }

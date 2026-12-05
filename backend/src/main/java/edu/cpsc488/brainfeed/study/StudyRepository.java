@@ -36,6 +36,10 @@ public class StudyRepository {
     private static final TypeReference<List<StudyMaterial.Question>> QUESTIONS = new TypeReference<>() {
     };
 
+    // A quiz from before the 5-question prompt (quiz_version NULL) that has fewer questions than
+    // that. The ? is StudyMaterial.MAX_QUESTIONS.
+    private static final String OUTDATED = "(quiz_version IS NULL AND jsonb_array_length(questions) < ?)";
+
     private final DataSource dataSource;
 
     /** Wired up in App. */
@@ -63,17 +67,43 @@ public class StudyRepository {
     }
 
     /**
-     * Which of these videos already have study material. One query for a whole feed page, so
-     * lining up summaries ahead of time doesn't slow the feed down.
+     * The saved quiz if it's an older, shorter one waiting to be topped up to
+     * {@link StudyMaterial#MAX_QUESTIONS} questions (see {@link StudyParser#toppedUp}), else empty.
+     * A quiz written by the current prompt is never topped up, even with fewer questions: asking
+     * the same prompt again would mostly bring back the facts it already has.
+     */
+    Optional<StudyMaterial> findOutdated(String youtubeId) {
+        String sql = "SELECT summary, questions, source FROM video_study WHERE youtube_id = ? AND " + OUTDATED;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, youtubeId);
+            ps.setInt(2, StudyMaterial.MAX_QUESTIONS);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                List<StudyMaterial.Question> questions = MAPPER.readValue(rs.getString("questions"), QUESTIONS);
+                return Optional.of(new StudyMaterial(rs.getString("summary"), questions,
+                        StudyMaterial.Source.fromDatabase(rs.getString("source"))));
+            }
+        } catch (SQLException | JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Which of these videos already have study material that doesn't need topping up. One query
+     * for a whole feed page, so lining up summaries ahead of time doesn't slow the feed down.
      */
     Set<String> withMaterial(Collection<String> youtubeIds) {
         if (youtubeIds.isEmpty()) {
             return Set.of();
         }
-        String sql = "SELECT youtube_id FROM video_study WHERE youtube_id = ANY(?)";
+        String sql = "SELECT youtube_id FROM video_study WHERE youtube_id = ANY(?) AND NOT " + OUTDATED;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setArray(1, conn.createArrayOf("text", youtubeIds.toArray()));
+            ps.setInt(2, StudyMaterial.MAX_QUESTIONS);
             Set<String> found = new HashSet<>();
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -172,8 +202,8 @@ public class StudyRepository {
      */
     void save(String youtubeId, StudyMaterial material, String model) {
         String sql = """
-                INSERT INTO video_study (youtube_id, summary, questions, model, source)
-                SELECT youtube_id, ?, CAST(? AS jsonb), ?, ? FROM videos WHERE youtube_id = ?
+                INSERT INTO video_study (youtube_id, summary, questions, model, source, quiz_version)
+                SELECT youtube_id, ?, CAST(? AS jsonb), ?, ?, ? FROM videos WHERE youtube_id = ?
                 ON CONFLICT (youtube_id) DO NOTHING
                 """;
         try (Connection conn = dataSource.getConnection();
@@ -182,16 +212,47 @@ public class StudyRepository {
             ps.setString(2, MAPPER.writeValueAsString(material.questions()));
             ps.setString(3, model);
             ps.setString(4, material.source().value());
-            ps.setString(5, youtubeId);
+            ps.setInt(5, StudyPrompt.QUIZ_VERSION);
+            ps.setString(6, youtubeId);
             ps.executeUpdate();
         } catch (SQLException | JsonProcessingException e) {
             throw new RuntimeException(e);
         }
     }
 
-    /** How many videos got study material in the last 24 hours, for the daily limit. */
+    /**
+     * Replaces an older quiz's questions with the topped-up list ({@link StudyParser#toppedUp}) and
+     * marks it current, so it isn't topped up again. Only if the saved questions are still exactly
+     * {@code old}'s: a quiz rewritten, banned or topped up meanwhile is left alone. The summary,
+     * source, model and created_at stay, and topped_up_at counts it toward the daily limit.
+     * Returns whether it was saved.
+     */
+    boolean topUp(String youtubeId, StudyMaterial old, StudyMaterial toppedUp) {
+        String sql = """
+                UPDATE video_study SET questions = CAST(? AS jsonb), quiz_version = ?, topped_up_at = now()
+                WHERE youtube_id = ? AND quiz_version IS NULL AND questions = CAST(? AS jsonb)
+                """;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, MAPPER.writeValueAsString(toppedUp.questions()));
+            ps.setInt(2, StudyPrompt.QUIZ_VERSION);
+            ps.setString(3, youtubeId);
+            ps.setString(4, MAPPER.writeValueAsString(old.questions()));
+            return ps.executeUpdate() == 1;
+        } catch (SQLException | JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * How many videos got study material in the last 24 hours, for the daily limit. A top-up costs
+     * as much model time as a new quiz, so one in the last 24 hours counts too.
+     */
     int writtenInLastDay() {
-        String sql = "SELECT count(*) FROM video_study WHERE created_at > now() - interval '1 day'";
+        String sql = """
+                SELECT (SELECT count(*) FROM video_study WHERE created_at > now() - interval '1 day')
+                     + (SELECT count(*) FROM video_study WHERE topped_up_at > now() - interval '1 day')
+                """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {

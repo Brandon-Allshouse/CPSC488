@@ -41,7 +41,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, and Quick read refresh, hide or unhide | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
+| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, Quick read refresh, hide or unhide, and flashcard rewrite | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
 
 ### Watch history, playlists and the Study notebook
 
@@ -57,8 +57,8 @@ written out in the schema file so every database gets the same ones.
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
-| `quiz_attempts` | Signed-in users' first answers | `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
+| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `questions` is a JSON array of 1-5. `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). `quiz_version` is the prompt that wrote it (`StudyPrompt.QUIZ_VERSION`, 2 for the 5-question prompt; null for the old 2-question one), and `topped_up_at` when an old quiz had questions added. The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
+| `quiz_attempts` | Signed-in users' first answers | `question_index` is the question's place in `video_study.questions` (0-4). `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `quiz_streaks` | Current streak per user | A `last_day` before yesterday means the streak has ended | `QuizAttemptRepository`, `LeaderboardRepository` |
 | `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
 | `quiz_reports` | Users' reports that a summary or quiz is wrong | One per user and video (primary key), so reporting again replaces it. `reason` is one of four values, `details` is optional one-line text up to 200 characters. Foreign key to `video_study`, so a rewritten or banned quiz takes its reports with it; deleted with the user | `QuizReportRepository`, `AdminRepository` |
@@ -69,6 +69,20 @@ CASCADE`). Its `quiz_attempts` stay, with their points, but `youtube_id` becomes
 SET NULL`): the leaderboard still counts them, they leave "Review what you missed" (which joins
 `video_study`), and since nulls never clash in `quiz_attempts_one_per_question`, the new quiz can be
 answered and scored again.
+
+**Topping up a 2-question quiz (never deleting it).** Quizzes went from 2 questions to 5 on
+2026-12-04. Answers point at a question by its place in the list (`question_index`), not by its
+text, so replacing an old quiz's questions would make every answer already given point at a
+different question. Instead, an old quiz (`quiz_version` null, fewer than 5 questions) is served as
+it is while the model writes 5 new questions in the background (`StudyGenerator`, under the
+prefetch limits); `StudyParser.toppedUp` adds the ones on new facts after the old ones, and
+`StudyRepository.topUp` saves them with one `UPDATE` that only matches if the stored questions are
+still exactly the ones it extended (so a quiz rewritten or banned meanwhile is left alone). Its
+`quiz_attempts`, points, `missed_question_clears` and `quiz_reports` all stay and still mean the
+same questions; only questions 2-4 are new and can score. The summary, `source` and `created_at`
+stay; `quiz_version` becomes 2 so it's never topped up again, and `topped_up_at` counts it toward
+the daily limit. The `CHECK`s on the question count (1-5) and on `question_index` in both tables
+(0-4) were replaced under "Changes to existing tables" in `R__schema.sql`.
 
 **Leaderboard speed with hidden users.** The leaderboard query is one statement that sums
 `quiz_attempts` (reading only `quiz_attempts_scores_idx` for "this week") and then joins `users`.
@@ -89,13 +103,27 @@ AI topics themselves live in `topics` (`source = 'ai'`).
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topic_readings` | The opening of each topic's Wikipedia article | One row per looked-up topic. `page_id`, `title` and `extract` are all set (found) or all null (no article fits, retried after 30 days). No URL is stored: the link is built from `page_id`. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. `refresh_requested` is an admin's "Refresh": `ReadingRefresher` takes those first and clears it when it saves. Deleted with the topic | `ReadingRepository`, `AdminRepository` |
+| `topic_readings` | Each topic's Quick read from each source: the opening of a Wikipedia article, a Wikibooks or Wikiversity page, or an arXiv abstract | Primary key `(topic_id, source)`: one row per looked-up topic and source. `source` is `wikipedia`, `wikibooks`, `wikiversity` or `arxiv` (`topic_readings_source_valid`, the same list as `reading/Source.java`; rows from before sources existed are `wikipedia`). `id` is the reading's own id (identity, unique), for other tables to point at one reading; refreshes update the row in place, so it stays. Found means `title`, `extract` and the id its source links by are set: `page_id` for the wikis, `item_key` (an arXiv id like `2301.01234`, only `A-Z a-z 0-9 . / -`) for arXiv; not found means all are null (retried after 30 days), `topic_readings_found_or_not`. No URL is stored: the link is built from the id. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. `refresh_requested` is an admin's "Refresh": `ReadingRefresher` takes those first and clears it when it saves. `hidden` is an admin's "Hide" for this one reading. `picker_version` is which version of its source's rules picked the row (`Source.pickerVersion`, NULL counts as 1); a row from an older version is looked up again at once. Deleted with the topic | `ReadingRepository`, `AdminRepository` |
 
-An admin's "Hide" is `topics.reading_hidden`, not a column here, because this row is replaced by
-every refresh and deleted when a topic's `wikipedia_title` changes; the flag has to outlive both.
+An admin can also hide every source's read for a topic: `topics.reading_hidden`. That flag is on
+the topic because the topic's Wikipedia row is deleted when its `wikipedia_title` changes, and it
+also covers sources that haven't looked the topic up yet. `topic_readings.hidden` hides one
+source's read and survives refreshes (the row is updated in place).
 
 `topics.wikipedia_title` sets the article by hand for seeded topics whose name finds the wrong
 one (the `wanted` list in `R__schema.sql`, e.g. Space -> "Outer space").
+
+### Flashcards
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `flashcard_sets` | One AI-written set per video or Quick read, shared by everyone | Exactly one of `youtube_id` (foreign key to `videos`) and `reading_id` (foreign key to `topic_readings.id`, one reading of one topic from one source) is set, each `UNIQUE`, so a source has one set and the unique indexes serve the foreign keys. Created after "Changes to existing tables" in `R__schema.sql`, since that's where `topic_readings.id` is added. Refreshes update a reading in place, so its id and set stay; when a refresh puts a different item (another title) in the row, the set is deleted and written again the next time it's asked for (`FlashcardGenerator.request`). `source` is `transcript`, `description` or `reading` (and `reading` exactly when it's a reading's set); `title` is the source's title when it was written (one line, 1-300 characters); `model` which model wrote it. Deleted with the video or the reading (and so its topic). `flashcard_sets_created_at_idx` serves the daily limit and the admin list | `FlashcardRepository` |
+| `flashcards` | The cards of a set, in order | `position` 0-9, `front` 1-150 and `back` 1-300 characters, no control characters (the same limits `FlashcardParser` checks). `flashcards_one_per_position` is also the index for `set_id`. Deleted with the set | `FlashcardRepository`, `DeckRepository` |
+| `user_flashcards` | Each user's deck ("My flashcards") and Leitner state | Primary key `(user_id, card_id)`. `box` 1-5, `due_at`, `reviewed_at`, `added_at`. At most 500 per user (`DeckRepository.MAX_CARDS`), counted under a lock on the user's row. Deleted with the user, or with the card (a rewritten set or banned video). `user_flashcards_card_id_idx` serves that cascade and `user_flashcards_due_idx` the deck list | `DeckRepository`, `FlashcardRepository` (admin counts) |
+
+When an admin rewrites a set, the set, its cards and everyone's saved copies go (`ON DELETE
+CASCADE`), so a bad card never stays in someone's deck. The next request for that video or reading
+writes a new set.
 
 ### Learning progress
 

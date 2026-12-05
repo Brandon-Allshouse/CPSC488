@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.admin;
 
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
+import edu.cpsc488.brainfeed.reading.Source;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -170,17 +171,25 @@ class ModerationRepositoryTest {
         // hidden before it was ever looked up
         TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
 
-        List<AdminRepository.AdminReading> all = admins.readings(AdminController.likePattern(""), 50);
+        // Space is hidden as a whole, so it's listed for every source; Wikipedia alone is the old list
+        List<AdminRepository.AdminReading> all = admins.readings(AdminController.likePattern(""),
+                AdminRepository.ReadingStatus.ALL, Source.WIKIPEDIA, 50);
         assertEquals(List.of("Space", "Algebra 2", "Calculus", "Math"),
                 all.stream().map(AdminRepository.AdminReading::topic).toList());
         AdminRepository.AdminReading spaceRow = all.get(0);
         assertTrue(spaceRow.hidden());
+        assertTrue(spaceRow.topicHidden());
         assertNull(spaceRow.fetchedAt());
+        assertNull(spaceRow.readingId());
         AdminRepository.AdminReading algebraRow = all.get(1);
         assertEquals("Math", algebraRow.subject());
         assertEquals("Algebra", algebraRow.title());
         assertEquals("https://en.wikipedia.org/?curid=2", algebraRow.url());
         assertFalse(algebraRow.hidden());
+        assertEquals("wikipedia", algebraRow.source());
+        assertEquals("Wikipedia", algebraRow.sourceName());
+        assertTrue(algebraRow.readingId() > 0);
+        assertEquals(4, admins.readings(AdminController.likePattern("Space"), 50).size());
         // no article fits
         assertNull(all.get(2).url());
         assertNull(all.get(2).title());
@@ -190,7 +199,7 @@ class ModerationRepositoryTest {
     }
 
     private List<String> readingTopics(String search, AdminRepository.ReadingStatus status) {
-        return admins.readings(AdminController.likePattern(search), status, 500).stream()
+        return admins.readings(AdminController.likePattern(search), status, Source.WIKIPEDIA, 500).stream()
                 .map(AdminRepository.AdminReading::topic).toList();
     }
 
@@ -255,5 +264,38 @@ class ModerationRepositoryTest {
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
         assertEquals("unhide_reading", admins.recentActions(10).get(0).action());
         assertFalse(admins.unhideReading(admin, null, math));
+    }
+
+    @Test
+    void eachSourcesReadingCanBeRefreshedAndHiddenOnItsOwn() {
+        int math = TestDatabase.topicId("Math");
+        saveReading(math, 1L, "Mathematics");
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, source, item_key, title, extract) VALUES (?, 'arxiv', '1312.3824', 'Spinors', 'An abstract.')", math);
+        List<AdminRepository.AdminReading> rows = admins.readings(AdminController.likePattern("Math"), 50);
+        assertEquals(List.of("wikipedia", "arxiv"), rows.stream().map(AdminRepository.AdminReading::source).toList());
+        assertEquals("https://arxiv.org/abs/1312.3824", rows.get(1).url());
+        assertEquals(List.of("arxiv"), admins.readings(AdminController.likePattern("Math"), AdminRepository.ReadingStatus.ALL,
+                Source.ARXIV, 50).stream().map(AdminRepository.AdminReading::source).toList());
+
+        // nothing stored from Wikibooks yet
+        assertFalse(admins.hideReading(admin, null, math, Source.WIKIBOOKS, "wrong book"));
+        assertFalse(admins.refreshReading(admin, null, math, Source.WIKIBOOKS));
+
+        assertTrue(admins.hideReading(admin, null, math, Source.ARXIV, "too advanced"));
+        assertEquals("Math (#" + math + ") - arXiv", admins.recentActions(10).get(0).target());
+        rows = admins.readings(AdminController.likePattern("Math"), AdminRepository.ReadingStatus.HIDDEN, null, 50);
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0).hidden());
+        assertFalse(rows.get(0).topicHidden());
+        // the whole topic's unhide doesn't touch it, its own does
+        assertFalse(admins.unhideReading(admin, null, math));
+        assertTrue(admins.unhideReading(admin, null, math, Source.ARXIV));
+        assertFalse(admins.unhideReading(admin, null, math, Source.ARXIV));
+
+        assertTrue(admins.refreshReading(admin, null, math, Source.ARXIV));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested AND source = 'arxiv'"));
+        // without a source, every stored reading of the topic is refreshed
+        assertTrue(admins.refreshReading(admin, null, math));
+        assertEquals(2, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested"));
     }
 }

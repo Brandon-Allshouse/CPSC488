@@ -43,7 +43,7 @@ public class StudyController {
     static final String NO_QUIZ_YET = "This video has no quiz yet.";
     public static final String ANSWERING_TOO_FAST = "You're answering very fast. Wait a minute and try again.";
 
-    /** The answer body: {"question": 0-2, "choice": 0-3}. Read as JSON nodes so "1", 1.5 and null are refused. */
+    /** The answer body: {"question": 0-4, "choice": 0-3}. Read as JSON nodes so "1", 1.5 and null are refused. */
     record AnswerRequest(JsonNode question, JsonNode choice) {
     }
 

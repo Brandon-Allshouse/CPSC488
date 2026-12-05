@@ -155,6 +155,16 @@ describe('FeedHeader', () => {
     expect(onShowNotebook).toHaveBeenCalledTimes(1);
   });
 
+  it('has a Flashcards item for signed-in users only', () => {
+    const onShowFlashcards = vi.fn();
+    const { rerender } = render(<FeedHeader user={testUser} {...handlers} onShowFlashcards={onShowFlashcards} />);
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(screen.getByRole('button', { name: 'Flashcards' }));
+    expect(onShowFlashcards).toHaveBeenCalledTimes(1);
+    rerender(<FeedHeader user={null} {...handlers} onShowFlashcards={onShowFlashcards} />);
+    expect(screen.queryByRole('button', { name: 'Flashcards' })).toBeNull();
+  });
+
   it('leaves out the Study notebook item when the page has no way to open it', () => {
     render(<FeedHeader user={testUser} {...handlers} />);
     fireEvent.click(screen.getByText('Profile'));

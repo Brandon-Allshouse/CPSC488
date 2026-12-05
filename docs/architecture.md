@@ -72,11 +72,12 @@ All code is under `backend/src/main/java/edu/cpsc488/brainfeed/`.
 | `auth/` | Sign-up, login, sessions, two-step verification (TOTP codes, recovery codes, the encrypted secret and the QR code: `Mfa`, `MfaController`, `MfaRepository`), changing your password or username, deleting your own account, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
 | `db/` | `Database`: the connection pool, running the schema file (`R__schema.sql`) through Flyway on startup, and `inTransaction` |
 | `feed/` | Topics, interests, the video feed, thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
-| `reading/` | Quick reads: `WikipediaClient` (Wikipedia's API), `ReadingText` (cleaning its text), `ReadingRefresher` (the background lookups) and `/api/readings` |
+| `reading/` | Quick reads: `Source` (the allow-list of sources: host, name, license, link format), `ReadingSource` (one interface per source), `WikipediaClient`, `LearningWikiClient` (Wikibooks and Wikiversity), `ArxivClient`, `MediaWikiApi` and `SourceHttp` (shared HTTP: pacing, timeouts, size cap, host check), `ReadingText` (cleaning text), `ReadingRefresher` (the background lookups), `ReadingSources` (builds the sources from `READING_SOURCES`) and `/api/readings` |
 | `saved/` | The Study notebook: saved videos and notes |
 | `learning/` | Learning progress on notebook videos: statuses, review dates, CSV export |
 | `history/` | Watch history (newest 25 plays per user) |
-| `study/` | AI summaries and quizzes: the prompt, output checks, the work queue, checking quiz answers, and users' reports of wrong quizzes |
+| `study/` | AI summaries and quizzes: the prompt, output checks, the work queue, checking quiz answers, and users' reports of wrong quizzes. `VideoSourceText` hands the cleaned video text to flashcards |
+| `flashcards/` | Flashcards from a video or Quick read: the prompt, output checks, the work queue, the shared sets, each user's deck with its Leitner schedule, and the admin rewrite |
 | `progress/` | Quiz scoring (first answers, points, streaks), the leaderboard and its "Show me on the leaderboard" setting |
 | `review/` | "Review what you missed": the missed-questions list and retries (clears only; retries never score) |
 | `topics/` | Adding typed topics (name rules, matching, denylist, subject guess, limits) and their AI review |
@@ -127,8 +128,8 @@ Each job runs on its own single daemon thread, started in `App.main`.
 | Thread | Class | What it does |
 |---|---|---|
 | `feed-refresher` | `feed/FeedRefresher` | At startup and then every hour, re-searches up to 3 topics that haven't been refreshed in 7 days (picked topics first). The same thread also runs on-demand searches for topics that have never been searched, when someone opens the feed for them or adds a typed topic. Only runs when `YOUTUBE_API_KEY` is set |
-| `study-writer` | `study/StudyGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after. For each video it first tries the captions with yt-dlp (`study/TranscriptFetcher`) and falls back to the description |
-| `reading-refresher` | `reading/ReadingRefresher` | At startup and then every 10 minutes, looks up the Wikipedia article for up to 20 topics: ones an admin asked to refresh first, then never looked up (picked ones before the rest), then found articles and misses older than 30 days. Off when `WIKIPEDIA_READINGS=false` |
+| `study-writer` | `study/StudyGenerator`, `flashcards/FlashcardGenerator` | Loads the model at startup (warm-up), then writes summaries and quizzes one video at a time from a priority queue: videos someone pressed play on go first, feed-page prefetches after. For each video it first tries the captions with yt-dlp (`study/TranscriptFetcher`) and falls back to the description. Flashcard sets someone asked for take their turn on the same thread, so the model only ever gets one of these requests at a time |
+| `reading-refresher` | `reading/ReadingRefresher` | At startup and then every 10 minutes, asks each Quick read source in turn: up to 20 topics from Wikipedia and 10 each from Wikibooks, Wikiversity and arXiv. Per source: ones an admin asked to refresh first, then never looked up (picked ones before the rest), then found reads and misses older than 30 days. Off when `WIKIPEDIA_READINGS=false`; `READING_SOURCES` picks the sources |
 | `ip-retention` | `privacy/IpRetention` | At startup and then once a day, clears sign-up, last-login and admin action IP addresses written more than 90 days ago (`IpRetention.KEEP`; see [database.md](database.md#ip-addresses)). A failed run is logged and tried again the next day |
 | `topic-reviewer` | `topics/TopicReviewer` | Reviews each typed topic with the LLM: moves it, improves its YouTube search, or removes it. Until it passes, only the topic's followers see it; one it can't clear is held for an admin. At startup it re-queues topics still waiting (`reviewed_at IS NULL`) and re-reviews ones placed by an older review version (`review_version` below `TopicReviewer.REVIEW_VERSION`); a re-review never removes a topic (see [ai-features.md](ai-features.md#re-reviews)) |
 
@@ -152,10 +153,64 @@ for why the old short-only, Education-category filters were dropped).
 
 The feed itself is served from the `videos` table, so scrolling never spends quota.
 
-### Wikipedia Quick reads
+### Quick reads
 
-Each topic can have a Quick read: the opening of its Wikipedia article, shown in the feed after
-every 5 videos. `WikipediaClient` uses Wikipedia's official API (`api.php`, `prop=extracts` as
+Each topic can have up to four Quick reads, one per source, shown in the feed after every 5
+videos and taking turns between sources (the SQL deals them out source by source, and
+`feedItems.mixSources` keeps that order), so the feed shows variety instead of all Wikipedia.
+
+| Source | What it gives | License | API |
+|---|---|---|---|
+| Wikipedia | The opening of the topic's article | CC BY-SA 4.0 | `en.wikipedia.org/w/api.php` (TextExtracts, plain text) |
+| Wikibooks | The opening of a textbook page or chapter on the topic | CC BY-SA 4.0 | `en.wikibooks.org/w/api.php`, same API |
+| Wikiversity | The opening of a course or lesson page | CC BY-SA 4.0 | `en.wikiversity.org/w/api.php`, same API |
+| arXiv | The abstract of an introduction, tutorial, primer or lecture notes on the topic (sub-topics of Math, Physics, Chemistry, Biology, Space, Programming, Engineering, Economics, Earth Science, IT, AI and Data Science only) | CC0 1.0 (arXiv's metadata, abstracts included) | `export.arxiv.org/api/query` (Atom XML) |
+
+**Why these.** Each has an official, keyless API whose terms allow this use, and openly licensed
+text that teaches something about most of the seeded subjects (checked against real replies on
+2026-12-04). Rejected: OpenStax (CC BY books, but no documented public content API, so it would
+mean scraping), Project Gutenberg through Gutendex (Gutendex isn't Gutenberg's own API, and whole
+public-domain books don't make a short read), Open Library (book records, not teaching text, and
+user-written descriptions with no clear license) and NASA's APIs (`api.nasa.gov` needs a key; the
+keyless image library only covers Space). Wikibooks and Wikiversity are uneven (many front pages
+are a table of contents or notes for editors) and arXiv is research-level, which is why their
+pickers are strict and admins can hide one source's read on its own.
+
+**One interface per source.** `ReadingSource` has `source()` and `find(topic)`; each client is one
+class. `Source` is the allow-list: it fixes each source's API host, display name, license and how
+its links are built (`https://en.wikibooks.org/?curid=<page id>`, `https://arxiv.org/abs/<id>`),
+and `SourceHttp` refuses any request that isn't https to one of those hosts. Wikibooks and
+Wikiversity (`LearningWikiClient`) do one search per topic: a sub-topic with its subject
+("Grammar English", so English grammar comes before French), a subject by its full name (the
+Wikipedia title set by hand or the one Wikipedia found: "Mathematics" for Math, "Outer space" for
+Space, "Computer programming" for Programming). Their search ranks pages where the topic is only
+a side word, and the first picker took them (Math -> "C programming: Further math", Chemistry ->
+"Mathematics for Chemistry", Programming -> "Ada Programming", History -> "Canadian History"),
+so a page is now only used when it's about the topic as a whole, and a miss beats a wrong page.
+Best first:
+
+1. A book or course page whose title is one of the topic's names (its own, the hand-set one or
+   Wikipedia's) with nothing around it but general words (general, introduction, basics,
+   fundamentals, principles, elementary, essentials, world, overview...): "General Chemistry",
+   "Principles of Economics", "World History", "Computer Programming". A sub-topic's book may
+   also carry its subject's words ("Python Programming" for Python under Programming).
+2. The opening chapter of such a book ("Introduction", "Overview", "What Is Economics").
+3. For a sub-topic, a chapter titled like it in a general book on its subject ("General
+   Biology/Genetics", "Introduction to Philosophy/What is Ethics").
+
+Any other word in the title refuses it ("Organic Chemistry", "Canadian History", "Ada
+Programming", "Lua/Math Library"), and so do exercise, solution, problem, quiz and exam pages and
+pages about the wiki (shelves, help, contributing). Only whole-sentence prose is kept
+(`ReadingText.prose` drops contents lists, headings and sentences about the wiki itself) and a
+page needs 160 characters of it. Each source has a picker version (`Source.pickerVersion`, stored
+in `topic_readings.picker_version`); the wikis' went to 2 with these rules, and a row saved by an
+older version is due straight away (alongside never-looked-up topics), so the old picks were
+replaced within a few runs instead of staying 30 days. Raise `LearningWikiClient.PICKER_VERSION`
+whenever the rules change. arXiv (`ArxivClient`) searches `ti:"<topic>" AND (ti:introduction OR
+ti:tutorial OR ti:primer OR ti:"lecture notes")` and skips abstracts with TeX markup or that were
+withdrawn. A topic arXiv doesn't cover is saved as a miss without a request.
+
+**The Wikipedia source.** `WikipediaClient` uses Wikipedia's official API (`api.php`, `prop=extracts` as
 plain text), which is how Wikimedia wants programs to read the site; nothing is scraped from
 HTML pages. The text is CC BY-SA 4.0, so every card credits Wikipedia, links the article and the
 license, and says it was shortened.
@@ -170,7 +225,12 @@ license, and says it was shortened.
   physics idea of space), set `topics.wikipedia_title` in the `wanted` list in `R__schema.sql`
   ("Outer space"); that title is then looked up exactly, with no search. Adding, changing or
   removing one deletes the stored reading, so the next run fetches the right one.
-- **Pace.** Wikimedia allows 10 requests a minute from clients it can't identify and 200 with a
+- **Pace (all sources).** Wikipedia, Wikibooks and Wikiversity are all Wikimedia's servers, so
+  they share one transport paced 7 seconds apart and one pause. arXiv asks for one request every 3
+  seconds on one connection, so it gets its own transport, 4 seconds apart, and its own pause; a
+  429 or 503 from one site never stops the other. A run is at most about 8 minutes (60 Wikimedia
+  requests and 10 arXiv ones), inside the 10 minutes between runs.
+- **Pace (Wikipedia's numbers).** Wikimedia allows 10 requests a minute from clients it can't identify and 200 with a
   proper User-Agent (mediawiki.org, "Wikimedia APIs/Rate limits"). Requests go one at a time, 7
   seconds apart, so we stay under even the strict limit; a 429, a `ratelimited` error or
   `maxlag` pauses lookups for as long as Wikipedia asks (1 minute to 1 hour), other errors for 15
@@ -178,12 +238,14 @@ license, and says it was shortened.
   is skipped) takes about an hour and ten minutes. Set `WIKIPEDIA_CONTACT` so Wikimedia can reach whoever runs the server.
   A lookup that fails with a bug is logged and stored as a miss, so it can't block the topics
   after it.
-- **Storage.** `topic_readings` keeps one row per looked-up topic, including misses, so a topic
+- **Storage.** `topic_readings` keeps one row per looked-up topic and source, including misses, so a topic
   with no fitting article isn't asked about again for 30 days. Found ones are also refreshed
   every 30, so a vandalized opening doesn't stay long (see SECURITY.md gap 22).
 - **Admin controls.** An admin's "Refresh" only sets `topic_readings.refresh_requested`; the next
-  run takes those first, so the request itself never reaches Wikipedia. "Hide" sets
-  `topics.reading_hidden`, which `/api/readings` leaves out and refreshes don't touch.
+  run takes those first, so the request itself never reaches a source. "Hide" on a row sets
+  `topic_readings.hidden` for that one source; hiding without a source (the API's old form) sets
+  `topics.reading_hidden`, which hides every source's read for the topic. `/api/readings` leaves
+  both out and refreshes don't touch either.
 
 The LLM jobs and their limits are covered in [ai-features.md](ai-features.md).
 

@@ -92,7 +92,7 @@ class StudyControllerTest {
     @Test
     void badAnswersAre400() throws Exception {
         quizReady();
-        for (String bad : List.of("{\"question\":1,\"choice\":0}", "{\"question\":3,\"choice\":0}",
+        for (String bad : List.of("{\"question\":1,\"choice\":0}", "{\"question\":3,\"choice\":0}", "{\"question\":5,\"choice\":0}",
                 "{\"question\":-1,\"choice\":0}", "{\"question\":0,\"choice\":4}", "{\"question\":0,\"choice\":-1}",
                 "{\"question\":0}", "{\"choice\":1}", "{\"question\":\"0\",\"choice\":1}", "{\"question\":0,\"choice\":1.5}",
                 "{\"question\":null,\"choice\":1}", "{\"question\":0,\"choice\":99999999999}", "[]", "not json")) {

@@ -149,7 +149,7 @@ class QuizApiTest {
     @Test
     void badInputIs400NeverA500() {
         server.send("POST", "/api/auth/register", REGISTER);
-        for (String bad : List.of("{\"question\":2,\"choice\":0}", "{\"question\":0,\"choice\":4}", "{}",
+        for (String bad : List.of("{\"question\":2,\"choice\":0}", "{\"question\":5,\"choice\":0}", "{\"question\":0,\"choice\":4}", "{}",
                 "{\"question\":0,\"choice\":1,\"userId\":1}", "{\"question\":0,\"choice\":1,\"points\":1000}",
                 "{\"question\":true,\"choice\":1}", "{\"question\":0,\"choice\":\"1\"}", "", "{")) {
             HttpResponse<String> response = answer(bad);

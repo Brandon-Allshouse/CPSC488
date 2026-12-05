@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bookmark, Eye, Heart, History, Home, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
+import { Bookmark, Eye, Heart, History, Home, Layers, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,8 @@ interface Props {
   onShowLikedVideos: () => void;
   /** Your videos, scrolled to the Study notebook. Left out, the link isn't shown. */
   onShowNotebook?: () => void;
+  /** Your videos on the Flashcards tab. Left out, or for guests, the link isn't shown. */
+  onShowFlashcards?: () => void;
   onShowHistory: () => void;
   onShowLeaderboard: () => void;
   onShowAdmin: () => void;
@@ -45,7 +47,7 @@ function NavItem({ icon, active, onClick, children }: {
       aria-current={active ? 'page' : undefined}
       className={cn(
         'flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[15px] font-medium transition-colors duration-150 hover:bg-accent [&_svg]:size-5 [&_svg]:text-muted-foreground',
-        active && 'bg-primary/10 text-primary hover:bg-primary/15 [&_svg]:text-primary',
+        active && 'bg-primary-soft font-semibold text-primary hover:bg-primary-soft [&_svg]:text-primary',
       )}
     >
       {icon}
@@ -63,6 +65,7 @@ export default function FeedSidebar({
   onEditInterests,
   onShowLikedVideos,
   onShowNotebook,
+  onShowFlashcards,
   onShowHistory,
   onShowLeaderboard,
   onShowAdmin,
@@ -71,7 +74,7 @@ export default function FeedSidebar({
   activity,
 }: Props) {
   return (
-    <aside className="feed-sidebar hidden w-64 shrink-0 flex-col gap-6 overflow-y-auto border-r bg-card/40 px-3 py-5 lg:flex" aria-label="Sidebar">
+    <aside className="feed-sidebar hidden w-64 shrink-0 flex-col gap-6 overflow-y-auto border-r bg-sidebar px-3 py-5 lg:flex" aria-label="Sidebar">
       <nav className="flex flex-col gap-1" aria-label="Main">
         <NavItem icon={<Home />} active onClick={onGoHome}>
           Feed
@@ -82,6 +85,11 @@ export default function FeedSidebar({
         {onShowNotebook && (
           <NavItem icon={<NotebookPen />} onClick={onShowNotebook}>
             Study notebook
+          </NavItem>
+        )}
+        {user && onShowFlashcards && (
+          <NavItem icon={<Layers />} onClick={onShowFlashcards}>
+            Flashcards
           </NavItem>
         )}
         <NavItem icon={<History />} onClick={onShowHistory}>
@@ -118,7 +126,7 @@ export default function FeedSidebar({
           <ul className="flex flex-wrap gap-1.5">
             {/* Keyed by position: two subjects can each have a topic with the same name. */}
             {topicNames.map((name, index) => (
-              <li key={index} className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium">
+              <li key={index} className="rounded-full border bg-card px-2.5 py-1 text-xs font-medium">
                 {name}
               </li>
             ))}
@@ -129,7 +137,7 @@ export default function FeedSidebar({
       </section>
 
       {user && activity && (
-        <section className="feed-activity mx-1 flex flex-col gap-3 rounded-xl border bg-background p-4" aria-labelledby="feed-activity-title">
+        <section className="feed-activity mx-1 flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm" aria-labelledby="feed-activity-title">
           <div>
             <h2 id="feed-activity-title" className="text-sm font-semibold">
               Your progress
@@ -147,7 +155,7 @@ export default function FeedSidebar({
       )}
 
       {!user && (
-        <section className="mx-1 flex flex-col gap-2 rounded-xl border bg-primary/5 p-4" aria-label="Sign in">
+        <section className="mx-1 flex flex-col gap-2 rounded-xl border border-primary/30 bg-primary-soft p-4" aria-label="Sign in">
           <p className="text-sm font-semibold">Keep what you learn</p>
           <p className="text-sm text-muted-foreground">
             Log in to save videos, write study notes and pick up where you left off.
@@ -170,7 +178,7 @@ export default function FeedSidebar({
 // One of the three numbers in "Your progress". A <dl> so screen readers read "Today: 3".
 function ActivityNumber({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <div className="flex flex-col items-center gap-0.5 rounded-lg bg-muted/50 px-1 py-2">
+    <div className="flex flex-col items-center gap-0.5 rounded-lg bg-primary-soft px-1 py-2">
       <span aria-hidden="true" className="text-primary [&_svg]:size-4">
         {icon}
       </span>

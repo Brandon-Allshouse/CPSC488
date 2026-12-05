@@ -120,7 +120,7 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
       <label className="flex flex-col gap-1">
         <span className="text-muted-foreground">More detail (optional)</span>
         <input
-          className="h-8 rounded-md border bg-background px-2 text-xs"
+          className="h-8 rounded-md border border-input bg-card px-2 text-xs"
           value={details}
           maxLength={MAX_REPORT_DETAILS}
           onChange={(e) => setDetails(e.target.value)}
@@ -134,7 +134,7 @@ export default function ReportQuiz({ youtubeId }: { youtubeId: string }) {
       <div className="flex items-center gap-2">
         <button
           type="submit"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 font-medium transition-colors duration-150 hover:bg-accent disabled:cursor-default disabled:opacity-60"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 font-medium transition-colors duration-150 hover:bg-accent disabled:cursor-default disabled:opacity-60"
           disabled={reason === null || state.kind === 'sending'}
         >
           {state.kind === 'sending' && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}

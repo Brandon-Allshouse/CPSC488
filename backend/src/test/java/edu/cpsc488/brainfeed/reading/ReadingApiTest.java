@@ -14,6 +14,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // GET /api/readings over real HTTP, so bad input is a 400 (never a 500) all the way through.
 class ReadingApiTest {
@@ -30,7 +31,7 @@ class ReadingApiTest {
         ReadingController controller = new ReadingController(readings);
         server = new ApiServer(controller::register);
         math = TestDatabase.topicId("Math");
-        readings.save(math, new WikipediaClient.Article(18831, "Mathematics", TEXT));
+        readings.save(math, Source.WIKIPEDIA, ReadingSource.Found.page(18831, "Mathematics", TEXT));
     }
 
     @AfterEach
@@ -48,6 +49,27 @@ class ReadingApiTest {
         assertEquals("Mathematics", reading.get("title").asText());
         assertEquals(TEXT, reading.get("extract").asText());
         assertEquals("https://en.wikipedia.org/?curid=18831", reading.get("url").asText());
+        // added with the other sources; the fields above are unchanged
+        assertTrue(reading.get("id").asLong() > 0);
+        assertEquals("wikipedia", reading.get("source").asText());
+        assertEquals("Wikipedia", reading.get("sourceName").asText());
+        assertEquals("CC BY-SA 4.0", reading.get("license").asText());
+        assertEquals("https://creativecommons.org/licenses/by-sa/4.0/", reading.get("licenseUrl").asText());
+    }
+
+    @Test
+    void readingsFromOtherSourcesComeWithTheirOwnCreditAndLink() {
+        ReadingRepository readings = new ReadingRepository(TestDatabase.get());
+        readings.save(math, Source.ARXIV, ReadingSource.Found.paper("1312.3824", "An introduction to spinors", TEXT));
+        readings.save(math, Source.WIKIVERSITY, ReadingSource.Found.page(2650, "Calculus", TEXT));
+        JsonNode list = server.json(server.get("/api/readings?topics=" + math)).get("readings");
+        assertEquals(3, list.size());
+        java.util.Map<String, JsonNode> bySource = new java.util.HashMap<>();
+        list.forEach(reading -> bySource.put(reading.get("source").asText(), reading));
+        assertEquals("https://arxiv.org/abs/1312.3824", bySource.get("arxiv").get("url").asText());
+        assertEquals("arXiv", bySource.get("arxiv").get("sourceName").asText());
+        assertEquals("CC0 1.0", bySource.get("arxiv").get("license").asText());
+        assertEquals("https://en.wikiversity.org/?curid=2650", bySource.get("wikiversity").get("url").asText());
     }
 
     @Test

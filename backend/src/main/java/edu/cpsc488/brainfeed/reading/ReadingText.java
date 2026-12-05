@@ -1,10 +1,12 @@
 package edu.cpsc488.brainfeed.reading;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Cleans text from Wikipedia before we store it. Anyone can edit Wikipedia, so its text is
- * untrusted input: we keep plain text only, which the frontend shows as text (never as HTML), and
+ * Cleans text from every Quick read source before we store it. Anyone can edit the wikis and
+ * anyone can submit to arXiv, so all of it is untrusted input: we keep plain text only, which the frontend shows as text (never as HTML), and
  * remove characters that could hide or reorder what's shown (zero-width and right-to-left marks).
  */
 final class ReadingText {
@@ -25,6 +27,12 @@ final class ReadingText {
     private static final Pattern SPACES = Pattern.compile("[\\p{Zs}\\t]+");
     // a sentence ends with . ! or ? followed by a space, or at the end of the paragraph
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+");
+    // A line of prose: at least four words, ending a sentence (maybe inside quotes or brackets).
+    private static final Pattern WHOLE_SENTENCE = Pattern.compile("^\\S+(?:\\s+\\S+){3,}.*[.!?][\"'”’)]*$");
+    // Sentences about the wiki or the page rather than the subject. Matched case-insensitively.
+    private static final Pattern ABOUT_THE_WIKI = Pattern.compile("(?i)contribut|wikibook|wikiversity|wikipedia"
+            + "|\\bwelcome\\b|\\bthis (?:book|resource|page|project|course|lesson|module|textbook|article)\\b"
+            + "|\\bclick\\b|\\bedit this\\b|\\brate this\\b|\\brating individual\\b|\\byou can help\\b|\\bsee also\\b");
 
     /** Static helpers only. */
     private ReadingText() {
@@ -69,6 +77,60 @@ final class ReadingText {
             }
         }
         return out.length() < MIN_EXTRACT ? "" : out.toString();
+    }
+
+    /**
+     * Only the teaching prose of a textbook or course page's opening, for Wikibooks and
+     * Wikiversity: lines that are whole sentences (not a table of contents, a heading or a list
+     * item), without the sentences that talk about the wiki itself ("Please contribute...",
+     * "Welcome to this course..."). Paragraphs stay on their own lines for {@link #extract}.
+     */
+    static String prose(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String line : LINE_BREAKS.matcher(text).replaceAll("\n").split("\n")) {
+            String clean = SPACES.matcher(INVISIBLE.matcher(line).replaceAll("")).replaceAll(" ").strip();
+            if (!WHOLE_SENTENCE.matcher(clean).matches()) {
+                continue;
+            }
+            StringBuilder kept = new StringBuilder();
+            for (String sentence : SENTENCE_END.split(clean)) {
+                if (!ABOUT_THE_WIKI.matcher(sentence).find()) {
+                    kept.append(kept.isEmpty() ? "" : " ").append(sentence);
+                }
+            }
+            if (!kept.isEmpty()) {
+                out.append(out.isEmpty() ? "" : "\n").append(kept);
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * A page title like "Python Programming/Loops" as "Python Programming: Loops". Deep pages
+     * ("IB/Group 3/History/...") keep only their last two parts, which say what they're about.
+     */
+    static String pageTitle(String text) {
+        List<String> parts = new ArrayList<>();
+        for (String part : title(text).split("/")) {
+            if (!part.isBlank()) {
+                parts.add(part.strip());
+            }
+        }
+        if (parts.size() > 2) {
+            parts = parts.subList(parts.size() - 2, parts.size());
+        }
+        return cut(String.join(": ", parts), MAX_TITLE);
+    }
+
+    /** An abstract's lines (arXiv wraps them at about 80 characters) joined into one paragraph. */
+    static String oneParagraph(String text) {
+        if (text == null) {
+            return "";
+        }
+        return SPACES.matcher(LINE_BREAKS.matcher(text).replaceAll(" ").replace('\n', ' ')).replaceAll(" ").strip();
     }
 
     // Never cuts an emoji in half.

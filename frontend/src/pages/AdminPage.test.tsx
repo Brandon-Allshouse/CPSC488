@@ -198,16 +198,16 @@ beforeEach(() => {
   vi.mocked(dismissQuizReports).mockResolvedValue(undefined);
   vi.mocked(searchReadings).mockResolvedValue([
     {
-      topicId: 6, topic: 'Space', subject: null, title: null, extract: null, url: null,
-      fetchedAt: null, hidden: true, refreshRequested: false,
+      topicId: 6, topic: 'Space', subject: null, source: 'wikipedia', sourceName: 'Wikipedia', readingId: null, title: null, extract: null, url: null,
+      fetchedAt: null, hidden: true, topicHidden: true, refreshRequested: false,
     },
     {
-      topicId: 25, topic: 'Algebra 2', subject: 'Math', title: 'Algebra', extract: 'Algebra is a branch of math.',
-      url: 'https://en.wikipedia.org/?curid=2', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, refreshRequested: false,
+      topicId: 25, topic: 'Algebra 2', subject: 'Math', source: 'wikipedia', sourceName: 'Wikipedia', readingId: 2, title: 'Algebra', extract: 'Algebra is a branch of math.',
+      url: 'https://en.wikipedia.org/?curid=2', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, topicHidden: false, refreshRequested: false,
     },
     {
-      topicId: 28, topic: 'Calculus', subject: 'Math', title: 'Calculus', extract: 'Calculus studies change.',
-      url: 'https://en.wikipedia.org/?curid=3', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, refreshRequested: true,
+      topicId: 28, topic: 'Calculus', subject: 'Math', source: 'wikipedia', sourceName: 'Wikipedia', readingId: 3, title: 'Calculus', extract: 'Calculus studies change.',
+      url: 'https://en.wikipedia.org/?curid=3', fetchedAt: '2026-11-01T00:00:00Z', hidden: false, topicHidden: false, refreshRequested: true,
     },
   ]);
   vi.mocked(refreshReading).mockResolvedValue(undefined);
@@ -865,7 +865,8 @@ describe('AdminPage', () => {
       expect(link.getAttribute('rel')).toBe('noopener noreferrer');
       // the table only, since the status filter has buttons with the same words
       const rows = within(readingsTable()).getByRole('table');
-      expect(within(rows).getByText('Hidden')).toBeTruthy();
+      expect(within(rows).getByText('Hidden (whole topic)')).toBeTruthy();
+      expect(within(rows).getAllByText('Wikipedia')).toHaveLength(3);
       expect(within(rows).getByText('Not looked up yet')).toBeTruthy();
       expect(within(rows).getByText('Refresh asked')).toBeTruthy();
     });
@@ -876,19 +877,19 @@ describe('AdminPage', () => {
       await within(await findReadingsTable()).findByText('Algebra 2');
       fireEvent.change(screen.getByLabelText('Search Quick reads'), { target: { value: 'alg' } });
       fireEvent.submit(screen.getByLabelText('Search Quick reads').closest('form')!);
-      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('alg', 'all'));
+      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('alg', 'all', 'all'));
     });
 
     it('refreshes one, but not one already waiting or never looked up', async () => {
       renderPage();
       await openTab('Quick reads');
-      const refresh = await screen.findByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Algebra 2' });
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Calculus' }).disabled).toBe(true);
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Space' }).disabled).toBe(true);
+      const refresh = await screen.findByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Algebra 2 from Wikipedia' });
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Calculus from Wikipedia' }).disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh the Quick read for Space from Wikipedia' }).disabled).toBe(true);
       fireEvent.click(refresh);
-      await vi.waitFor(() => expect(refreshReading).toHaveBeenCalledWith(25));
+      await vi.waitFor(() => expect(refreshReading).toHaveBeenCalledWith(25, 'wikipedia'));
       expect((await screen.findByRole('status')).textContent).toBe(
-        'The Quick read for Algebra 2 will be looked up again within about 10 minutes.',
+        'The Wikipedia Quick read for Algebra 2 will be looked up again within about 10 minutes.',
       );
       expect(searchReadings).toHaveBeenCalledTimes(2);
     });
@@ -896,18 +897,49 @@ describe('AdminPage', () => {
     it('asks for a reason before hiding one', async () => {
       renderPage();
       await openTab('Quick reads');
-      fireEvent.click(await screen.findByRole('button', { name: 'Hide the Quick read for Algebra 2' }));
-      fireEvent.change(screen.getByLabelText('Reason for hiding the Quick read for Algebra 2'), { target: { value: 'Vandalized' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Hide the Quick read for Algebra 2 from Wikipedia' }));
+      fireEvent.change(screen.getByLabelText('Reason for hiding the Quick read for Algebra 2 from Wikipedia'), { target: { value: 'Vandalized' } });
       fireEvent.click(screen.getByRole('button', { name: 'Confirm hide' }));
-      await vi.waitFor(() => expect(hideReading).toHaveBeenCalledWith(25, 'Vandalized'));
+      await vi.waitFor(() => expect(hideReading).toHaveBeenCalledWith(25, 'Vandalized', 'wikipedia'));
     });
 
     it('unhides a hidden one', async () => {
       renderPage();
       await openTab('Quick reads');
-      fireEvent.click(await screen.findByRole('button', { name: 'Unhide the Quick read for Space' }));
+      // Space was hidden as a whole, so it's unhidden as a whole
+      fireEvent.click(await screen.findByRole('button', { name: 'Unhide every Quick read for Space' }));
       await vi.waitFor(() => expect(unhideReading).toHaveBeenCalledWith(6));
-      expect((await screen.findByRole('status')).textContent).toBe('The Quick read for Space is shown again.');
+      expect((await screen.findByRole('status')).textContent).toBe('The Quick reads for Space are shown again.');
+    });
+
+    it('unhides one source\'s reading on its own', async () => {
+      vi.mocked(searchReadings).mockResolvedValue([
+        {
+          topicId: 25, topic: 'Algebra 2', subject: 'Math', source: 'arxiv', sourceName: 'arXiv', readingId: 9,
+          title: 'Lecture notes on algebra', extract: 'An abstract.', url: 'https://arxiv.org/abs/1602.03006',
+          fetchedAt: '2026-11-01T00:00:00Z', hidden: true, topicHidden: false, refreshRequested: false,
+        },
+      ]);
+      renderPage();
+      await openTab('Quick reads');
+      expect(within(readingsTable()).getByRole('link', { name: 'Lecture notes on algebra' }).getAttribute('href'))
+        .toBe('https://arxiv.org/abs/1602.03006');
+      fireEvent.click(await screen.findByRole('button', { name: 'Unhide the Quick read for Algebra 2 from arXiv' }));
+      await vi.waitFor(() => expect(unhideReading).toHaveBeenCalledWith(25, 'arxiv'));
+      expect((await screen.findByRole('status')).textContent).toBe('The arXiv Quick read for Algebra 2 is shown again.');
+    });
+
+    it('can\'t hide a source\'s reading that was never stored', async () => {
+      vi.mocked(searchReadings).mockResolvedValue([
+        {
+          topicId: 25, topic: 'Algebra 2', subject: 'Math', source: 'wikibooks', sourceName: 'Wikibooks', readingId: null,
+          title: null, extract: null, url: null, fetchedAt: null, hidden: false, topicHidden: false, refreshRequested: false,
+        },
+      ]);
+      renderPage();
+      await openTab('Quick reads');
+      const hide = await screen.findByRole<HTMLButtonElement>('button', { name: 'Hide the Quick read for Algebra 2 from Wikibooks' });
+      expect(hide.disabled).toBe(true);
     });
 
     it('labels the new admin actions in the log', async () => {
@@ -934,7 +966,7 @@ describe('AdminPage tabs', () => {
     renderPage();
     await screen.findByText('testuser');
     const tabs = within(screen.getByRole('tablist', { name: 'Admin tools' })).getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Users', 'Videos', 'Topics', 'Reported quizzes', 'Quick reads', 'Activity']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Users', 'Videos', 'Topics', 'Reported quizzes', 'Quick reads', 'Flashcards', 'Activity']);
     expect(tab('Users').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel', { name: 'Users' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Quick reads' })).toBeNull();
@@ -1207,9 +1239,19 @@ describe('AdminPage filters', () => {
     renderPage();
     await openTab('Quick reads');
     const filters = screen.getByRole('group', { name: 'Show Quick reads' });
-    for (const [label, status] of [['Hidden', 'hidden'], ['Refresh asked', 'refresh'], ['No article yet', 'missing'], ['Shown', 'shown']]) {
+    for (const [label, status] of [['Hidden', 'hidden'], ['Refresh asked', 'refresh'], ['Nothing found yet', 'missing'], ['Shown', 'shown']]) {
       fireEvent.click(within(filters).getByRole('button', { name: label }));
-      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('', status));
+      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('', status, 'all'));
+    }
+  });
+
+  it('asks the server for Quick reads by source', async () => {
+    renderPage();
+    await openTab('Quick reads');
+    const sources = screen.getByRole('group', { name: 'Quick read source' });
+    for (const [label, source] of [['arXiv', 'arxiv'], ['Wikibooks', 'wikibooks'], ['Wikiversity', 'wikiversity'], ['All sources', 'all']]) {
+      fireEvent.click(within(sources).getByRole('button', { name: label }));
+      await vi.waitFor(() => expect(searchReadings).toHaveBeenLastCalledWith('', 'all', source));
     }
   });
 
@@ -1274,8 +1316,8 @@ describe('AdminPage result counts', () => {
   it('says "first" for Quick reads, which come back by name', async () => {
     vi.mocked(searchReadings).mockResolvedValue(
       Array.from({ length: 50 }, (_, i) => ({
-        topicId: i + 1, topic: `Topic ${i}`, subject: null, title: null, extract: null, url: null,
-        fetchedAt: null, hidden: false, refreshRequested: false,
+        topicId: i + 1, topic: `Topic ${i}`, subject: null, source: 'wikipedia' as const, sourceName: 'Wikipedia', readingId: null,
+        title: null, extract: null, url: null, fetchedAt: null, hidden: false, topicHidden: false, refreshRequested: false,
       })),
     );
     renderPage();

@@ -115,6 +115,9 @@ Vitest, next to the file they test (`FeedPage.tsx` → `FeedPage.test.tsx`).
 - Cover what the user sees while loading, when a list is empty, and when a request fails.
 - Anything from YouTube, the LLM or another user (titles, summaries, usernames) should have a test
   that it renders as plain text.
+- `src/styles/contrast.test.ts` checks the theme colors in `index.css` against WCAG 2.2 AA in both
+  themes (see "Colors and contrast" in [frontend.md](frontend.md#colors-and-contrast)). If it fails
+  after a color change, pick a lighter or darker value rather than lowering the limit.
 
 ## Test data
 

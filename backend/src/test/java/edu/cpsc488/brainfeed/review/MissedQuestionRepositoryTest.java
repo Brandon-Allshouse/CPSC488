@@ -321,7 +321,7 @@ class MissedQuestionRepositoryTest {
     @Test
     void theDatabaseRefusesBadClears() {
         String insert = "INSERT INTO missed_question_clears (user_id, youtube_id, question_index) VALUES (?, ?, ?)";
-        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, me, VIDEO, 3));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, me, VIDEO, 5));
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, me, VIDEO, -1));
         // no quiz for this video, and no such user
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, me, "video000009", 0));

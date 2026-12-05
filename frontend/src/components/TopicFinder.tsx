@@ -198,9 +198,9 @@ export default function TopicFinder({ topics, selected, onPick, onUnpick, onAdde
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pickExisting(topic)}
                 className={cn(
-                  'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary/60',
-                  isPicked && 'border-primary bg-primary/15 text-primary',
-                  index === active && 'ring-2 ring-primary/60',
+                  'topic-chip inline-flex cursor-pointer items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-sm transition-all duration-150 hover:border-primary',
+                  isPicked && 'border-primary bg-primary-soft font-medium text-primary',
+                  index === active && 'ring-2 ring-ring',
                 )}
               >
                 {isPicked && <Check aria-hidden="true" className="size-3.5" />}

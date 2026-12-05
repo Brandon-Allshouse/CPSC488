@@ -8,6 +8,7 @@ import edu.cpsc488.brainfeed.auth.SecurityLogFile;
 import edu.cpsc488.brainfeed.auth.User;
 import edu.cpsc488.brainfeed.feed.FeedController;
 import edu.cpsc488.brainfeed.feed.NumberInput;
+import edu.cpsc488.brainfeed.reading.Source;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
@@ -48,6 +49,7 @@ public class AdminController {
     // for hand-made URLs.
     static final String BAD_USER_STATUS = "Status must be all, active, banned or admin.";
     static final String BAD_READING_STATUS = "Status must be all, shown, hidden, refresh or missing.";
+    static final String BAD_READING_SOURCE = "Source must be all, wikipedia, wikibooks, wikiversity or arxiv.";
     static final String BAD_ACTION = "Unknown action.";
     static final String BAD_TOPIC = "Topic must be a topic id (a whole number from 1 up).";
     // ?action=all is the same as leaving it out, so the page's "All actions" choice can send it.
@@ -312,51 +314,76 @@ public class AdminController {
     }
 
     /**
-     * GET /api/admin/readings?q=name&status=all|shown|hidden|refresh|missing — topics with a Quick
-     * read (or a hidden one), by topic name. status=missing also lists topics never looked up.
+     * GET /api/admin/readings?q=name&status=all|shown|hidden|refresh|missing&source=all|wikipedia|...
+     * — Quick reads by topic name, one row per topic and source. status=missing also lists topics
+     * a source never looked up.
      */
     private void handleReadings(Context ctx) {
         admin(ctx);
         AdminRepository.ReadingStatus status = parseChoice(ctx.queryParam("status"),
                 AdminRepository.ReadingStatus.class, AdminRepository.ReadingStatus.ALL, BAD_READING_STATUS);
-        ctx.json(Map.of("readings", admins.readings(likePattern(ctx.queryParam("q")), status, SEARCH_LIMIT)));
+        Source source = parseSource(ctx.queryParam("source"));
+        ctx.json(Map.of("readings", admins.readings(likePattern(ctx.queryParam("q")), status, source, SEARCH_LIMIT)));
     }
 
     /**
-     * POST /api/admin/readings/{topicId}/refresh: ReadingRefresher looks it up again on its next run.
-     * Never fetched from here, so this can't be used to send Wikipedia a flood of requests.
+     * POST /api/admin/readings/{topicId}/refresh[?source=wikibooks]: ReadingRefresher looks it up
+     * again on its next run, from that source or (without ?source) from every source. Never
+     * fetched from here, so this can't be used to send a source a flood of requests.
      */
     private void handleRefreshReading(Context ctx) {
         User admin = admin(ctx);
         int topicId = parseTopicId(ctx.pathParam("topicId"));
-        if (!admins.refreshReading(admin.id(), ctx.ip(), topicId)) {
+        Source source = parseSource(ctx.queryParam("source"));
+        if (!admins.refreshReading(admin.id(), ctx.ip(), topicId, source)) {
             throw ApiException.notFound("That topic has no Quick read yet. It will be looked up on its own.");
         }
-        SecurityLog.success("admin_refresh_reading", ctx, admin.id(), "target=" + topicId);
+        SecurityLog.success("admin_refresh_reading", ctx, admin.id(), "target=" + topicId + sourceLog(source));
         ctx.status(204);
     }
 
-    /** PUT /api/admin/readings/{topicId}/hidden with { reason }: stops showing it until unhidden. */
+    /**
+     * PUT /api/admin/readings/{topicId}/hidden[?source=wikibooks] with { reason }: stops showing
+     * that source's Quick read, or (without ?source) every Quick read of the topic, until unhidden.
+     */
     private void handleHideReading(Context ctx) {
         User admin = admin(ctx);
         int topicId = parseTopicId(ctx.pathParam("topicId"));
+        Source source = parseSource(ctx.queryParam("source"));
         String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
-        if (!admins.hideReading(admin.id(), ctx.ip(), topicId, reason)) {
-            throw ApiException.notFound("Topic not found.");
+        if (!admins.hideReading(admin.id(), ctx.ip(), topicId, source, reason)) {
+            throw ApiException.notFound(source == null ? "Topic not found." : "That topic has no Quick read from that source yet.");
         }
-        SecurityLog.success("admin_hide_reading", ctx, admin.id(), "target=" + topicId);
+        SecurityLog.success("admin_hide_reading", ctx, admin.id(), "target=" + topicId + sourceLog(source));
         ctx.status(204);
     }
 
-    /** DELETE /api/admin/readings/{topicId}/hidden: shows the Quick read again. 404 if it wasn't hidden. */
+    /**
+     * DELETE /api/admin/readings/{topicId}/hidden[?source=wikibooks]: shows the Quick read again
+     * (that source's, or without ?source the whole topic's). 404 if it wasn't hidden that way.
+     */
     private void handleUnhideReading(Context ctx) {
         User admin = admin(ctx);
         int topicId = parseTopicId(ctx.pathParam("topicId"));
-        if (!admins.unhideReading(admin.id(), ctx.ip(), topicId)) {
+        Source source = parseSource(ctx.queryParam("source"));
+        if (!admins.unhideReading(admin.id(), ctx.ip(), topicId, source)) {
             throw ApiException.notFound("That Quick read isn't hidden.");
         }
-        SecurityLog.success("admin_unhide_reading", ctx, admin.id(), "target=" + topicId);
+        SecurityLog.success("admin_unhide_reading", ctx, admin.id(), "target=" + topicId + sourceLog(source));
         ctx.status(204);
+    }
+
+    /** The ?source= filter: one of the Source ids, or null for all (missing, blank or "all"). */
+    static Source parseSource(String value) {
+        if (value == null || value.isBlank() || value.equals(ALL)) {
+            return null;
+        }
+        return parseChoice(value, Source.class, null, BAD_READING_SOURCE);
+    }
+
+    // only ever a fixed id from the Source enum, so it's safe in the security log
+    private static String sourceLog(Source source) {
+        return source == null ? "" : " source=" + source.id();
     }
 
     /**
@@ -455,7 +482,7 @@ public class AdminController {
     }
 
     /** A ban reason is required, so the log always says why. Control characters are refused. */
-    static String checkReason(String reason) {
+    public static String checkReason(String reason) {
         String trimmed = reason == null ? "" : reason.strip();
         if (trimmed.isEmpty()) {
             throw ApiException.badRequest("Please give a reason.");
@@ -500,7 +527,7 @@ public class AdminController {
      * Turns a search box value into an ILIKE pattern that matches it anywhere. %, _ and \ are
      * escaped so they're searched for literally instead of acting as wildcards.
      */
-    static String likePattern(String search) {
+    public static String likePattern(String search) {
         String trimmed = search == null ? "" : search.strip();
         if (trimmed.length() > MAX_SEARCH) {
             throw ApiException.badRequest("Search is too long.");

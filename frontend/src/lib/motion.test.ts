@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { scrollBehavior } from './motion';
+import { prefersReducedMotion, scrollBehavior } from './motion';
 
 // Pretends the system's "reduce motion" setting is on or off (jsdom has no matchMedia).
 function fakeMotionSetting(reduce: boolean) {
@@ -25,5 +25,22 @@ describe('scrollBehavior', () => {
   it('still works in a browser without matchMedia', () => {
     vi.stubGlobal('matchMedia', undefined);
     expect(scrollBehavior()).toBe('smooth');
+  });
+});
+
+describe('prefersReducedMotion', () => {
+  it('is false by default', () => {
+    fakeMotionSetting(false);
+    expect(prefersReducedMotion()).toBe(false);
+  });
+
+  it('is true when the user asked for less motion', () => {
+    fakeMotionSetting(true);
+    expect(prefersReducedMotion()).toBe(true);
+  });
+
+  it('is false in a browser without matchMedia', () => {
+    vi.stubGlobal('matchMedia', undefined);
+    expect(prefersReducedMotion()).toBe(false);
   });
 });

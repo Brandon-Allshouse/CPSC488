@@ -4,7 +4,8 @@
  *
  * Colors follow the shadcn/ui naming (background, card, primary, muted, ...), so components copied
  * from ui.shadcn.com pick up our theme without changes. To restyle the app, change the variables
- * in :root (light) and .dark, not the components.
+ * in :root (light) and .dark, not the components. Components use these tokens only (no bg-white,
+ * text-gray-500 or bg-primary/10), so both themes stay consistent and checkable.
  */
 @import 'tailwindcss';
 /* Tailwind skips files in .gitignore, but the container only sees frontend/, not the repo's
@@ -40,8 +41,11 @@
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-header: var(--header);
+  --color-sidebar: var(--sidebar);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -49,7 +53,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
   --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -66,58 +73,79 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Light theme is the default: high contrast so it's readable on a projector or from across a room.
- * Dark text on near-white, a deeper blue so it still stands out against white.
+ * Light theme is the default. Three layers so nothing blends together (the old theme had a
+ * near-white page under white cards): a cool blue-gray page, white cards, header and menus with
+ * gray borders, and muted panels inside cards a step darker again. Blue (primary) marks what's
+ * active or selected, on a soft blue fill. styles/contrast.test.ts checks every pairing below
+ * against WCAG 2.2 AA, so run the tests after changing a color.
  */
 :root {
   color-scheme: light;
   --radius: 0.75rem;
-  --background: oklch(0.985 0.003 265);
-  --foreground: oklch(0.2 0.02 265);
+  --background: oklch(0.94 0.014 260);
+  --foreground: oklch(0.2 0.03 265);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.02 265);
+  --card-foreground: oklch(0.2 0.03 265);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.02 265);
-  --primary: oklch(0.52 0.2 262);
+  --popover-foreground: oklch(0.2 0.03 265);
+  /* The top bar and the feed's side columns, so they read as frames around the page. */
+  --header: oklch(1 0 0);
+  --sidebar: oklch(0.97 0.009 260);
+  --primary: oklch(0.5 0.2 262);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.95 0.008 265);
-  --secondary-foreground: oklch(0.25 0.02 265);
-  --muted: oklch(0.95 0.008 265);
-  --muted-foreground: oklch(0.45 0.02 265);
-  --accent: oklch(0.93 0.018 265);
-  --accent-foreground: oklch(0.2 0.02 265);
-  --destructive: oklch(0.55 0.22 25);
-  --success: oklch(0.52 0.15 155);
-  --border: oklch(0.87 0.01 265);
-  --input: oklch(0.8 0.012 265);
-  --ring: oklch(0.52 0.2 262);
+  /* Fill behind selected chips, the active sidebar item, stat icons and the Study box. Primary
+     text stays readable on it. */
+  --primary-soft: oklch(0.93 0.04 262);
+  --secondary: oklch(0.92 0.02 262);
+  --secondary-foreground: oklch(0.22 0.03 265);
+  --muted: oklch(0.94 0.014 260);
+  --muted-foreground: oklch(0.45 0.03 265);
+  --accent: oklch(0.92 0.035 262);
+  --accent-foreground: oklch(0.2 0.03 265);
+  --destructive: oklch(0.52 0.2 27);
+  --destructive-foreground: oklch(0.99 0 0);
+  --destructive-soft: oklch(0.95 0.03 25);
+  --success: oklch(0.5 0.13 155);
+  --success-soft: oklch(0.95 0.04 155);
+  /* border outlines cards and dividers; input is darker because it's what shows a field is a
+     field (WCAG 1.4.11 wants 3:1 for that). */
+  --border: oklch(0.84 0.018 262);
+  --input: oklch(0.62 0.025 262);
+  --ring: oklch(0.5 0.2 262);
 }
 
 /*
- * Dark theme, turned on by the toggle in the header. Lifted off near-black and with brighter
- * secondary text and borders than before, so it's still easy to read.
+ * Dark theme, turned on by the toggle in the header. A deep page with cards lifted clearly above
+ * it and borders you can see, instead of one flat dark slab. Text and blue are lighter here so
+ * they still pass AA on the dark surfaces.
  */
 .dark {
   color-scheme: dark;
-  --background: oklch(0.2 0.015 265);
+  --background: oklch(0.18 0.02 265);
   --foreground: oklch(0.97 0.005 265);
-  --card: oklch(0.25 0.017 265);
+  --card: oklch(0.26 0.024 265);
   --card-foreground: oklch(0.97 0.005 265);
-  --popover: oklch(0.27 0.017 265);
+  --popover: oklch(0.29 0.026 265);
   --popover-foreground: oklch(0.97 0.005 265);
-  --primary: oklch(0.72 0.15 262);
-  --primary-foreground: oklch(0.18 0.03 265);
-  --secondary: oklch(0.31 0.018 265);
+  --header: oklch(0.23 0.024 265);
+  --sidebar: oklch(0.21 0.022 265);
+  --primary: oklch(0.74 0.15 262);
+  --primary-foreground: oklch(0.17 0.03 265);
+  --primary-soft: oklch(0.34 0.08 262);
+  --secondary: oklch(0.34 0.03 265);
   --secondary-foreground: oklch(0.97 0.005 265);
-  --muted: oklch(0.31 0.018 265);
-  --muted-foreground: oklch(0.8 0.015 265);
-  --accent: oklch(0.34 0.022 265);
+  --muted: oklch(0.32 0.025 265);
+  --muted-foreground: oklch(0.8 0.02 265);
+  --accent: oklch(0.36 0.05 262);
   --accent-foreground: oklch(0.98 0 0);
-  --destructive: oklch(0.68 0.19 22);
-  --success: oklch(0.78 0.15 155);
-  --border: oklch(0.38 0.018 265);
-  --input: oklch(0.42 0.018 265);
-  --ring: oklch(0.72 0.15 262);
+  --destructive: oklch(0.74 0.17 22);
+  --destructive-foreground: oklch(0.17 0.03 265);
+  --destructive-soft: oklch(0.32 0.07 22);
+  --success: oklch(0.79 0.15 155);
+  --success-soft: oklch(0.32 0.06 155);
+  --border: oklch(0.42 0.025 265);
+  --input: oklch(0.6 0.025 265);
+  --ring: oklch(0.74 0.15 262);
 }
 
 @layer base {

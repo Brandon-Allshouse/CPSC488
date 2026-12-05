@@ -4,6 +4,7 @@ import { messageFromServer } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type StudyQuestion, type VideoStudy } from '../api/study';
 import { cn } from '@/lib/utils';
 import ReportQuiz from './ReportQuiz';
+import FlashcardsPanel from './FlashcardsPanel';
 
 // How often to ask whether the summary is done, and when to stop asking. One usually takes about
 // 10 seconds now (often 0, thanks to feed prefetch), so 2 s polls add ~1 s of wait on average.
@@ -102,7 +103,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
   }, [autoStart]);
 
   return (
-    <div className="video-summary-label study-box mt-1 flex flex-col gap-3 rounded-lg bg-muted/60 p-3 text-sm">
+    <div className="video-summary-label study-box mt-1 flex flex-col gap-3 rounded-lg border border-primary/30 bg-primary-soft p-3 text-sm">
       <p className="flex items-center gap-2">
         <Sparkles aria-hidden="true" className="size-4 text-primary" />
         <strong>Video Summary</strong>
@@ -110,7 +111,7 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
 
       {state.kind === 'idle' && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted-foreground">A short summary and a 2-question quiz on this video.</p>
+          <p className="text-muted-foreground">A short summary and a quiz of up to 5 questions on this video.</p>
           <button
             type="button"
             className="study-start inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-xs font-medium transition-colors duration-150 hover:bg-accent"
@@ -155,6 +156,11 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
           <ReportQuiz youtubeId={youtubeId} />
         </>
       )}
+
+      {/* Separate from the summary: its own request, only made when asked for. */}
+      <div className="border-t pt-3">
+        <FlashcardsPanel source={{ kind: 'video', youtubeId }} />
+      </div>
     </div>
   );
 }
@@ -204,14 +210,35 @@ function Quiz({
 
   return (
     <section className="study-quiz flex flex-col gap-3" aria-label="Quiz">
+      {/* polite, so screen readers hear the count after each answer without being interrupted */}
+      <div className="flex flex-col gap-1">
+        <p className="study-progress text-xs text-muted-foreground" aria-live="polite">
+          {`Answered ${done.length} of ${questions.length}`}
+          {done.length > 0 && ` · ${correct} right`}
+        </p>
+        {/* One segment per question: green right, red wrong, grey not answered yet. Classes only, no
+            inline styles, so it fits the strict style-src in vite.config.ts. The text above says the same. */}
+        <div className="study-progress-bar flex gap-1" aria-hidden="true">
+          {states.map((s, i) => (
+            <span
+              key={i}
+              className={cn(
+                'h-1.5 flex-1 rounded-full bg-muted transition-colors duration-300',
+                s.kind === 'done' && (s.result.correct ? 'bg-success' : 'bg-destructive'),
+              )}
+            />
+          ))}
+        </div>
+      </div>
       {questions.map((q, qi) => {
         const state = states[qi];
         const result = state.kind === 'done' ? state.result : undefined;
         const choice = state.kind === 'open' ? undefined : state.choice;
         return (
           <fieldset key={qi} className="study-question flex flex-col gap-2 rounded-lg border bg-card p-3">
-            <legend id={`${prefix}-q${qi}`} className="float-left mb-1 w-full font-medium">
-              {qi + 1}. {q.question}
+            <legend id={`${prefix}-q${qi}`} className="float-left mb-1 flex w-full flex-col gap-0.5">
+              <span className="text-xs font-normal text-muted-foreground">{`Question ${qi + 1} of ${questions.length}`}</span>{' '}
+              <span className="font-medium">{q.question}</span>
             </legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {q.options.map((option, oi) => {
@@ -223,9 +250,9 @@ function Quiz({
                     type="button"
                     className={cn(
                       'study-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                      isAnswer && 'border-success/60 bg-success/10 hover:bg-success/10',
-                      result && isChoice && !isAnswer && 'border-destructive/60 bg-destructive/10 hover:bg-destructive/10',
-                      result && !isAnswer && !isChoice && 'opacity-60 hover:bg-transparent',
+                      isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
+                      result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
+                      result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
                     )}
                     aria-pressed={isChoice}
                     // also off while checking, so a double click can't send two answers
@@ -266,6 +293,7 @@ function Quiz({
       {done.length === questions.length && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="study-score font-medium">
+            <span className="mr-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-primary">{`${correct}/${questions.length}`}</span>
             You got {correct} of {questions.length} right.
             {signedIn && points > 0 && ` +${points} points.`}
           </p>

@@ -305,7 +305,7 @@ export default function TwoStepCard({ onLogout, onEnabledChange }: Props) {
     body = (
       <div className="flex flex-col gap-4">
         <p className="flex items-center gap-2 text-sm font-medium">
-          <ShieldCheck aria-hidden="true" className="size-4 text-emerald-600" />
+          <ShieldCheck aria-hidden="true" className="size-4 text-success" />
           On. {status.recoveryCodesLeft} of {RECOVERY_CODE_COUNT} recovery codes left.
         </p>
         {status.recoveryCodesLeft <= LOW_RECOVERY_CODES && (
