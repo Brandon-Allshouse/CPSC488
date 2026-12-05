@@ -962,27 +962,22 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS show_on_leaderboard BOOLEAN NOT NULL 
 -- After "Changes to existing tables", because flashcard_sets points at topic_readings.id, which is
 -- added there.
 
--- The flashcards the LLM wrote for one video or one Quick read (flashcards/FlashcardGenerator).
--- Written the first time someone opens them, then shared by everyone, like video_study. Exactly one
--- of youtube_id and reading_id is set; each is UNIQUE, so a source has at most one set, and the
--- unique indexes also serve the foreign keys. A reading is one row of topic_readings (one per topic
--- and source); refreshes update it in place, so its id stays. Banning the video, or deleting the
--- reading or its topic, deletes the set, and with it everyone's saved copies of its cards. A set
--- whose reading now holds a different item (another title) is replaced the next time it's asked
--- for (FlashcardGenerator.request).
+-- The flashcards the LLM wrote from one Quick read (one row of topic_readings: one per topic and
+-- source), written in the background by flashcards/FlashcardWriter and shared by everyone: the
+-- feed's Flashcards cards draw from them. reading_id is UNIQUE, so a reading has at most one set,
+-- and the unique index also serves the foreign key. Refreshes update a reading in place, so its id
+-- stays; a set whose title no longer matches its reading's (the row now holds another page or
+-- paper) isn't shown, and the writer replaces it. Deleting the reading or its topic deletes the
+-- set, and with it everyone's saved copies of its cards.
 CREATE TABLE IF NOT EXISTS flashcard_sets (
     id               BIGSERIAL   PRIMARY KEY,
-    youtube_id       TEXT        UNIQUE REFERENCES videos (youtube_id) ON DELETE CASCADE,
-    reading_id       BIGINT      UNIQUE REFERENCES topic_readings (id) ON DELETE CASCADE,
-    -- what the model read (FlashcardRepository.TRANSCRIPT, DESCRIPTION, READING)
-    source           TEXT        NOT NULL CHECK (source IN ('transcript', 'description', 'reading')),
-    -- the video's or reading's title when it was written, so a deck can say where a card came from
+    reading_id       BIGINT      NOT NULL UNIQUE REFERENCES topic_readings (id) ON DELETE CASCADE,
+    -- the reading's title when it was written, so a stale set can be spotted and a deck can say
+    -- where a card came from
     title            TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300 AND title !~ '[[:cntrl:]]'),
     -- which Ollama model wrote it, so old ones can be found if we switch models
     model            TEXT        NOT NULL CHECK (char_length(model) BETWEEN 1 AND 100),
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT flashcard_sets_one_source CHECK ((youtube_id IS NULL) <> (reading_id IS NULL)),
-    CONSTRAINT flashcard_sets_source_kind CHECK ((source = 'reading') = (reading_id IS NOT NULL))
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- for the daily generation limit (rows from the last 24 hours) and the admin list (newest first)
@@ -1014,7 +1009,7 @@ CREATE TABLE IF NOT EXISTS user_flashcards (
     PRIMARY KEY (user_id, card_id)
 );
 
--- for the cascade when a set is rewritten or its video banned (the primary key starts with user_id)
+-- for the cascade when a set is rewritten or its reading deleted (the primary key starts with user_id)
 CREATE INDEX IF NOT EXISTS user_flashcards_card_id_idx ON user_flashcards (card_id);
 -- the deck list reads one user's cards soonest due first
 CREATE INDEX IF NOT EXISTS user_flashcards_due_idx ON user_flashcards (user_id, due_at);
@@ -1033,3 +1028,16 @@ DROP INDEX IF EXISTS quiz_attempts_answered_at_idx;
 DROP INDEX IF EXISTS saved_videos_user_id_idz;
 -- No query could use it (see topic_readings).
 DROP INDEX IF EXISTS topic_readings_fetched_at_idx;
+-- Flashcards used to be written per video too. They're only written from Quick reads now, so the
+-- video sets go (their cards and everyone's saved copies with them, ON DELETE CASCADE), then the
+-- columns that only video sets needed. Dropping a column drops the CHECKs that name it.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_name = 'flashcard_sets' AND column_name = 'youtube_id') THEN
+        DELETE FROM flashcard_sets WHERE youtube_id IS NOT NULL;
+    END IF;
+END $$;
+ALTER TABLE flashcard_sets DROP COLUMN IF EXISTS youtube_id;
+ALTER TABLE flashcard_sets DROP COLUMN IF EXISTS source;
+ALTER TABLE flashcard_sets ALTER COLUMN reading_id SET NOT NULL;

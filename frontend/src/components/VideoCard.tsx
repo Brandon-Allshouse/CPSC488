@@ -164,11 +164,22 @@ function VideoCard({
       ref={cardRef}
       id={videoCardId(video.youtubeId)}
       data-highlighted={highlighted || undefined}
-      className="video-card mx-auto flex h-full w-full max-w-3xl shrink-0 flex-col justify-center gap-4 px-4 py-4 sm:px-6"
+      // Every card is exactly as tall as the feed (FeedPage scrolls by that height), so nothing in
+      // it may grow the card. Narrow: the video on top, never shrinking, and the details below it
+      // taking what's left and scrolling inside. From xl (1280px) the details sit beside the video
+      // in a fixed 24rem column, so a 5-question quiz never pushes the video off screen. xl:pr-16
+      // keeps that column clear of FeedPage's up/down buttons on the right edge.
+      className="video-card mx-auto flex h-full w-full max-w-3xl shrink-0 flex-col items-center justify-center gap-4 px-4 py-4 sm:px-6 xl:max-w-7xl xl:flex-row xl:pr-16"
     >
       <div
         className={cn(
-          'video-frame relative aspect-video w-full overflow-hidden rounded-xl border bg-black shadow-2xl ring-offset-4 ring-offset-background transition-shadow duration-500',
+          // shrink-0 and a fixed 16:9 ratio: the video keeps its size whatever the quiz below does.
+          // Its width is also capped so its height leaves 18rem (288px) for the details under it
+          // (the other 8rem is the 81px header plus the card's padding and gap), but never below
+          // 16rem wide (9rem tall). From xl it fills its column, capped so it's never taller than
+          // the card.
+          'video-frame relative aspect-video w-full max-w-[calc((100dvh-26rem)*16/9)] min-w-64 shrink-0 overflow-hidden rounded-xl border bg-black shadow-2xl ring-offset-4 ring-offset-background transition-shadow duration-500',
+          'xl:max-w-[calc((100dvh-10rem)*16/9)] xl:min-w-0 xl:flex-1',
           highlighted && 'ring-2 ring-primary',
         )}
       >
@@ -211,7 +222,12 @@ function VideoCard({
         )}
       </div>
 
-      <section className="video-summary flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-sm" aria-label="Video summary">
+      {/* min-h-0: may shrink below its content, so the scroll area inside takes the overflow
+          instead of the card. max-h-full keeps it inside the card beside the video too. */}
+      <section
+        className="video-summary flex max-h-full min-h-0 w-full flex-col gap-2 rounded-xl border bg-card p-4 shadow-sm xl:w-96 xl:shrink-0"
+        aria-label="Video summary"
+      >
         {/* These come from YouTube. Normal JSX text is safe; never use dangerouslySetInnerHTML here. */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <h2 className="video-title min-w-0 flex-1 line-clamp-2 text-base sm:text-lg">{video.title}</h2>
@@ -294,8 +310,14 @@ function VideoCard({
             </button>
           </span>
         </div>
-        {/* Pressing play starts writing the summary, so it's usually ready by the end of the video. */}
-        <StudyBox youtubeId={video.youtubeId} autoStart={playing} onShowLeaderboard={onShowLeaderboard} />
+        {/* video-panel-scroll: the summary and quiz scroll here, not the card. overscroll-contain
+            keeps a swipe that reaches its end from moving the feed to the next video, and
+            FeedPage's ↓/↑ scroll it first before moving on, like a long Quick read. The title,
+            thumbs and save menu stay outside it, so the save menu's popup isn't cut off. */}
+        <div className="video-panel-scroll -mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
+          {/* Pressing play starts writing the summary, so it's usually ready by the end of the video. */}
+          <StudyBox youtubeId={video.youtubeId} autoStart={playing} onShowLeaderboard={onShowLeaderboard} />
+        </div>
       </section>
     </article>
   );

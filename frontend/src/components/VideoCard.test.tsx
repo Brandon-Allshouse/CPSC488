@@ -288,6 +288,35 @@ describe('VideoCard', () => {
     expect(container.querySelector('.video-frame')!.classList.contains('ring-primary')).toBe(true);
   });
 
+  // jsdom has no layout, so these check the classes that keep a long quiz from squeezing the video
+  // or growing the card past the feed's height (see "Feed slide layout" in docs/frontend.md).
+  it('keeps the video at a fixed size that never shrinks for the quiz', () => {
+    const { container } = renderVideoCard();
+    const frame = container.querySelector('.video-frame')!;
+    for (const name of ['aspect-video', 'shrink-0', 'min-w-64', 'max-w-[calc((100dvh-26rem)*16/9)]']) {
+      expect(frame.classList.contains(name), name).toBe(true);
+    }
+  });
+
+  it('keeps the card as tall as the feed and scrolls the summary and quiz inside it', () => {
+    const { container } = renderVideoCard();
+    const card = container.querySelector('article')!;
+    expect(card.classList.contains('h-full')).toBe(true);
+    // beside the video on wide screens
+    expect(card.classList.contains('xl:flex-row')).toBe(true);
+    const details = container.querySelector('.video-summary')!;
+    for (const name of ['min-h-0', 'max-h-full', 'xl:w-96']) {
+      expect(details.classList.contains(name), name).toBe(true);
+    }
+    const scroller = details.querySelector('.video-panel-scroll')!;
+    for (const name of ['min-h-0', 'flex-1', 'overflow-y-auto', 'overscroll-contain']) {
+      expect(scroller.classList.contains(name), name).toBe(true);
+    }
+    // the summary box scrolls; the title, thumbs and save menu stay outside it
+    expect(scroller.querySelector('.study-box')).toBeTruthy();
+    expect(scroller.querySelector('.video-title')).toBeNull();
+  });
+
   it('starts writing the summary when play is pressed, not when the card shows up', async () => {
     renderVideoCard();
     expect(fetchVideoStudy).not.toHaveBeenCalled();

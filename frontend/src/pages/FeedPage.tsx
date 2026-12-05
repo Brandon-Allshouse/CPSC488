@@ -8,15 +8,17 @@ import FeedSidebar from '../components/FeedSidebar';
 import UpNext from '../components/UpNext';
 import VideoCard, { videoCardId } from '../components/VideoCard';
 import ReadingCard from '../components/ReadingCard';
+import FlashcardFeedCard, { flashcardCardId } from '../components/FlashcardFeedCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
 import { useStableCallback } from '@/lib/useStableCallback';
 import PageLoading from '../components/PageLoading';
-import { interleaveReadings, itemIndexOfVideo, sameItem, videoIndexAt } from '@/lib/feedItems';
+import { CARDS_PER_GROUP, groupFlashcards, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
 import { scrollBehavior } from '@/lib/motion';
 import { useFeedPages } from '@/hooks/useFeedPages';
 import { usePlaylists } from '@/hooks/usePlaylists';
+import { useFeedFlashcards } from '@/hooks/useFeedFlashcards';
 import { useReadings } from '@/hooks/useReadings';
 import { useSavedVideos } from '@/hooks/useSavedVideos';
 import { useTopics } from '@/hooks/useTopics';
@@ -104,8 +106,12 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   // A vote reorders what comes next, so paging starts again after one.
   const { feedbackByVideo, error: feedbackError, changeFeedback } = useVideoFeedback(user, onLogout, restartPaging);
 
-  const items = useMemo(() => interleaveReadings(videos, readings), [videos, readings]);
-  // Readings load on their own, so they can arrive after someone has scrolled past video 5, and a
+  // One Flashcards card per VIDEOS_PER_READING videos loaded, so enough cards are asked for to fill them.
+  const flashcards = useFeedFlashcards(topicIds, seed,
+    Math.ceil(videos.length / VIDEOS_PER_READING) * CARDS_PER_GROUP, user?.id ?? null);
+  const flashcardGroups = useMemo(() => groupFlashcards(flashcards.cards), [flashcards.cards]);
+  const items = useMemo(() => interleaveFeed(videos, readings, flashcardGroups), [videos, readings, flashcardGroups]);
+  // Readings and flashcards load on their own, so they can arrive after someone has scrolled past them, and a
   // video saved from "Your videos" can be added at the top. Either moves the cards below it down
   // one; keep the card that was on screen in view instead of letting the feed jump.
   const shownItems = useRef(items);
@@ -147,15 +153,15 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   }
 
   // Each card is as tall as the list, so scrolling by the list's height moves exactly one card.
-  // A Quick read whose text doesn't fit on a short screen is scrolled through first, or keyboard
-  // users could never read the end of it.
+  // A Quick read whose text doesn't fit on a short screen, or a video's summary and quiz that
+  // don't fit under it, is scrolled through first, or keyboard users could never reach the end.
   function scrollFeed(direction: -1 | 1) {
     const list = listRef.current;
     if (!list) return;
     const card = list.clientHeight > 0
       ? list.querySelectorAll(':scope > .video-card')[Math.round(list.scrollTop / list.clientHeight)]
       : undefined;
-    const text = card?.querySelector<HTMLElement>('.reading-scroll');
+    const text = card?.querySelector<HTMLElement>('.reading-scroll, .video-panel-scroll');
     if (text) {
       const room = direction > 0 ? text.scrollHeight - text.clientHeight - text.scrollTop : text.scrollTop;
       if (room > 1) {
@@ -343,6 +349,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
             {items.map((item) => {
               if (item.kind === 'reading') {
                 return <ReadingCard key={`reading-${item.reading.id}`} reading={item.reading} />;
+              }
+              if (item.kind === 'flashcards') {
+                return <FlashcardFeedCard key={flashcardCardId(item.cards)} cards={item.cards} signedIn={flashcards.signedIn} />;
               }
               const video = item.video;
               return (

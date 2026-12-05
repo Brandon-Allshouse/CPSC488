@@ -349,38 +349,26 @@ Misses are read straight from `quiz_attempts`; only the clears are stored, in
 
 ## Flashcards API
 
-Flashcards written by the LLM from one video or one Quick read (`flashcards/`), and each signed-in
-user's own deck. A source's set is written once, the first time anyone asks, and shared by
-everyone, like a summary. The generation routes are public, so guests can read and flip cards;
-saving and reviewing need a login. How the cards are written is in
-[ai-features.md](ai-features.md#flashcards).
+Flashcards about the topics a feed is built from, written by the LLM from the Quick reads
+(`flashcards/`), and each signed-in user's own deck. Sets are written in the background by
+`FlashcardWriter` (one per Quick read, shared by everyone), never on request, so the feed route
+only reads what's there. It's public like `/api/readings`, so guests can flip cards; saving and
+reviewing need a login. How the cards are written is in [ai-features.md](ai-features.md#flashcards).
 
 | Method | Path | Body | Success response |
 |--------|------|------|------------------|
-| GET    | `/api/videos/{youtubeId}/flashcards` | none | `200 { status, signedIn, title?, source?, cards? }`. `400` for an invalid id, `404` if the video isn't in our database, `429` past 600 a minute per IP |
-| GET    | `/api/readings/{readingId}/flashcards` | none | The same for one Quick read, by its `id` from `/api/readings` (a topic has one reading per source). `400` unless the id is plain digits from 1 up, `404` unless the feed would show that reading (nothing found, the reading or its topic hidden by an admin, or a typed topic still waiting for its AI review), `429` past 600 a minute per IP |
-| GET    | `/api/me/flashcards` | none | `200 { total, due, max, boxes, nextDueAt, cards }`: the caller's deck, soonest due first. `cards` are `{ id, front, back, box, dueAt, due, source, title, youtubeId, readingId }` (`youtubeId` or `readingId` is null, depending on the source); `boxes` counts cards in boxes 1-5; `nextDueAt` is the soonest card that isn't due yet, or null; `max` is 500. `due` is worked out with the server's clock. `401` for guests, `429` past 600 a minute per IP |
-| POST   | `/api/me/flashcards` | `{ cardIds }` | `200 { added, total }`: adds 1-10 cards (a whole set at most) to box 1, due now. Cards already in the deck are left as they are, and ids that aren't cards are skipped. `400` unless `cardIds` is a list of 1-10 positive whole JSON numbers (unknown fields too); `404` if none of the ids is a card any more (an admin had the set written again); `409` if the deck would go past 500 cards (nothing is added); `401` for guests; `429` past 120 changes a minute per account (600 per IP) |
+| GET    | `/api/flashcards?topics=1,2&seed=&page=&limit=` | none | `200 { signedIn, cards }`: cards about these topics and their sub-topics (the same topics as `/api/readings`), shuffled in an order fixed by `seed`, `limit` per page (1-40, default 40), `page` 0-20 (default 0). Each card is listed once, so pages never repeat one. A card is `{ id, front, back, topicId, topicName, source, sourceName, license, licenseUrl, title, url, saved }`: the Quick read it was written from (`title`, `url` on the source's site, its license) and `saved`, true when it's already in the signed-in caller's own deck (always false for guests). Only cards from current sets of readings the feed would show (nothing hidden, no typed topic waiting for its AI review). `400` for the same topic and seed mistakes as the feed, or a page or limit out of range; `429` past 600 a minute per IP |
+| GET    | `/api/me/flashcards` | none | `200 { total, due, max, boxes, nextDueAt, cards }`: the caller's deck, soonest due first. `cards` are `{ id, front, back, box, dueAt, due, title, topicName, source, sourceName, readingId }` (`title` is the Quick read's title when the cards were written); `boxes` counts cards in boxes 1-5; `nextDueAt` is the soonest card that isn't due yet, or null; `max` is 500. `due` is worked out with the server's clock. `401` for guests, `429` past 600 a minute per IP |
+| POST   | `/api/me/flashcards` | `{ cardIds }` | `200 { added, total }`: adds 1-10 cards to box 1, due now. Cards already in the deck are left as they are, and ids that aren't cards are skipped. `400` unless `cardIds` is a list of 1-10 positive whole JSON numbers (unknown fields too); `404` if none of the ids is a card any more (an admin had the set written again); `409` if the deck would go past 500 cards (nothing is added); `401` for guests; `429` past 120 changes a minute per account (600 per IP) |
 | POST   | `/api/me/flashcards/{cardId}/review` | `{ result }` | `200 { box, dueAt }`. `result` is `"got_it"` (up one box, at most 5) or `"still_learning"` (back to box 1); the card is next due the new box's interval from now: 1, 2, 4, 8 or 16 days. `400` for a bad id or any other `result`; `404` if the card isn't in your deck; `409` if it isn't due yet (nothing changes); `401`, `429` as above |
 | DELETE | `/api/me/flashcards/{cardId}` | none | `204`; takes the card out of your deck. `404` if it wasn't there; `400`, `401`, `429` as above |
 
-For the two generation routes, `status` is one of:
-
-- `ready`: `title` (the video's or reading's title when the set was written), `source`
-  (`"transcript"`, `"description"` or `"reading"`: what the model read) and `cards`, 4-10 of
-  `{ id, front, back, saved }`. `saved` is true when the card is already in the signed-in caller's
-  deck (always false for guests).
-- `pending`: it's being written. The first request for a source starts this. Ask again in a few seconds.
-- `busy`: 10 sets are already waiting, or this IP started 20 new sets in the last hour. Ask again
-  later; sets already written are still served.
-- `unavailable`: Ollama is off or down, the day's 200 sets are used up, or the model failed on this
-  source recently.
-
-`signedIn` says whether the caller is logged in, so the page knows whether to offer saving. Every
-front and back was written by the LLM, so the frontend shows it as plain text only. The schedule is
-only ever set by the server (`flashcards/Leitner`); a request can't name a box or a date. A deck is
-private: every query is scoped to the session's user, and someone else's card id is a `404` like a
-missing one. Deleting the account deletes the deck.
+There are no per-video or per-reading flashcard routes any more (`/api/videos/{id}/flashcards` and
+`/api/readings/{id}/flashcards` are `404`). Every front and back was written by the LLM, so the
+frontend shows it as plain text only, and drops a card whose link or license isn't one the backend
+builds. The schedule is only ever set by the server (`flashcards/Leitner`); a request can't name a
+box or a date. A deck is private: every query is scoped to the session's user, and someone else's
+card id is a `404` like a missing one. Deleting the account deletes the deck.
 
 ## Topic finder API
 
@@ -442,8 +430,8 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | POST   | `/api/admin/readings/{topicId}/refresh` | `?source=` (optional) | `204`; that source's reading (every stored reading of the topic without `source`) is looked up again on `ReadingRefresher`'s next run (within about 10 minutes), never from the request. `404` if there's no stored reading yet |
 | PUT    | `/api/admin/readings/{topicId}/hidden`  | `?source=` (optional), `{ reason }` | `204`; with `source`, that one reading isn't shown until it's unhidden, even after refreshes (`404` if there's no stored reading from that source). Without it, every Quick read of the topic is hidden (`404` for an unknown topic) |
 | DELETE | `/api/admin/readings/{topicId}/hidden`  | `?source=` (optional) | `204`; shows it again: that source's reading, or without `source` the whole topic (a reading hidden on its own stays hidden). `404` if it wasn't hidden that way |
-| GET    | `/api/admin/flashcards`                 | `?q=title`        | `200 { sets }`, the 50 newest flashcard sets whose title matches, each `{ id, youtubeId, readingId, title, source, model, createdAt, savedBy, cards: [{ id, front, back }] }`. `savedBy` counts the people with any of its cards in their deck |
-| POST   | `/api/admin/flashcards/{setId}/rewrite` | `{ reason }`      | `204`; deletes the set, and everyone's saved copies of its cards, so it's written again the next time someone opens its video or Quick read. Logged as `rewrite_flashcards` with the title and set id. `400` for a bad id or reason, `404` if there's no such set |
+| GET    | `/api/admin/flashcards`                 | `?q=title`        | `200 { sets }`, the 50 newest flashcard sets whose title matches, each `{ id, readingId, title, topic, sourceName, model, createdAt, savedBy, cards: [{ id, front, back }] }`. `savedBy` counts the people with any of its cards in their deck |
+| POST   | `/api/admin/flashcards/{setId}/rewrite` | `{ reason }`      | `204`; deletes the set, and everyone's saved copies of its cards, so the background writer writes it again on one of its next runs. Logged as `rewrite_flashcards` with the title and set id. `400` for a bad id or reason, `404` if there's no such set |
 
 A user in `users` is `{ id, username, email, createdAt, admin, bannedAt, banReason, signupIp,
 lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged in has no login

@@ -3,6 +3,44 @@
 How the React app looks and behaves, and how to extend it. The folder layout and how pages are
 chosen are in [architecture.md](architecture.md#frontend).
 
+## Feed slide layout
+
+Every feed card (`VideoCard.tsx`, `ReadingCard.tsx`) is exactly as tall as the feed list
+(`h-full`), because `FeedPage` moves one card per scroll step of that height. So nothing in a card
+may grow it. A video card keeps the video fully visible and lets the details scroll instead:
+
+- **Below xl (1280px), video on top:** the frame is `aspect-video shrink-0`, so the quiz can never
+  squeeze it. Its width is capped at `(100dvh - 26rem) * 16/9` so its height leaves at least 18rem
+  for the details (the other 8rem is the 81px header, the card's 2rem padding and 1rem gap), but
+  never under `min-w-64` (256 x 144). The details panel is `min-h-0 max-h-full`, and its summary
+  and quiz sit in `.video-panel-scroll` (`min-h-0 flex-1 overflow-y-auto overscroll-contain`); the
+  title, thumbs and save menu stay above it, so the save menu's popup isn't clipped.
+- **From xl, side by side:** the card goes up to `max-w-7xl` (with `pr-16` so the feed's up/down
+  buttons on the right never cover it), the details are a fixed `w-96` column
+  beside the video (`max-h-full`, scrolling inside the same way), and the video fills the rest,
+  capped at `(100dvh - 10rem) * 16/9` so it's never taller than the card.
+- **Scrolling:** `overscroll-contain` stops a swipe that reaches the end of the details from also
+  moving the feed. ↓/↑ (and J/K, and the side buttons) scroll `.video-panel-scroll` first when it
+  has more to show, then move to the next card, the same as a long Quick read's `.reading-scroll`.
+
+Pixel budgets (header 81px, card padding 32px, gap 16px):
+
+| Screen | Feed width (sidebar from 1024px) | Video | Room for the details |
+|---|---|---|---|
+| Phone 390 x 844 | 390 | 358 x 201 | ~500px, under the video |
+| Tablet 1024 x 768 | 768 | 626 x 352 (height cap) | 288px, scrolls inside |
+| 1280 x 720 | 1024 | 536 x 302, beside | 384 x up to 607px |
+| 1366 x 768 | 1110 | 622 x 350, beside | 384 x up to 655px |
+| 1920 x 1080 | 1664 (card max 1280) | 792 x 446, beside | 384 x up to 967px |
+
+Checked on 2026-12-05 with Playwright (Chromium, light and dark themes) on a page with the real
+header height, sidebar and `VideoCard`, a 5-question quiz with a long summary and long questions,
+and the first question answered: the video and the details panel were fully inside the card at
+390 x 844, 800 x 600, 1024 x 768, 1280 x 720, 1366 x 768 and 1920 x 1080, with the sizes in the
+table. The summary, question, explanation and Next took 725px; that fits whole at 1920 x 1080 and
+scrolls inside the panel elsewhere (441px visible at 1280 x 720, 328px on the phone). Focus moving
+to Next after an answer scrolls it into view inside the panel.
+
 ## Styling
 
 The UI is built from [shadcn/ui](https://ui.shadcn.com) components styled with
@@ -97,9 +135,17 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   it mixed in. Which four you see changes each visit (`suggestSubjects` in `FeedPage.tsx`).
 - **Video Summary** (under each video): pressing play, or "Summarize and quiz me", asks for the
   video's summary and quiz (5 questions, or 3-4 when the model's others failed the checks; an older
-  2-question quiz gets 3 more the next time it's opened). Each question is labelled "Question 2 of
-  5"; above them, "Answered 2 of 5 · 1 right" (read out politely by screen readers) and a row of
-  segments turning green or red as you go, and at the end the score as "4/5". The first time anyone asks for a video it takes 10-60
+  2-question quiz gets 3 more the next time it's opened). The quiz is a stepper, one question at a
+  time so it fits under the video: "Question 2 of 5" (the fieldset's legend), the four options, and
+  once answered the verdict, the explanation and "Next question" (only enabled once the question
+  is answered; focus moves to it after the verdict, so keyboard users press Enter to go on). "Back"
+  shows earlier questions with their results, and they can't be answered twice. Above it,
+  "Answered 2 of 5 · 1 right" (`aria-live="polite"`) and one segment per question, green right, red
+  wrong, ringed for the one showing. After the last one, "See your score" opens the score screen:
+  "4/5" large, "You got 4 of 5 right. +40 points.", "Review answers" (steps through them again from
+  question 1), "Retake" and "See the leaderboard". Moving between questions moves focus to the new
+  question's legend (or the score), never on first load; the fade between them is off with
+  reduced motion. The first time anyone asks for a video it takes 10-60
   seconds while the model writes it; after that it's saved and shows up instantly for everyone.
   Picking an answer sends it to the backend, which says whether it's right and why. Signed-in users
   see "+10 points" for a right first answer and their streak; guests see "Log in to earn points".
@@ -115,17 +161,23 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
   you were shown. Click a video title to watch it in the feed. Built in `MissedQuestionsPanel.tsx`.
-- **Flashcards** (under each video's summary in `StudyBox.tsx`, and on each Quick read in
-  `ReadingCard.tsx`; built in `FlashcardsPanel.tsx`): nothing is asked for until "Show
-  flashcards" is pressed, so scrolling never queues work. Then it polls like the summary (every 2
-  seconds, every 5 after 30, gives up after 3 minutes with "Try again") and shows one card at a
-  time with Previous/Next and "Card 2 of 8". The card (`FlipCard.tsx`) is a real button, so a
-  click, Space or Enter flips it; its label names the side showing, and a polite live region reads
-  the back after a flip. With "reduce motion" on (`prefersReducedMotion` in `lib/motion.ts`) the
-  side just changes instead of the 3D turn. Signed-in users get "Add card" and "Add all to my
-  flashcards" (cards already saved show "Added"); guests see "Log in to save cards to My
-  flashcards." A full deck or a rate limit shows the backend's message; if an admin replaced the
-  set while it was open, the new one loads. Cards are LLM text: plain React text only.
+- **Flashcards cards** (`FlashcardFeedCard.tsx`): after the 3rd video of every 5 (3, 8, 13...,
+  so never next to a Quick read, which comes after the 5th), a card with 4 flashcards about the
+  picked topics, one at a time with Previous/Next and "Card 2 of 4". They come from
+  `GET /api/flashcards` in the feed seed's order (`hooks/useFeedFlashcards.ts`, one page of 40 at a
+  time, the next only once the feed has loaded enough videos to need it), split into groups of 4 by
+  `groupFlashcards` and placed by `interleaveFeed` in `lib/feedItems.ts`; a short last group of
+  one or two is left out. With no cards ready for the picked topics there are simply no Flashcards
+  cards, and a failed request leaves the feed as it was, with no error. Each card shows its topic
+  and credits the Quick read it was written from (title linked to the page on the source's site,
+  the source's name and its license, like a Quick read), and says it was written by AI. The card
+  (`FlipCard.tsx`) is a real button, so a click, Space or Enter flips it; its label names the side
+  showing, and a polite live region reads the back after a flip. With "reduce motion" on
+  (`prefersReducedMotion` in `lib/motion.ts`) the side just changes instead of the 3D turn.
+  Signed-in users get "Add to My flashcards" (a saved card shows "In My flashcards"); guests see
+  "Log in to save cards to My flashcards." A full deck or a rate limit shows the backend's
+  message. `api/flashcards.ts` drops a card whose link or license isn't one the backend builds
+  (the same check as Quick reads). Videos and Quick reads no longer carry flashcards of their own.
 - **Your videos → Flashcards** (signed in only; also "Flashcards" in the Profile menu and the
   sidebar, which open this tab): tiles for cards due now, cards in the deck (of 500), cards in box
   5 and cards reviewed this visit, then **Study**: the cards due when the tab opened, one at a

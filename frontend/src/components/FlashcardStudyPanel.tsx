@@ -151,7 +151,7 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
     if (cards.length === 0) {
       return (
         <p className="rounded-xl border p-6 text-sm text-muted-foreground">
-          No flashcards yet. Open Flashcards under a video&apos;s summary or on a Quick read and add the cards you want to learn.
+          No flashcards yet. Add the ones you want to learn from the Flashcards cards in your feed.
         </p>
       );
     }
@@ -175,7 +175,7 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground" aria-live="polite">
-          Card {position + 1} of {queue.length} · box {current.box} of 5 · from {current.title}
+          Card {position + 1} of {queue.length} · box {current.box} of 5 · {current.topicName}, from {current.sourceName}
         </p>
         <FlipCard
           front={current.front}
@@ -208,7 +208,7 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
   return (
     <section aria-label="My flashcards" className="flashcard-study space-y-4">
       <p className="text-sm text-muted-foreground">
-        Cards you added from videos and Quick reads. &quot;Got it&quot; moves a card up a box and it comes back later (1, 2, 4, 8, then 16 days).
+        Cards you added from the feed. &quot;Got it&quot; moves a card up a box and it comes back later (1, 2, 4, 8, then 16 days).
         &quot;Still learning&quot; sends it back to box 1, due again tomorrow.
       </p>
       {error && (
@@ -260,13 +260,13 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {/* Fronts came from the LLM and titles from YouTube or Wikipedia: plain JSX text only. */}
+                    {/* Fronts came from the LLM and titles from wikis and papers: plain JSX text only. */}
                     {cards.map((card) => (
                       <TableRow key={card.id}>
                         <TableCell className="max-w-64 font-medium break-words whitespace-normal">{card.front}</TableCell>
                         <TableCell>{card.box}</TableCell>
                         <TableCell>{dueLabel(card)}</TableCell>
-                        <TableCell className="max-w-64 truncate text-muted-foreground">{card.title}</TableCell>
+                        <TableCell className="max-w-64 truncate text-muted-foreground">{card.title} ({card.sourceName})</TableCell>
                         <TableCell className="text-right">
                           <Button
                             variant="ghost"

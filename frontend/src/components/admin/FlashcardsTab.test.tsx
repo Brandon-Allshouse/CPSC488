@@ -9,10 +9,10 @@ vi.mock('../../api/flashcards', () => ({ fetchAdminFlashcardSets: vi.fn(), rewri
 
 const set: AdminFlashcardSet = {
   id: 4,
-  youtubeId: 'video000001',
-  readingId: null,
+  readingId: 7,
   title: 'Photosynthesis in 5 minutes',
-  source: 'transcript',
+  topic: 'Biology',
+  sourceName: 'Wikibooks',
   model: 'gemma4:e4b',
   createdAt: '2026-12-04T12:00:00Z',
   savedBy: 2,
@@ -32,6 +32,7 @@ describe('FlashcardsTab', () => {
     expect(screen.getByText('Chlorophyll')).toBeTruthy();
     expect(screen.getByText('The green pigment.')).toBeTruthy();
     expect(screen.getByText('Saved by 2')).toBeTruthy();
+    expect(screen.getByText(/from Wikibooks \(Biology\) by gemma4:e4b/)).toBeTruthy();
     expect(fetchAdminFlashcardSets).toHaveBeenCalledWith('');
   });
 

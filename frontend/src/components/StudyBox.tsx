@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Flame, Loader2, RotateCcw, Sparkles, Trophy, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Flame, ListChecks, Loader2, RotateCcw, Sparkles, Trophy, XCircle } from 'lucide-react';
 import { messageFromServer } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type StudyQuestion, type VideoStudy } from '../api/study';
 import { cn } from '@/lib/utils';
 import ReportQuiz from './ReportQuiz';
-import FlashcardsPanel from './FlashcardsPanel';
 
 // How often to ask whether the summary is done, and when to stop asking. One usually takes about
 // 10 seconds now (often 0, thanks to feed prefetch), so 2 s polls add ~1 s of wait on average.
@@ -156,11 +155,6 @@ export default function StudyBox({ youtubeId, autoStart = false, onShowLeaderboa
           <ReportQuiz youtubeId={youtubeId} />
         </>
       )}
-
-      {/* Separate from the summary: its own request, only made when asked for. */}
-      <div className="border-t pt-3">
-        <FlashcardsPanel source={{ kind: 'video', youtubeId }} />
-      </div>
     </div>
   );
 }
@@ -171,9 +165,17 @@ type QuestionState =
   | { kind: 'checking'; choice: number }
   | { kind: 'done'; choice: number; result: AnswerResult };
 
+// Shared look for the quiz's small text buttons (Back, Next, Retake...).
+const QUIZ_BUTTON =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-xs font-medium transition-colors duration-150 hover:bg-accent disabled:cursor-default disabled:opacity-50 disabled:hover:bg-card';
+
 /**
- * The quiz under a summary. Each answer is sent to the backend, which says whether it was right
- * and scores it. "Retake" only resets this screen; the backend still scores first answers only.
+ * The quiz under a summary, one question at a time so 5 questions fit in a feed card: "Question 2
+ * of 5", the options, and once answered the backend's verdict and a Next button. Back goes to
+ * earlier questions (answered ones show their result). After the last one comes a score screen,
+ * with "Review answers" to step through them again. Each answer is sent to the backend, which says
+ * whether it was right and scores it; "Retake" only resets this screen, since the backend scores
+ * first answers only.
  */
 function Quiz({
   youtubeId,
@@ -185,22 +187,44 @@ function Quiz({
   onShowLeaderboard?: () => void;
 }) {
   const [states, setStates] = useState<QuestionState[]>(() => questions.map(() => ({ kind: 'open' })));
+  // Which question is showing, or 'score' for the score screen.
+  const [step, setStep] = useState<number | 'score'>(0);
   const done = states.filter((s) => s.kind === 'done');
   const correct = done.filter((s) => s.result.correct).length;
   const points = done.reduce((sum, s) => sum + s.result.pointsEarned, 0);
   const signedIn = done.some((s) => s.result.signedIn);
+  const allDone = done.length === questions.length;
   const prefix = `quiz-${encodeURIComponent(youtubeId)}`;
+  // Focus follows Back/Next/Review to the new question (or score), so keyboard and screen reader
+  // users land on it. Not on first render: loading a quiz shouldn't pull focus off the video.
+  const headingRef = useRef<HTMLElement | null>(null);
+  const setHeading = (element: HTMLElement | null) => {
+    headingRef.current = element;
+  };
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const moved = useRef(false);
+
+  useEffect(() => {
+    if (moved.current) headingRef.current?.focus();
+  }, [step]);
+
+  function go(next: number | 'score') {
+    moved.current = true;
+    setStep(next);
+  }
 
   // Replaces one question's state, leaving the others as they are.
   function update(qi: number, next: QuestionState) {
     setStates((prev) => prev.map((s, i) => (i === qi ? next : s)));
   }
 
-  // Sends one answer and shows the backend's verdict; on failure the question opens again.
+  // Sends one answer and shows the backend's verdict; on failure the question opens again. After
+  // a verdict, focus goes to Next so the answer, explanation and Next are one Tab-free Enter away.
   async function pick(qi: number, choice: number) {
     update(qi, { kind: 'checking', choice });
     try {
       update(qi, { kind: 'done', choice, result: await answerVideoQuestion(youtubeId, qi, choice) });
+      setTimeout(() => nextRef.current?.focus());
     } catch (err) {
       // Backend messages (like the rate limit) are written for users; anything else gets ours.
       const message = messageFromServer(err) ?? "Couldn't check your answer. Try again.";
@@ -208,117 +232,157 @@ function Quiz({
     }
   }
 
-  return (
-    <section className="study-quiz flex flex-col gap-3" aria-label="Quiz">
+  function retake() {
+    setStates(questions.map(() => ({ kind: 'open' })));
+    go(0);
+  }
+
+  const progress = (
+    <div className="flex flex-col gap-1.5">
       {/* polite, so screen readers hear the count after each answer without being interrupted */}
-      <div className="flex flex-col gap-1">
-        <p className="study-progress text-xs text-muted-foreground" aria-live="polite">
-          {`Answered ${done.length} of ${questions.length}`}
-          {done.length > 0 && ` · ${correct} right`}
-        </p>
-        {/* One segment per question: green right, red wrong, grey not answered yet. Classes only, no
-            inline styles, so it fits the strict style-src in vite.config.ts. The text above says the same. */}
-        <div className="study-progress-bar flex gap-1" aria-hidden="true">
-          {states.map((s, i) => (
-            <span
-              key={i}
-              className={cn(
-                'h-1.5 flex-1 rounded-full bg-muted transition-colors duration-300',
-                s.kind === 'done' && (s.result.correct ? 'bg-success' : 'bg-destructive'),
-              )}
-            />
-          ))}
-        </div>
+      <p className="study-progress text-xs text-muted-foreground" aria-live="polite">
+        {`Answered ${done.length} of ${questions.length}`}
+        {done.length > 0 && ` · ${correct} right`}
+      </p>
+      {/* One segment per question: green right, red wrong, grey not answered yet, and a ring on the
+          one showing. Classes only, no inline styles, so it fits the strict style-src in
+          vite.config.ts. The text above says the same, so it's hidden from screen readers. */}
+      <div className="study-progress-bar flex gap-1" aria-hidden="true">
+        {states.map((s, i) => (
+          <span
+            key={i}
+            className={cn(
+              'h-1.5 flex-1 rounded-full bg-muted transition-colors duration-300 motion-reduce:transition-none',
+              s.kind === 'done' && (s.result.correct ? 'bg-success' : 'bg-destructive'),
+              i === step && 'ring-2 ring-primary/50',
+            )}
+          />
+        ))}
       </div>
-      {questions.map((q, qi) => {
-        const state = states[qi];
-        const result = state.kind === 'done' ? state.result : undefined;
-        const choice = state.kind === 'open' ? undefined : state.choice;
-        return (
-          <fieldset key={qi} className="study-question flex flex-col gap-2 rounded-lg border bg-card p-3">
-            <legend id={`${prefix}-q${qi}`} className="float-left mb-1 flex w-full flex-col gap-0.5">
-              <span className="text-xs font-normal text-muted-foreground">{`Question ${qi + 1} of ${questions.length}`}</span>{' '}
-              <span className="font-medium">{q.question}</span>
-            </legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {q.options.map((option, oi) => {
-                const isAnswer = result !== undefined && oi === result.answerIndex;
-                const isChoice = oi === choice;
-                return (
-                  <button
-                    key={oi}
-                    type="button"
-                    className={cn(
-                      'study-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                      isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
-                      result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
-                      result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
-                    )}
-                    aria-pressed={isChoice}
-                    // also off while checking, so a double click can't send two answers
-                    disabled={state.kind !== 'open'}
-                    onClick={() => void pick(qi, oi)}
-                  >
-                    {state.kind === 'checking' && isChoice && (
-                      <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />
-                    )}
-                    {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
-                    {result && isChoice && !isAnswer && (
-                      <XCircle aria-label="Your answer" className="mt-0.5 size-4 shrink-0 text-destructive" />
-                    )}
-                    <span>{option}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {state.kind === 'open' && state.error && (
-              <p className="study-answer-error text-destructive" role="alert">
-                {state.error}
-              </p>
-            )}
-            {result && (
-              <div className="study-explanation flex flex-col gap-1 text-muted-foreground" role="status">
-                <p>
-                  <strong className={result.correct ? 'text-success' : 'text-destructive'}>
-                    {result.correct ? 'Correct. ' : 'Not quite. '}
-                  </strong>
-                  {result.explanation}
-                </p>
-                <PointsNote result={result} />
-              </div>
-            )}
-          </fieldset>
-        );
-      })}
-      {done.length === questions.length && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="study-score font-medium">
-            <span className="mr-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-primary">{`${correct}/${questions.length}`}</span>
-            You got {correct} of {questions.length} right.
-            {signedIn && points > 0 && ` +${points} points.`}
+    </div>
+  );
+
+  if (step === 'score') {
+    return (
+      <section className="study-quiz flex flex-col gap-3" aria-label="Quiz">
+        {progress}
+        <div className="study-score-screen flex animate-fade-in-up flex-col items-center gap-2 rounded-lg border bg-card p-4 text-center motion-reduce:animate-none">
+          <p ref={setHeading} tabIndex={-1} className="study-score flex flex-col items-center gap-1 font-medium outline-none">
+            <span className="text-3xl font-bold text-primary tabular-nums">{`${correct}/${questions.length}`}</span>
+            <span>
+              You got {correct} of {questions.length} right.
+              {signedIn && points > 0 && ` +${points} points.`}
+            </span>
           </p>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" className={QUIZ_BUTTON} onClick={() => go(0)}>
+              <ListChecks aria-hidden="true" className="size-3.5" />
+              Review answers
+            </button>
+            <button type="button" className={QUIZ_BUTTON} onClick={retake}>
+              <RotateCcw aria-hidden="true" className="size-3.5" />
+              Retake
+            </button>
             {onShowLeaderboard && (
-              <button
-                type="button"
-                className="study-leaderboard inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors duration-150 hover:bg-accent"
-                onClick={onShowLeaderboard}
-              >
+              <button type="button" className={cn(QUIZ_BUTTON, 'study-leaderboard')} onClick={onShowLeaderboard}>
                 <Trophy aria-hidden="true" className="size-3.5" />
                 See the leaderboard
               </button>
             )}
-            <button
-              type="button"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors duration-150 hover:bg-accent"
-              onClick={() => setStates(questions.map(() => ({ kind: 'open' })))}
-            >
-              <RotateCcw aria-hidden="true" className="size-3.5" />
-              Retake
-            </button>
           </div>
         </div>
-      )}
+      </section>
+    );
+  }
+
+  const qi = step;
+  const q = questions[qi];
+  const state = states[qi];
+  const result = state.kind === 'done' ? state.result : undefined;
+  const choice = state.kind === 'open' ? undefined : state.choice;
+  const last = qi === questions.length - 1;
+
+  return (
+    <section className="study-quiz flex flex-col gap-3" aria-label="Quiz">
+      {progress}
+      {/* key: a new fieldset per question, so the fade plays and no state leaks between them */}
+      <fieldset key={qi} className="study-question flex animate-fade-in-up flex-col gap-2 rounded-lg border bg-card p-3 motion-reduce:animate-none">
+        <legend
+          id={`${prefix}-q${qi}`}
+          ref={setHeading}
+          tabIndex={-1}
+          className="float-left mb-1 flex w-full flex-col gap-0.5 outline-none"
+        >
+          <span className="text-xs font-normal text-muted-foreground">{`Question ${qi + 1} of ${questions.length}`}</span>{' '}
+          <span className="font-medium">{q.question}</span>
+        </legend>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+          {q.options.map((option, oi) => {
+            const isAnswer = result !== undefined && oi === result.answerIndex;
+            const isChoice = oi === choice;
+            return (
+              <button
+                key={oi}
+                type="button"
+                className={cn(
+                  'study-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left transition-colors duration-150 hover:bg-accent disabled:cursor-default',
+                  isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
+                  result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
+                  result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
+                )}
+                aria-pressed={isChoice}
+                // also off while checking, so a double click can't send two answers
+                disabled={state.kind !== 'open'}
+                onClick={() => void pick(qi, oi)}
+              >
+                {state.kind === 'checking' && isChoice && (
+                  <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />
+                )}
+                {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
+                {result && isChoice && !isAnswer && (
+                  <XCircle aria-label="Your answer" className="mt-0.5 size-4 shrink-0 text-destructive" />
+                )}
+                <span>{option}</span>
+              </button>
+            );
+          })}
+        </div>
+        {state.kind === 'open' && state.error && (
+          <p className="study-answer-error text-destructive" role="alert">
+            {state.error}
+          </p>
+        )}
+        {result && (
+          <div className="study-explanation flex flex-col gap-1 text-muted-foreground" role="status">
+            <p>
+              <strong className={result.correct ? 'text-success' : 'text-destructive'}>
+                {result.correct ? 'Correct. ' : 'Not quite. '}
+              </strong>
+              {result.explanation}
+            </p>
+            <PointsNote result={result} />
+          </div>
+        )}
+      </fieldset>
+      <div className="study-steps flex items-center justify-between gap-2">
+        <button type="button" className={QUIZ_BUTTON} disabled={qi === 0} onClick={() => go(qi - 1)}>
+          <ArrowLeft aria-hidden="true" className="size-3.5" />
+          Back
+        </button>
+        {/* Next only once this one is answered, so nobody skips a question by accident; the last
+            one leads to the score once every question is answered. */}
+        {last ? (
+          <button ref={nextRef} type="button" className={QUIZ_BUTTON} disabled={!allDone} onClick={() => go('score')}>
+            See your score
+            <ArrowRight aria-hidden="true" className="size-3.5" />
+          </button>
+        ) : (
+          <button ref={nextRef} type="button" className={QUIZ_BUTTON} disabled={!result} onClick={() => go(qi + 1)}>
+            Next question
+            <ArrowRight aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </div>
     </section>
   );
 }

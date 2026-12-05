@@ -1,27 +1,37 @@
-// Flashcards (see "Flashcards API" in docs/api.md): the shared sets the backend's LLM writes from a
-// video or a Quick read, and each signed-in user's own deck with its Leitner review schedule.
+// Flashcards (see "Flashcards API" in docs/api.md): the cards the backend's LLM writes from Quick
+// reads, shown in the feed, and each signed-in user's own deck with its Leitner review schedule.
 
 import { request } from './client';
+import { isArticleUrl, isLicenseUrl, type ReadingSourceId } from './readings';
 
-// Every front and back was written by an LLM: only ever render it as plain text (normal JSX does this).
-export interface Flashcard {
+// Every front and back was written by an LLM, and titles come from wikis and papers: only ever
+// render them as plain text (normal JSX does this).
+
+/** A card for the feed's Flashcards cards, with the Quick read it was written from. */
+export interface FeedFlashcard {
   id: number;
   front: string;
   back: string;
+  topicId: number;
+  topicName: string;
+  source: ReadingSourceId;
+  /** "Wikibooks", as shown in the credit line */
+  sourceName: string;
+  /** "CC BY-SA 4.0" or "CC0 1.0" */
+  license: string;
+  licenseUrl: string;
+  /** The page or paper the cards were written from. */
+  title: string;
+  url: string;
   /** True when it's already in the signed-in user's deck. Always false for guests. */
   saved: boolean;
 }
 
-/** What the model read: a video's captions or description, or a Quick read's text. */
-export type FlashcardSource = 'transcript' | 'description' | 'reading';
-
-/**
- * pending: being written now, ask again in a few seconds. busy: lots of sets are waiting, ask again
- * in a minute. unavailable: the writer is off or couldn't do this one right now.
- */
-export type FlashcardSet =
-  | { status: 'ready'; signedIn: boolean; title: string; source: FlashcardSource; cards: Flashcard[] }
-  | { status: 'pending' | 'busy' | 'unavailable'; signedIn: boolean };
+/** GET /api/flashcards: one page of cards, and whether the caller can save them. */
+export interface FeedFlashcards {
+  signedIn: boolean;
+  cards: FeedFlashcard[];
+}
 
 /** One card in "My flashcards". dueAt is an ISO time; due is worked out by the server's clock. */
 export interface DeckCard {
@@ -32,11 +42,12 @@ export interface DeckCard {
   box: number;
   dueAt: string;
   due: boolean;
-  source: FlashcardSource;
-  /** The video's or reading's title (from YouTube or Wikipedia): plain text only. */
+  /** The Quick read's title when the cards were written (from a wiki or a paper): plain text only. */
   title: string;
-  youtubeId: string | null;
-  readingId: number | null;
+  topicName: string;
+  source: ReadingSourceId;
+  sourceName: string;
+  readingId: number;
 }
 
 export interface Deck {
@@ -55,14 +66,18 @@ export interface Deck {
 /** How a review went. */
 export type ReviewResult = 'got_it' | 'still_learning';
 
-/** A video's flashcards. The first request for a video starts writing them. */
-export function fetchVideoFlashcards(youtubeId: string): Promise<FlashcardSet> {
-  return request<FlashcardSet>(`/api/videos/${encodeURIComponent(youtubeId)}/flashcards`);
-}
-
-/** A Quick read's flashcards, by its reading id (Reading.id). The first request starts writing them. */
-export function fetchReadingFlashcards(readingId: number): Promise<FlashcardSet> {
-  return request<FlashcardSet>(`/api/readings/${encodeURIComponent(String(readingId))}/flashcards`);
+/**
+ * Cards about these topics and their sub-topics, shuffled by `seed` (use the feed's, so a visit
+ * keeps one order; the same seed pages through the same order without repeats). Cards from an
+ * unknown source or with an unexpected link are dropped, like Quick reads.
+ */
+export async function fetchFeedFlashcards(topicIds: number[], seed: number, page = 0): Promise<FeedFlashcards> {
+  const params = new URLSearchParams({ topics: topicIds.join(','), seed: String(seed), page: String(page) });
+  const body = await request<FeedFlashcards>(`/api/flashcards?${params}`);
+  return {
+    signedIn: body.signedIn === true,
+    cards: body.cards.filter((card) => isArticleUrl(card.url, card.source) && isLicenseUrl(card.licenseUrl)),
+  };
 }
 
 /** The signed-in user's deck. */
@@ -91,10 +106,11 @@ export function removeFromDeck(cardId: number): Promise<void> {
 /** A set as admins see it (GET /api/admin/flashcards), cards included so they can judge it. */
 export interface AdminFlashcardSet {
   id: number;
-  youtubeId: string | null;
-  readingId: number | null;
+  readingId: number;
   title: string;
-  source: FlashcardSource;
+  topic: string;
+  /** "Wikibooks" */
+  sourceName: string;
   model: string;
   createdAt: string;
   /** How many people have any of its cards in their deck. */

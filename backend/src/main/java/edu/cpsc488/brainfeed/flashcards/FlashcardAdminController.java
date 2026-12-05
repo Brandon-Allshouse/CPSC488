@@ -17,7 +17,7 @@ import java.util.function.Function;
  * <ul>
  *   <li>GET /api/admin/flashcards?q=title: the newest sets with their cards</li>
  *   <li>POST /api/admin/flashcards/{setId}/rewrite with { reason }: deletes the set so it's written
- *       again the next time someone opens its video or reading, like rewriting a reported quiz</li>
+ *       again by the background writer (FlashcardWriter), like rewriting a reported quiz</li>
  * </ul>
  * Under /api/admin/, so AdminController's before-handler already refuses non-admins and admins
  * without two-step verification; each handler runs the same check again (like ExportController),

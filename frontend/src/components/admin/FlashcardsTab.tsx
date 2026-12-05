@@ -12,12 +12,6 @@ interface Props {
   onSessionExpired: () => void;
 }
 
-const FROM: Record<AdminFlashcardSet['source'], string> = {
-  transcript: "the video's captions",
-  description: "the video's title and description",
-  reading: 'a Quick read',
-};
-
 /**
  * The Flashcards tab: the newest flashcard sets with every card, searchable by title. Rewrite
  * deletes a bad set (and everyone's saved copies of its cards) so the AI writes a new one the next
@@ -65,7 +59,7 @@ export default function FlashcardsTab({ onSessionExpired }: Props) {
       await rewriteFlashcardSet(set.id, reason);
       setSets((current) => current.filter((item) => item.id !== set.id));
       setPending(null);
-      setMessage(`The flashcards for "${set.title}" will be written again the next time someone opens them.`);
+      setMessage(`The flashcards for "${set.title}" will be written again by the background writer, usually within the hour.`);
     } catch (failure) {
       if (isSessionExpired(failure)) onSessionExpired();
       else setError(failure instanceof Error ? failure.message : "Couldn't rewrite the flashcards. Try again.");
@@ -77,7 +71,7 @@ export default function FlashcardsTab({ onSessionExpired }: Props) {
       id="admin-flashcards"
       title="Flashcards"
       icon={<Layers />}
-      description="The newest flashcard sets the AI wrote. Rewrite deletes a bad set, and the copies people saved, so the AI writes a new one the next time its video or Quick read is opened."
+      description="The newest flashcard sets the AI wrote from Quick reads. Rewrite deletes a bad set, and the copies people saved, so the AI writes a new one in the background."
     >
       <SearchForm label="Search flashcard sets by title" placeholder="Search by title" value={search} onChange={setSearch} onSubmit={submit} />
       {error && (
@@ -100,8 +94,7 @@ export default function FlashcardsTab({ onSessionExpired }: Props) {
               <div className="flex flex-col gap-1">
                 <p className="font-medium">{set.title}</p>
                 <p className="text-xs text-muted-foreground">
-                  {`Written ${formatDate(set.createdAt)} from ${FROM[set.source]} by ${set.model}`}
-                  {set.youtubeId && <> · <span className="font-mono">{set.youtubeId}</span></>}
+                  {`Written ${formatDate(set.createdAt)} from ${set.sourceName} (${set.topic}) by ${set.model}`}
                 </p>
                 <div className="flex flex-wrap gap-1">
                   <Badge variant="outline">{`${set.cards.length} cards`}</Badge>

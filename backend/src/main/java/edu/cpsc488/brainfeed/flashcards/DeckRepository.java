@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.flashcards;
 
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.reading.Source;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -29,9 +30,12 @@ public class DeckRepository {
     // under a lock on the user row, so parallel adds can't go past it.
     public static final int MAX_CARDS = 500;
 
-    /** One card in a deck, with what it was written from so the page can say where it came from. */
+    /**
+     * One card in a deck, with the Quick read it was written from (its title when the set was
+     * written, its topic and source) so the page can say where it came from.
+     */
     public record DeckCard(long id, String front, String back, int box, Instant dueAt, Instant addedAt,
-                           String source, String title, String youtubeId, Long readingId) {
+                           String title, String topicName, String source, String sourceName, long readingId) {
     }
 
     /** What adding cards did: how many were new, and how many the deck holds now. */
@@ -63,10 +67,12 @@ public class DeckRepository {
     public List<DeckCard> list(long userId) {
         String sql = """
                 SELECT f.id, f.front, f.back, u.box, u.due_at, u.added_at,
-                       s.source, s.title, s.youtube_id, s.reading_id
+                       s.title, s.reading_id, r.source, t.name AS topic_name
                 FROM user_flashcards u
                 JOIN flashcards f ON f.id = u.card_id
                 JOIN flashcard_sets s ON s.id = f.set_id
+                JOIN topic_readings r ON r.id = s.reading_id
+                JOIN topics t ON t.id = r.topic_id
                 WHERE u.user_id = ?
                 ORDER BY u.due_at, u.added_at, f.id
                 LIMIT ?
@@ -78,11 +84,12 @@ public class DeckRepository {
             ps.setInt(2, MAX_CARDS);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    long readingId = rs.getLong("reading_id");
-                    Long topic = rs.wasNull() ? null : readingId;
+                    String source = rs.getString("source");
+                    String sourceName = Source.fromId(source).map(Source::displayName).orElse(source);
                     cards.add(new DeckCard(rs.getLong("id"), rs.getString("front"), rs.getString("back"),
                             rs.getInt("box"), instant(rs, "due_at"), instant(rs, "added_at"),
-                            rs.getString("source"), rs.getString("title"), rs.getString("youtube_id"), topic));
+                            rs.getString("title"), rs.getString("topic_name"), source, sourceName,
+                            rs.getLong("reading_id")));
                 }
             }
         } catch (SQLException e) {

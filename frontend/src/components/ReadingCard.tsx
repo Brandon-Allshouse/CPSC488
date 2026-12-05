@@ -1,7 +1,6 @@
 import { memo } from 'react';
 import { BookOpen, ExternalLink } from 'lucide-react';
 import type { Reading, ReadingSourceId } from '../api/readings';
-import FlashcardsPanel from './FlashcardsPanel';
 
 interface Props {
   reading: Reading;
@@ -77,9 +76,6 @@ function ReadingCard({ reading }: Props) {
           {reading.extract.split('\n\n').map((paragraph, i) => (
             <p key={i}>{paragraph}</p>
           ))}
-        </div>
-        <div className="border-t pt-4 text-sm">
-          <FlashcardsPanel source={{ kind: 'reading', readingId: reading.id }} />
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
           <Credit reading={reading} />

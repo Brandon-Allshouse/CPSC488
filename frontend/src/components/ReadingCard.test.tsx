@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchReadingFlashcards } from '../api/flashcards';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import ReadingCard from './ReadingCard';
 import type { Reading } from '../api/readings';
-
-vi.mock('../api/flashcards', () => ({ fetchReadingFlashcards: vi.fn(), fetchVideoFlashcards: vi.fn(), addToDeck: vi.fn() }));
 
 afterEach(cleanup);
 
@@ -23,14 +20,9 @@ const reading: Reading = {
 };
 
 describe('ReadingCard', () => {
-  it('offers flashcards for the reading, asked for only on a click', async () => {
-    vi.mocked(fetchReadingFlashcards).mockResolvedValue({ status: 'unavailable', signedIn: false });
+  it('has no flashcards of its own: those are separate cards in the feed', () => {
     render(<ReadingCard reading={reading} />);
-    expect(screen.getByRole('region', { name: 'Flashcards for this reading' })).toBeTruthy();
-    expect(fetchReadingFlashcards).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Show flashcards' }));
-    expect(await screen.findByText(/writer isn't running/)).toBeTruthy();
-    expect(fetchReadingFlashcards).toHaveBeenCalledWith(7);
+    expect(screen.queryByText(/flashcards/i)).toBeNull();
   });
 
   it('shows the title, topic and each paragraph', () => {
