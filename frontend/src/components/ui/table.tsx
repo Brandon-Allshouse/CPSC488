@@ -12,7 +12,7 @@ function Table({ className, ...props }: ComponentProps<'table'>) {
 
 /** The table's thead. */
 function TableHeader({ className, ...props }: ComponentProps<'thead'>) {
-  return <thead data-slot="table-header" className={cn('[&_tr]:border-b', className)} {...props} />;
+  return <thead data-slot="table-header" className={cn('bg-muted [&_tr]:border-b', className)} {...props} />;
 }
 
 /** The table's tbody; the last row has no bottom border. */
@@ -25,7 +25,7 @@ function TableRow({ className, ...props }: ComponentProps<'tr'>) {
   return (
     <tr
       data-slot="table-row"
-      className={cn('border-b transition-colors duration-150 hover:bg-muted/40', className)}
+      className={cn('border-b transition-colors duration-150 hover:bg-muted', className)}
       {...props}
     />
   );

@@ -58,8 +58,8 @@ function FeedbackButton({ kind, label, tooltipId, pressed, disabled, onClick }: 
       type="button"
       className={cn(
         'group/feedback relative flex size-10 cursor-pointer items-center justify-center rounded-full border bg-card transition-colors duration-150 hover:bg-accent disabled:cursor-wait disabled:opacity-60',
-        pressed && kind === 'liked' && 'border-primary/60 bg-primary/15 text-primary hover:bg-primary/20',
-        pressed && kind === 'disliked' && 'border-destructive/60 bg-destructive/15 text-destructive hover:bg-destructive/20',
+        pressed && kind === 'liked' && 'border-primary bg-primary-soft text-primary hover:bg-primary-soft',
+        pressed && kind === 'disliked' && 'border-destructive bg-destructive-soft text-destructive hover:bg-destructive-soft',
       )}
       aria-label={label}
       aria-describedby={tooltipId}
@@ -211,7 +211,7 @@ function VideoCard({
         )}
       </div>
 
-      <section className="video-summary flex flex-col gap-2 rounded-xl border bg-card p-4" aria-label="Video summary">
+      <section className="video-summary flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-sm" aria-label="Video summary">
         {/* These come from YouTube. Normal JSX text is safe; never use dangerouslySetInnerHTML here. */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <h2 className="video-title min-w-0 flex-1 line-clamp-2 text-base sm:text-lg">{video.title}</h2>
@@ -263,7 +263,7 @@ function VideoCard({
           <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
             <span
               aria-hidden="true"
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary uppercase"
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary uppercase"
             >
               {video.channelTitle.charAt(0)}
             </span>

@@ -16,6 +16,8 @@ export interface PageNavigation {
   onShowLikedVideos: () => void;
   /** Opens Your videos scrolled to the Study notebook. */
   onShowNotebook?: () => void;
+  /** Opens Your videos on the Flashcards tab (signed-in users only). */
+  onShowFlashcards?: () => void;
   onShowLeaderboard: () => void;
   onShowHistory?: () => void;
   onShowAdmin?: () => void;

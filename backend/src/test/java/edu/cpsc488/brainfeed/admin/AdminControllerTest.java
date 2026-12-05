@@ -130,6 +130,16 @@ class AdminControllerTest {
     }
 
     @Test
+    void readingSourceFilterTakesOnlyKnownSources() {
+        assertNull(AdminController.parseSource(null));
+        assertNull(AdminController.parseSource("all"));
+        assertEquals(edu.cpsc488.brainfeed.reading.Source.ARXIV, AdminController.parseSource("arxiv"));
+        assertEquals(edu.cpsc488.brainfeed.reading.Source.WIKIVERSITY, AdminController.parseSource("wikiversity"));
+        ApiException e = assertThrows(ApiException.class, () -> AdminController.parseSource("en.wikipedia.org"));
+        assertEquals(AdminController.BAD_READING_SOURCE, e.getMessage());
+    }
+
+    @Test
     void actionFilterTakesOnlyRealActions() {
         assertNull(AdminController.parseAction(null));
         assertNull(AdminController.parseAction(""));

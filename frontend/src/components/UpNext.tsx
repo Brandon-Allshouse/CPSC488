@@ -45,7 +45,7 @@ export default function UpNext({ videos, currentIndex, loading, onSelect, sugges
   const upcoming = videos.slice(currentIndex + 1, currentIndex + 1 + SHOWN);
 
   return (
-    <aside className="feed-up-next hidden w-80 shrink-0 flex-col gap-5 overflow-y-auto border-l bg-card/40 px-4 py-5 xl:flex" aria-label="Up next">
+    <aside className="feed-up-next hidden w-80 shrink-0 flex-col gap-5 overflow-y-auto border-l bg-sidebar px-4 py-5 xl:flex" aria-label="Up next">
       <section className="flex flex-col gap-3" aria-labelledby="up-next-title">
         <div className="flex items-baseline justify-between">
           <h2 id="up-next-title" className="text-base font-semibold">
@@ -107,7 +107,7 @@ export default function UpNext({ videos, currentIndex, loading, onSelect, sugges
           </div>
           <ul className="flex flex-col gap-1.5">
             {suggestions.map((topic) => (
-              <li key={topic.id} className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2">
+              <li key={topic.id} className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
                 <span className="truncate text-sm font-medium">{topic.name}</span>
                 <Button
                   variant="ghost"

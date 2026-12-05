@@ -181,7 +181,7 @@ class MissedQuestionApiTest {
                 "{\"question\":\"0\",\"choice\":1}", "{\"question\":0,\"choice\":\"1\"}",
                 "{\"question\":0.5,\"choice\":1}", "{\"question\":0,\"choice\":1.0}",
                 "{\"question\":null,\"choice\":1}", "{\"question\":0,\"choice\":null}", "{\"question\":0}",
-                "{\"question\":3,\"choice\":1}", "{\"question\":-1,\"choice\":1}", "{\"question\":0,\"choice\":4}",
+                "{\"question\":5,\"choice\":1}", "{\"question\":-1,\"choice\":1}", "{\"question\":0,\"choice\":4}",
                 "{\"question\":0,\"choice\":99999999999}",
                 "{\"question\":0,\"choice\":1,\"userId\":1}", "{\"question\":0,\"choice\":1,\"correct\":true}")) {
             HttpResponse<String> response = retry(bad);

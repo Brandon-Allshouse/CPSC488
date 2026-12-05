@@ -17,6 +17,7 @@ const VERBS = {
   rewrite: ['rewriting the quiz for', 'Confirm rewrite'],
   dismiss: ['dismissing the reports on', 'Confirm dismiss'],
   hide: ['hiding the Quick read for', 'Confirm hide'],
+  rewriteCards: ['rewriting the flashcards for', 'Confirm rewrite'],
 } as const;
 
 // Asks for the reason before a ban goes through, so a stray click can't ban anyone and the
@@ -122,7 +123,7 @@ export function DateAndIp({ date, ip }: { date: string | null; ip: string | null
   return (
     <div className="flex flex-col gap-0.5 whitespace-nowrap">
       <span className="text-muted-foreground">{date ? formatDate(date) : 'Never'}</span>
-      <span className="font-mono text-xs text-muted-foreground/80">{ip ?? 'Unknown IP'}</span>
+      <span className="font-mono text-xs text-muted-foreground">{ip ?? 'Unknown IP'}</span>
     </div>
   );
 }
@@ -189,11 +190,11 @@ export function FilterChips<T extends string>({ label, options, value, onChange,
           size="sm"
           variant={value === key ? 'secondary' : 'ghost'}
           aria-pressed={value === key}
-          className={cn('rounded-full', value === key && 'ring-1 ring-primary/40')}
+          className={cn('rounded-full', value === key && 'bg-primary-soft text-primary ring-1 ring-primary hover:bg-primary-soft')}
           onClick={() => onChange(key)}
         >
           {text}
-          {counts?.[key] !== undefined && <span className="tabular-nums opacity-70">{counts[key]}</span>}
+          {counts?.[key] !== undefined && <span className="tabular-nums">{counts[key]}</span>}
         </Button>
       ))}
     </div>
@@ -203,7 +204,7 @@ export function FilterChips<T extends string>({ label, options, value, onChange,
 // The look of a native select, matching Input. Native so long lists (every topic) stay usable
 // with the keyboard and on phones.
 export const selectClassName =
-  'h-10 max-w-full rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
+  'h-10 max-w-full rounded-md border border-input bg-card px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50';
 
 /**
  * A text box that filters a list already on the page as you type, with no Search button. Inside a

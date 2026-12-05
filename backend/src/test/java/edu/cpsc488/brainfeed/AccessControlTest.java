@@ -17,6 +17,12 @@ import edu.cpsc488.brainfeed.feed.PlaylistController;
 import edu.cpsc488.brainfeed.feed.PlaylistRepository;
 import edu.cpsc488.brainfeed.feed.TopicRepository;
 import edu.cpsc488.brainfeed.feed.VideoRepository;
+import edu.cpsc488.brainfeed.flashcards.DeckController;
+import edu.cpsc488.brainfeed.flashcards.DeckRepository;
+import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
+import edu.cpsc488.brainfeed.flashcards.FlashcardController;
+import edu.cpsc488.brainfeed.flashcards.FlashcardGenerator;
+import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
 import edu.cpsc488.brainfeed.learning.LearningProgressController;
@@ -43,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -90,6 +97,10 @@ class AccessControlTest {
             new String[]{"POST", "/api/me/mfa/enable", "{\"code\":\"123456\"}"},
             new String[]{"POST", "/api/me/mfa/recovery-codes", "{\"password\":\"quiet lemon river walk\",\"code\":\"123456\"}"},
             new String[]{"DELETE", "/api/me/mfa", "{\"password\":\"quiet lemon river walk\",\"code\":\"123456\"}"},
+            new String[]{"GET", "/api/me/flashcards", null},
+            new String[]{"POST", "/api/me/flashcards", "{\"cardIds\":[1]}"},
+            new String[]{"POST", "/api/me/flashcards/1/review", "{\"result\":\"got_it\"}"},
+            new String[]{"DELETE", "/api/me/flashcards/1", null},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(
@@ -118,7 +129,10 @@ class AccessControlTest {
             new String[]{"GET", "/api/admin/readings", null},
             new String[]{"POST", "/api/admin/readings/1/refresh", null},
             new String[]{"PUT", "/api/admin/readings/1/hidden", "{\"reason\":\"x\"}"},
-            new String[]{"DELETE", "/api/admin/readings/1/hidden", null});
+            new String[]{"DELETE", "/api/admin/readings/1/hidden", null},
+            new String[]{"GET", "/api/admin/flashcards", null},
+            new String[]{"GET", "/api/admin/flashcards?q=space", null},
+            new String[]{"POST", "/api/admin/flashcards/1/rewrite", "{\"reason\":\"x\"}"});
 
     ApiServer server;
 
@@ -148,6 +162,12 @@ class AccessControlTest {
             AiTopicRepository aiTopics = new AiTopicRepository(data);
             new LeaderboardController(new LeaderboardRepository(data), auth).register(routes);
             new MissedQuestionController(new MissedQuestionRepository(data), auth).register(routes);
+            FlashcardRepository flashcardSets = new FlashcardRepository(data);
+            DeckRepository decks = new DeckRepository(data);
+            new FlashcardController(new FlashcardGenerator(flashcardSets, null, id -> Optional.empty(),
+                    id -> Optional.empty(), Runnable::run), decks, auth).register(routes);
+            new DeckController(decks, auth).register(routes);
+            new FlashcardAdminController(flashcardSets, admin).register(routes);
             new QuizReportController(new QuizReportRepository(data), auth).register(routes);
             new TopicFinderController(new TopicFinder(aiTopics), new TopicReviewer(aiTopics, null, Runnable::run),
                     ids -> false, auth).register(routes);
@@ -179,6 +199,7 @@ class AccessControlTest {
         }
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM users WHERE banned_at IS NOT NULL"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcard_sets"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topics WHERE reading_hidden"));
     }
 
@@ -209,5 +230,8 @@ class AccessControlTest {
         assertEquals(200, server.get("/api/feed?topics=1&seed=1&page=0").statusCode());
         // public so guests can see who's ahead; it only ever shows usernames and scores
         assertEquals(200, server.get("/api/leaderboard").statusCode());
+        // public like summaries, so guests can read cards; there's no such video or reading here
+        assertEquals(404, server.get("/api/videos/video000001/flashcards").statusCode());
+        assertEquals(404, server.get("/api/readings/1/flashcards").statusCode());
     }
 }

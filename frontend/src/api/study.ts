@@ -41,7 +41,7 @@ export async function fetchVideoStudy(youtubeId: string): Promise<VideoStudy> {
   return request<VideoStudy>(`/api/videos/${encodeURIComponent(youtubeId)}/study`);
 }
 
-/** Sends one answer (question 0-2, choice 0-3) and gets back whether it was right. */
+/** Sends one answer (question 0-4, choice 0-3) and gets back whether it was right. */
 export async function answerVideoQuestion(youtubeId: string, question: number, choice: number): Promise<AnswerResult> {
   return request<AnswerResult>(`/api/videos/${encodeURIComponent(youtubeId)}/study/answers`, {
     method: 'POST',

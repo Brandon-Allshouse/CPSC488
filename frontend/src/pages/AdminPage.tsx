@@ -32,6 +32,7 @@ import {
   type AdminVideo,
   type AiTopic,
   type BannedVideo,
+  type ReadingSourceFilter,
   type ReadingStatusFilter,
   type ReportedQuiz,
   type SecurityEvent,
@@ -45,6 +46,7 @@ import AdminOverview from '@/components/admin/AdminOverview';
 import { TwoStepRequired, type TabState } from '@/components/admin/AdminParts';
 import { needsReview, type TopicStatusFilter } from '@/components/admin/adminLabels';
 import QuizReportsTab from '@/components/admin/QuizReportsTab';
+import FlashcardsTab from '@/components/admin/FlashcardsTab';
 import ReadingsTab from '@/components/admin/ReadingsTab';
 import TopicsTab from '@/components/admin/TopicsTab';
 import UsersTab from '@/components/admin/UsersTab';
@@ -60,6 +62,7 @@ const TABS = [
   { key: 'topics', label: 'Topics' },
   { key: 'quizzes', label: 'Reported quizzes' },
   { key: 'readings', label: 'Quick reads' },
+  { key: 'flashcards', label: 'Flashcards' },
   { key: 'activity', label: 'Activity' },
 ] as const;
 
@@ -105,6 +108,7 @@ export default function AdminPage(navigation: PageNavigation) {
   const [reportedQuizzes, setReportedQuizzes] = useState<ReportedQuiz[]>([]);
   const [readingSearch, setReadingSearch] = useState('');
   const [readingStatus, setReadingStatus] = useState<ReadingStatusFilter>('all');
+  const [readingSource, setReadingSource] = useState<ReadingSourceFilter>('all');
   const [readings, setReadings] = useState<AdminReading[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   // Which row's "Ban" button was pressed, e.g. "user:5" or "video:dQw4w9WgXcQ".
@@ -283,9 +287,9 @@ export default function AdminPage(navigation: PageNavigation) {
   };
 
   // Same as reloadUsers, for the Quick reads table.
-  const reloadReadings = (status = readingStatus) => {
+  const reloadReadings = (status = readingStatus, source = readingSource) => {
     const run = ++readingSearchRun.current;
-    return searchReadings(readingSearch, status).then((found) => {
+    return searchReadings(readingSearch, status, source).then((found) => {
       if (run === readingSearchRun.current) setReadings(found);
     });
   };
@@ -451,14 +455,14 @@ export default function AdminPage(navigation: PageNavigation) {
               aria-controls="admin-panel"
               className={cn(
                 '-mb-px flex cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground',
-                tab === key && 'border-primary text-primary hover:text-primary',
+                tab === key && 'rounded-t-md border-primary bg-primary-soft text-primary hover:text-primary',
               )}
               onClick={() => { if (key !== tab) openTab(key); }}
             >
               {label}
               {loaded && count > 0 && (
                 <>
-                  <span aria-hidden="true" className="rounded-full bg-primary/15 px-1.5 text-xs text-primary tabular-nums">{count}</span>
+                  <span aria-hidden="true" className="rounded-full bg-primary-soft px-1.5 text-xs text-primary tabular-nums">{count}</span>
                   <span className="sr-only">{`, ${count} ${what}`}</span>
                 </>
               )}
@@ -530,21 +534,36 @@ export default function AdminPage(navigation: PageNavigation) {
             onSearch={onSubmit(() => reloadReadings())}
             status={readingStatus}
             onStatusChange={(status) => { setReadingStatus(status); search(() => reloadReadings(status)); }}
+            source={readingSource}
+            onSourceChange={(source) => { setReadingSource(source); search(() => reloadReadings(readingStatus, source)); }}
             onRefresh={(reading) =>
               runAction(
-                () => refreshReading(reading.topicId),
-                `The Quick read for ${reading.topic} will be looked up again within about 10 minutes.`,
+                () => refreshReading(reading.topicId, reading.source),
+                `The ${reading.sourceName} Quick read for ${reading.topic} will be looked up again within about 10 minutes.`,
                 () => reloadReadings(),
               )
             }
             onHide={(reading, reason) =>
-              runAction(() => hideReading(reading.topicId, reason), `Hid the Quick read for ${reading.topic}.`, () => reloadReadings())
+              runAction(
+                () => hideReading(reading.topicId, reason, reading.source),
+                `Hid the ${reading.sourceName} Quick read for ${reading.topic}.`,
+                () => reloadReadings(),
+              )
             }
+            // A topic hidden as a whole is unhidden as a whole; otherwise just this source's reading.
             onUnhide={(reading) =>
-              runAction(() => unhideReading(reading.topicId), `The Quick read for ${reading.topic} is shown again.`, () => reloadReadings())
+              runAction(
+                () => (reading.topicHidden ? unhideReading(reading.topicId) : unhideReading(reading.topicId, reading.source)),
+                reading.topicHidden
+                  ? `The Quick reads for ${reading.topic} are shown again.`
+                  : `The ${reading.sourceName} Quick read for ${reading.topic} is shown again.`,
+                () => reloadReadings(),
+              )
             }
           />
         )}
+        {/* Loads its own list, since it's only needed when opened. */}
+        {tab === 'flashcards' && <FlashcardsTab onSessionExpired={onLogout} />}
         {tab === 'activity' && (
           <ActivityTab
             loaded={loaded}

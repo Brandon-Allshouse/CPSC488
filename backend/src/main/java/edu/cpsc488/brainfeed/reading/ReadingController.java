@@ -11,9 +11,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * GET /api/readings: the Quick reads (Wikipedia openings) for the topics someone is watching.
- * Public like the feed, so guests get them too. It only reads what ReadingRefresher already
- * stored and never contacts Wikipedia, so it's one indexed query however it's called.
+ * GET /api/readings: the Quick reads (Wikipedia, Wikibooks and Wikiversity openings and arXiv
+ * abstracts) for the topics someone is watching, taking turns between sources. Public like the
+ * feed, so guests get them too. It only reads what ReadingRefresher already stored and never
+ * contacts a source, so it's one indexed query however it's called.
  */
 public class ReadingController {
 

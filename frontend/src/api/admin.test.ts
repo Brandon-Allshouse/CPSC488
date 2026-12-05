@@ -118,33 +118,47 @@ describe('admin api', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Checked, it is right' });
   });
 
-  it('drops a Quick read link that is not a Wikipedia article', async () => {
-    const reading = { topicId: 1, topic: 'Algebra', subject: 'Math', title: 'Algebra', extract: 'Text.', fetchedAt: '2026-11-30T00:00:00Z', hidden: false, refreshRequested: false };
+  it('drops a Quick read link that is not one its source builds', async () => {
+    const reading = {
+      topicId: 1, topic: 'Algebra', subject: 'Math', source: 'wikipedia', sourceName: 'Wikipedia', readingId: 1, title: 'Algebra',
+      extract: 'Text.', fetchedAt: '2026-11-30T00:00:00Z', hidden: false, topicHidden: false, refreshRequested: false,
+    };
     fakeFetch({
       readings: [
         { ...reading, url: 'https://en.wikipedia.org/?curid=18716923' },
         { ...reading, topicId: 2, url: 'javascript:alert(1)' },
         { ...reading, topicId: 3, url: 'https://example.com/?curid=1' },
         { ...reading, topicId: 4, url: null },
+        { ...reading, topicId: 5, source: 'arxiv', url: 'https://arxiv.org/abs/1312.3824' },
+        // a Wikibooks link on an arXiv row is still wrong
+        { ...reading, topicId: 6, source: 'arxiv', url: 'https://en.wikibooks.org/?curid=5' },
       ],
     });
     const urls = (await searchReadings('')).map((r) => r.url);
-    expect(urls).toEqual(['https://en.wikipedia.org/?curid=18716923', null, null, null]);
+    expect(urls).toEqual(['https://en.wikipedia.org/?curid=18716923', null, null, null, 'https://arxiv.org/abs/1312.3824', null]);
   });
 
   it('searches Quick reads, and refreshes, hides and unhides one', async () => {
     const listMock = fakeFetch({ readings: [] });
     expect(await searchReadings('alg&x=1')).toEqual([]);
     expect(listMock.mock.calls[0][0]).toBe('/api/admin/readings?q=alg%26x%3D1');
+    await searchReadings('', 'hidden', 'arxiv');
+    expect(listMock.mock.calls[1][0]).toBe('/api/admin/readings?status=hidden&source=arxiv');
 
     const fetchMock = fakeFetch(null, 204);
     await refreshReading(25);
     await hideReading(25, 'Vandalized');
     await unhideReading(25);
+    await refreshReading(25, 'wikibooks');
+    await hideReading(25, 'Vandalized', 'wikiversity');
+    await unhideReading(25, 'arxiv');
     expect(fetchMock.mock.calls.map((call) => [call[0], call[1].method])).toEqual([
       ['/api/admin/readings/25/refresh', 'POST'],
       ['/api/admin/readings/25/hidden', 'PUT'],
       ['/api/admin/readings/25/hidden', 'DELETE'],
+      ['/api/admin/readings/25/refresh?source=wikibooks', 'POST'],
+      ['/api/admin/readings/25/hidden?source=wikiversity', 'PUT'],
+      ['/api/admin/readings/25/hidden?source=arxiv', 'DELETE'],
     ]);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Vandalized' });
   });

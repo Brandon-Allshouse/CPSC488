@@ -105,7 +105,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
         type="button"
         className={cn(
           'group/save relative flex size-10 cursor-pointer items-center justify-center rounded-full border bg-card transition-colors duration-150 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
-          isSaved && 'border-primary/60 bg-primary/15 text-primary hover:bg-primary/20',
+          isSaved && 'border-primary bg-primary-soft text-primary hover:bg-primary-soft',
         )}
         aria-label={label}
         title={label}
@@ -134,7 +134,7 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
           </div>
 
           {notebook && (
-            <div className="rounded-lg border bg-muted/30 p-2">
+            <div className="rounded-lg border bg-muted p-2">
               <label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 text-sm font-medium hover:bg-accent">
                 <input
                   type="checkbox"

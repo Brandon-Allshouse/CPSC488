@@ -8,6 +8,7 @@ import StatTile from '../components/StatTile';
 import StudyNotebook from '../components/StudyNotebook';
 import LearningProgressPanel from '../components/LearningProgressPanel';
 import MissedQuestionsPanel from '../components/MissedQuestionsPanel';
+import FlashcardStudyPanel from '../components/FlashcardStudyPanel';
 import PageLayout, { type PageNavigation } from '@/components/layout/PageLayout';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -20,11 +21,13 @@ import { cn } from '@/lib/utils';
 import { MAX_PLAYLIST_NAME } from '../validation';
 
 // The tabs across the top of the page.
-type Tab = 'saved' | 'progress' | 'review' | 'liked' | 'disliked';
+type Tab = 'saved' | 'progress' | 'review' | 'flashcards' | 'liked' | 'disliked';
 
 interface Props extends PageNavigation {
   /** Opened from a "Study notebook" link: scroll to the notebook once it has loaded. */
   focusNotebook?: boolean;
+  /** Opened from a "Flashcards" link: start on the Flashcards tab (signed-in users only). */
+  focusFlashcards?: boolean;
   /** Goes back to the feed and shows this video there. */
   onOpenVideo: (video: SavedVideo) => void;
   /** Removes a notebook entry and updates the feed's saved indicator. */
@@ -52,10 +55,11 @@ export default function YourVideosPage({
   onDeletePlaylist,
   onRemoveFromPlaylist,
   focusNotebook = false,
+  focusFlashcards = false,
   ...navigation
 }: Props) {
   const { user, onLogout } = navigation;
-  const [tab, setTab] = useState<Tab>('saved');
+  const [tab, setTab] = useState<Tab>(focusFlashcards && user ? 'flashcards' : 'saved');
   const [feedback, setFeedback] = useState<MyVideoFeedback | null>(null);
   const [loading, setLoading] = useState(user !== null);
   const [error, setError] = useState<string | null>(null);
@@ -322,6 +326,7 @@ export default function YourVideosPage({
     onShowLikedVideos: () => leaveNotebook(navigation.onShowLikedVideos),
     // Already on this page, so just jump to the notebook instead of reloading.
     onShowNotebook: navigation.onShowNotebook ? scrollToNotebook : undefined,
+    onShowFlashcards: navigation.onShowFlashcards ? () => leaveNotebook(() => setTab('flashcards')) : undefined,
     onShowLeaderboard: () => leaveNotebook(navigation.onShowLeaderboard),
     onShowHistory: navigation.onShowHistory ? () => leaveNotebook(navigation.onShowHistory!) : undefined,
     onShowAdmin: navigation.onShowAdmin ? () => leaveNotebook(navigation.onShowAdmin!) : undefined,
@@ -438,7 +443,7 @@ export default function YourVideosPage({
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'saved', label: 'Saved', count: savedCount },
-    ...(user ? [{ key: 'progress' as const, label: 'Learning progress' }, { key: 'review' as const, label: 'Review' }] : []),
+    ...(user ? [{ key: 'progress' as const, label: 'Learning progress' }, { key: 'review' as const, label: 'Review' }, { key: 'flashcards' as const, label: 'Flashcards' }] : []),
     { key: 'liked', label: 'Liked', count: feedback?.likedVideos.length },
     { key: 'disliked', label: 'Disliked', count: feedback?.dislikedVideos.length },
   ];
@@ -494,12 +499,12 @@ export default function YourVideosPage({
             aria-controls="your-videos-panel"
             className={cn(
               '-mb-px cursor-pointer border-b-2 border-transparent px-4 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground',
-              tab === key && 'border-primary text-primary hover:text-primary',
+              tab === key && 'rounded-t-md border-primary bg-primary-soft text-primary hover:text-primary',
             )}
             onClick={() => { if (key !== tab) leaveNotebook(() => setTab(key)); }}
           >
             {label}
-            {count !== undefined && <span className="ml-1.5 text-xs opacity-70">({count})</span>}
+            {count !== undefined && <span className="ml-1.5 text-xs">({count})</span>}
           </button>
         ))}
       </div>
@@ -507,6 +512,7 @@ export default function YourVideosPage({
         {tab === 'saved' && savedTab()}
         {tab === 'progress' && user && <LearningProgressPanel key={user.id} onOpenVideo={onOpenVideo} onSessionExpired={onLogout} />}
         {tab === 'review' && user && <MissedQuestionsPanel key={user.id} onOpenVideo={onOpenVideo} onSessionExpired={onLogout} />}
+        {tab === 'flashcards' && user && <FlashcardStudyPanel key={user.id} onSessionExpired={onLogout} />}
         {tab === 'liked' && feedbackSection('liked')}
         {tab === 'disliked' && feedbackSection('disliked')}
       </div>

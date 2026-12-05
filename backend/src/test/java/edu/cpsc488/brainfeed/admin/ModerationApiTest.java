@@ -183,17 +183,45 @@ class ModerationApiTest {
         assertEquals(204, server.send("POST", "/api/admin/readings/" + algebra + "/refresh", null).statusCode());
         assertEquals(204, server.send("PUT", "/api/admin/readings/" + TestDatabase.topicId("Space") + "/hidden", "{\"reason\":\"Wrong article\"}").statusCode());
 
-        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings"), "readings", "topic"));
-        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings?status=all"), "readings", "topic"));
-        assertEquals(List.of("Algebra 2", "Math"), names(server.get("/api/admin/readings?status=shown"), "readings", "topic"));
-        assertEquals(List.of("Space"), names(server.get("/api/admin/readings?status=hidden"), "readings", "topic"));
-        assertEquals(List.of("Algebra 2"), names(server.get("/api/admin/readings?status=refresh"), "readings", "topic"));
+        // Space is hidden as a whole, so it's listed once per source; these check the Wikipedia rows
+        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings?source=wikipedia"), "readings", "topic"));
+        assertEquals(List.of("Space", "Algebra 2", "Math"), names(server.get("/api/admin/readings?source=wikipedia&status=all"), "readings", "topic"));
+        assertEquals(List.of("Algebra 2", "Math"), names(server.get("/api/admin/readings?source=wikipedia&status=shown"), "readings", "topic"));
+        assertEquals(List.of("Space"), names(server.get("/api/admin/readings?source=wikipedia&status=hidden"), "readings", "topic"));
+        assertEquals(List.of("Algebra 2"), names(server.get("/api/admin/readings?source=wikipedia&status=refresh"), "readings", "topic"));
         // never looked up, so only the missing filter lists it
-        assertEquals(List.of("Trigonometry"), names(server.get("/api/admin/readings?q=Trigonometry&status=missing"), "readings", "topic"));
-        assertEquals(List.of("Math"), names(server.get("/api/admin/readings?q=Math&status=shown"), "readings", "topic"));
+        assertEquals(List.of("Trigonometry"), names(server.get("/api/admin/readings?source=wikipedia&q=Trigonometry&status=missing"), "readings", "topic"));
+        assertEquals(List.of("Math"), names(server.get("/api/admin/readings?source=wikipedia&q=Math&status=shown"), "readings", "topic"));
         for (String bad : new String[]{"visible", "HIDDEN", "active"}) {
             assertError(server.get("/api/admin/readings?status=" + bad), AdminController.BAD_READING_STATUS);
         }
+        assertEquals(4, names(server.get("/api/admin/readings?q=Space"), "readings", "source").size());
+        assertEquals(List.of("arxiv"), names(server.get("/api/admin/readings?q=Space&source=arxiv"), "readings", "source"));
+        for (String bad : new String[]{"WIKIPEDIA", "example.com", "wikipedia%27--"}) {
+            assertError(server.get("/api/admin/readings?source=" + bad), AdminController.BAD_READING_SOURCE);
+        }
+    }
+
+    @Test
+    void oneSourcesQuickReadCanBeHiddenAndRefreshedOnItsOwn() {
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, page_id, title, extract) VALUES (?, 1, 'Mathematics', 'Math is the study of numbers.')", math);
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, source, page_id, title, extract) VALUES (?, 'wikibooks', 575, 'Calculus', 'Calculus is the study of change.')", math);
+        String feed = "/api/readings?topics=" + math;
+        assertEquals(2, server.json(server.get(feed)).get("readings").size());
+
+        assertEquals(404, server.send("PUT", "/api/admin/readings/" + math + "/hidden?source=arxiv", REASON).statusCode());
+        assertEquals(400, server.send("PUT", "/api/admin/readings/" + math + "/hidden?source=evil", REASON).statusCode());
+        assertEquals(204, server.send("PUT", "/api/admin/readings/" + math + "/hidden?source=wikibooks", REASON).statusCode());
+        JsonNode left = server.json(server.get(feed)).get("readings");
+        assertEquals(1, left.size());
+        assertEquals("wikipedia", left.get(0).get("source").asText());
+        assertEquals(List.of("wikibooks"), names(server.get("/api/admin/readings?q=Math&status=hidden"), "readings", "source"));
+
+        assertEquals(204, server.send("POST", "/api/admin/readings/" + math + "/refresh?source=wikibooks", null).statusCode());
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested AND source = 'wikibooks'"));
+        assertEquals(204, server.send("DELETE", "/api/admin/readings/" + math + "/hidden?source=wikibooks", null).statusCode());
+        assertEquals(2, server.json(server.get(feed)).get("readings").size());
+        assertEquals("Math (#" + math + ") - Wikibooks", server.json(server.get("/api/admin/actions")).get("actions").get(0).get("target").asText());
     }
 
     @Test

@@ -176,7 +176,7 @@ class NumberInputApiTest {
         for (String bad : BAD_JSON_NUMBERS) {
             String error = assertClean400(server.send("POST", "/api/videos/video000001/study/answers",
                     "{\"question\":" + bad + ",\"choice\":0}"), "question=" + bad);
-            assertEquals("Question must be a whole number from 0 to 2.", error);
+            assertEquals("Question must be a whole number from 0 to 4.", error);
             assertClean400(server.send("POST", "/api/videos/video000001/study/answers",
                     "{\"question\":0,\"choice\":" + bad + "}"), "choice=" + bad);
         }

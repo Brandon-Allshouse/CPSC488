@@ -2,7 +2,7 @@
 // Every one of them returns 403 unless the logged-in user is an admin.
 
 import { ApiError, downloadFile, HttpStatus, request } from './client';
-import { isArticleUrl } from './readings';
+import { isArticleUrl, type ReadingSourceId } from './readings';
 
 // The 403 message every /api/admin request gets from an admin who hasn't turned on two-step
 // verification. Must match AdminController.TWO_STEP_REQUIRED on the backend word for word, since
@@ -73,7 +73,8 @@ export interface AdminAction {
     | 'dismiss_quiz_reports'
     | 'refresh_reading'
     | 'hide_reading'
-    | 'unhide_reading';
+    | 'unhide_reading'
+    | 'rewrite_flashcards';
   target: string;
   reason: string | null;
   // where the admin did it from
@@ -253,22 +254,31 @@ export interface ReportedQuiz {
   writtenAt: string;
 }
 
-// A topic's Quick read as admins see it (GET /api/admin/readings). title, extract and url are null
-// when no article fits the topic; fetchedAt is null for a hidden topic never looked up. The text is
-// from Wikipedia: plain text only.
+// One topic's Quick read from one source, as admins see it (GET /api/admin/readings). title,
+// extract and url are null when nothing fits; fetchedAt is null when the source hasn't looked the
+// topic up yet. The text is from a wiki or a paper: plain text only.
 export interface AdminReading {
   topicId: number;
   topic: string;
   /** null for a subject */
   subject: string | null;
+  source: ReadingSourceId;
+  sourceName: string;
+  /** the stored reading's id, null when there's no row yet */
+  readingId: number | null;
   title: string | null;
   extract: string | null;
   url: string | null;
   fetchedAt: string | null;
+  /** not shown to readers: this reading was hidden, or the whole topic's were (topicHidden) */
   hidden: boolean;
+  topicHidden: boolean;
   /** waiting for ReadingRefresher's next run */
   refreshRequested: boolean;
 }
+
+/** The ?source= filter on the admin Quick reads list. */
+export type ReadingSourceFilter = 'all' | ReadingSourceId;
 
 /** Summaries and quizzes users reported, most reported first, answers included. */
 export async function fetchReportedQuizzes(): Promise<ReportedQuiz[]> {
@@ -293,28 +303,50 @@ export async function dismissQuizReports(youtubeId: string, reason: string): Pro
 }
 
 /**
- * Quick reads whose topic matches `search`, including hidden ones and topics with no article (at
- * most 50). `status` keeps only shown, hidden, refresh-asked or article-less ones.
+ * Quick reads whose topic matches `search`, one row per topic and source, including hidden ones
+ * and topics with nothing found (at most 50). `status` keeps only shown, hidden, refresh-asked or
+ * empty ones; `source` keeps one source's.
  */
-export async function searchReadings(search: string, status: ReadingStatusFilter = 'all'): Promise<AdminReading[]> {
-  const path = withParams('/api/admin/readings', { q: search, status: status === 'all' ? undefined : status });
+export async function searchReadings(
+  search: string,
+  status: ReadingStatusFilter = 'all',
+  source: ReadingSourceFilter = 'all',
+): Promise<AdminReading[]> {
+  const path = withParams('/api/admin/readings', {
+    q: search,
+    status: status === 'all' ? undefined : status,
+    source: source === 'all' ? undefined : source,
+  });
   const { readings } = await request<{ readings: AdminReading[] }>(path);
   // Same check as the feed's Quick reads: a bad link is dropped, so it can't become a javascript:
   // or off-site link on the admin page.
-  return readings.map((reading) => (reading.url === null || isArticleUrl(reading.url) ? reading : { ...reading, url: null }));
+  return readings.map((reading) =>
+    reading.url === null || isArticleUrl(reading.url, reading.source) ? reading : { ...reading, url: null },
+  );
 }
 
-/** Has the reading looked up again on the refresher's next run (within about 10 minutes). */
-export async function refreshReading(topicId: number): Promise<void> {
-  await request<void>(`/api/admin/readings/${topicId}/refresh`, { method: 'POST' });
+// ?source=wikibooks for one source's reading; without it the action covers the whole topic.
+function readingPath(topicId: number, action: 'refresh' | 'hidden', source?: ReadingSourceId) {
+  return withParams(`/api/admin/readings/${topicId}/${action}`, { source });
 }
 
-/** Stops showing a topic's Quick read, even after refreshes. The reason goes in the admin log. */
-export async function hideReading(topicId: number, reason: string): Promise<void> {
-  await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'PUT', body: JSON.stringify({ reason }) });
+/**
+ * Has the reading from `source` (every source's, without one) looked up again on the refresher's
+ * next run (within about 10 minutes).
+ */
+export async function refreshReading(topicId: number, source?: ReadingSourceId): Promise<void> {
+  await request<void>(readingPath(topicId, 'refresh', source), { method: 'POST' });
 }
 
-/** Shows a hidden Quick read again. */
-export async function unhideReading(topicId: number): Promise<void> {
-  await request<void>(`/api/admin/readings/${topicId}/hidden`, { method: 'DELETE' });
+/**
+ * Stops showing the topic's Quick read from `source` (every source's, without one), even after
+ * refreshes. The reason goes in the admin log.
+ */
+export async function hideReading(topicId: number, reason: string, source?: ReadingSourceId): Promise<void> {
+  await request<void>(readingPath(topicId, 'hidden', source), { method: 'PUT', body: JSON.stringify({ reason }) });
+}
+
+/** Shows a hidden Quick read again: the one from `source`, or without one, the whole topic's. */
+export async function unhideReading(topicId: number, source?: ReadingSourceId): Promise<void> {
+  await request<void>(readingPath(topicId, 'hidden', source), { method: 'DELETE' });
 }

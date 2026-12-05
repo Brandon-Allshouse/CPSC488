@@ -1,5 +1,5 @@
 // Words the admin page shows for the backend's action and event names, and its date format.
-import type { AdminAction, AiTopic, ReadingStatusFilter, ReportedQuiz, UserStatusFilter } from '../../api/admin';
+import type { AdminAction, AiTopic, ReadingSourceFilter, ReadingStatusFilter, ReportedQuiz, UserStatusFilter } from '../../api/admin';
 
 export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   ban_user: 'Banned user',
@@ -13,6 +13,7 @@ export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   refresh_reading: 'Refreshed Quick read',
   hide_reading: 'Hid Quick read',
   unhide_reading: 'Unhid Quick read',
+  rewrite_flashcards: 'Rewrote flashcards',
 };
 
 // Who can see a typed topic (the AI-added topics table's "Seen by" column).
@@ -58,6 +59,7 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   admin_refresh_reading: 'Refresh Quick read',
   admin_hide_reading: 'Hide Quick read',
   admin_unhide_reading: 'Unhide Quick read',
+  admin_rewrite_flashcards: 'Rewrite flashcards',
   login_password: 'Password OK, code next',
   account_delete: 'Delete account',
   account_deleted: 'Account deleted',
@@ -93,7 +95,15 @@ export const READING_STATUS_FILTERS: [ReadingStatusFilter, string][] = [
   ['shown', 'Shown'],
   ['hidden', 'Hidden'],
   ['refresh', 'Refresh asked'],
-  ['missing', 'No article yet'],
+  ['missing', 'Nothing found yet'],
+];
+
+export const READING_SOURCE_FILTERS: [ReadingSourceFilter, string][] = [
+  ['all', 'All sources'],
+  ['wikipedia', 'Wikipedia'],
+  ['wikibooks', 'Wikibooks'],
+  ['wikiversity', 'Wikiversity'],
+  ['arxiv', 'arXiv'],
 ];
 
 /** review = waiting or held, the ones an admin may need to act on. */

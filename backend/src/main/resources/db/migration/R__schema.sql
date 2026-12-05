@@ -536,7 +536,8 @@ CREATE TABLE IF NOT EXISTS study_notes (
 CREATE TABLE IF NOT EXISTS video_study (
     youtube_id TEXT        PRIMARY KEY REFERENCES videos (youtube_id) ON DELETE CASCADE,
     summary    TEXT        NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 1000),
-    -- [{ question, options: [4 strings], answerIndex, explanation }], 1 to 3 of them
+    -- [{ question, options: [4 strings], answerIndex, explanation }]; up to 5 of them since the
+    -- CHECK was replaced under "Changes to existing tables" (video_study_questions_check)
     questions  JSONB       NOT NULL CHECK (jsonb_typeof(questions) = 'array'
                                            AND jsonb_array_length(questions) BETWEEN 1 AND 3),
     -- which Ollama model wrote it, so old ones can be found if we switch models
@@ -559,7 +560,8 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
     user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id     TEXT        REFERENCES video_study (youtube_id) ON DELETE SET NULL
                                CHECK (youtube_id ~ '^[A-Za-z0-9_-]{11}$'),
-    -- a quiz has at most 3 questions (StudyParser.MAX_QUESTIONS) of 4 options each
+    -- a quiz has at most 5 questions (StudyMaterial.MAX_QUESTIONS) of 4 options each; this CHECK is
+    -- replaced with 0-4 under "Changes to existing tables" (quiz_attempts_question_index_check)
     question_index SMALLINT    NOT NULL CHECK (question_index BETWEEN 0 AND 2),
     choice         SMALLINT    NOT NULL CHECK (choice BETWEEN 0 AND 3),
     correct        BOOLEAN     NOT NULL,
@@ -657,7 +659,8 @@ CREATE TABLE IF NOT EXISTS learning_progress (
 CREATE TABLE IF NOT EXISTS missed_question_clears (
     user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     youtube_id     TEXT        NOT NULL REFERENCES video_study (youtube_id) ON DELETE CASCADE,
-    -- same range as quiz_attempts.question_index: at most 3 questions a quiz
+    -- same range as quiz_attempts.question_index, also replaced with 0-4 under "Changes to existing
+    -- tables" (missed_question_clears_question_index_check)
     question_index SMALLINT    NOT NULL CHECK (question_index BETWEEN 0 AND 2),
     cleared_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, youtube_id, question_index)
@@ -700,6 +703,8 @@ CREATE INDEX IF NOT EXISTS quiz_reports_youtube_id_idx ON quiz_reports (youtube_
 -- row per topic that has been looked up. page_id NULL means no article clearly fits, so the topic
 -- isn't looked up again until the row is old enough to retry. The text is CC BY-SA, so the card
 -- always credits Wikipedia and links the article (built from page_id; no URL is stored).
+-- Readings now also come from Wikibooks, Wikiversity and arXiv, one row per topic and source,
+-- each with its own id: see topic_readings in "Changes to existing tables".
 CREATE TABLE IF NOT EXISTS topic_readings (
     topic_id   INT         PRIMARY KEY REFERENCES topics (id) ON DELETE CASCADE,
     page_id    BIGINT      CHECK (page_id > 0),
@@ -786,6 +791,30 @@ ALTER TABLE videos ADD COLUMN IF NOT EXISTS duration_seconds INTEGER
 ALTER TABLE video_study ADD COLUMN IF NOT EXISTS source TEXT
     CONSTRAINT video_study_source_valid CHECK (source IN ('transcript', 'description'));
 
+-- Quizzes went from 2 questions to 5 (StudyMaterial.MAX_QUESTIONS). Answers point at a question by
+-- its place in the quiz (question_index), so older quizzes are topped up by adding questions after
+-- their own, never by replacing them (StudyParser.toppedUp): an answer already given still means
+-- the same question. These replace the CHECKs written inline above, which only allowed 3.
+ALTER TABLE video_study DROP CONSTRAINT IF EXISTS video_study_questions_check;
+ALTER TABLE video_study ADD CONSTRAINT video_study_questions_check CHECK (
+    jsonb_typeof(questions) = 'array' AND jsonb_array_length(questions) BETWEEN 1 AND 5);
+ALTER TABLE quiz_attempts DROP CONSTRAINT IF EXISTS quiz_attempts_question_index_check;
+ALTER TABLE quiz_attempts ADD CONSTRAINT quiz_attempts_question_index_check CHECK (question_index BETWEEN 0 AND 4);
+ALTER TABLE missed_question_clears DROP CONSTRAINT IF EXISTS missed_question_clears_question_index_check;
+ALTER TABLE missed_question_clears ADD CONSTRAINT missed_question_clears_question_index_check
+    CHECK (question_index BETWEEN 0 AND 4);
+
+-- Which prompt wrote the quiz (StudyPrompt.QUIZ_VERSION). NULL is the first one, which asked for 2
+-- questions: such a quiz with fewer than 5 is topped up in the background the next time it's opened
+-- (StudyGenerator), and then gets the current version so it isn't topped up again.
+ALTER TABLE video_study ADD COLUMN IF NOT EXISTS quiz_version SMALLINT
+    CONSTRAINT video_study_quiz_version_range CHECK (quiz_version BETWEEN 2 AND 100);
+
+-- When an older quiz was topped up. A top-up costs as much model time as a new quiz, so the daily
+-- limit counts these as well as created_at (StudyRepository.writtenInLastDay).
+ALTER TABLE video_study ADD COLUMN IF NOT EXISTS topped_up_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS video_study_topped_up_at_idx ON video_study (topped_up_at) WHERE topped_up_at IS NOT NULL;
+
 -- Which version of the AI review (TopicReviewer.REVIEW_VERSION) last looked at an AI topic. NULL on
 -- topics reviewed before this column existed, which counts as version 1. Raising the constant
 -- re-reviews older topics at the next start, so a better catalog or prompt reaches them too.
@@ -797,6 +826,55 @@ ALTER TABLE topics ADD COLUMN IF NOT EXISTS review_version INTEGER
 -- neither), so without this the admin page would credit a person's removals to the AI.
 ALTER TABLE admin_actions ADD COLUMN IF NOT EXISTS admin_deleted BOOLEAN NOT NULL DEFAULT false;
 
+-- Quick reads from more than one source (reading/Source.java, which is the allow-list in code;
+-- a new source needs both). Each topic gets one row per source. Every row from before sources
+-- existed is from Wikipedia, which the default fills in. Before the wikipedia_title block below,
+-- which deletes only Wikipedia rows.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'wikipedia';
+ALTER TABLE topic_readings DROP CONSTRAINT IF EXISTS topic_readings_source_valid;
+ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_source_valid
+    CHECK (source IN ('wikipedia', 'wikibooks', 'wikiversity', 'arxiv'));
+-- one reading per topic and source, where it used to be one per topic
+DO $$
+BEGIN
+    IF (SELECT array_length(conkey, 1) FROM pg_constraint
+        WHERE conrelid = 'topic_readings'::regclass AND contype = 'p') = 1 THEN
+        ALTER TABLE topic_readings DROP CONSTRAINT topic_readings_pkey;
+        ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_pkey PRIMARY KEY (topic_id, source);
+    END IF;
+END $$;
+-- A reading's own id, for other tables to point at one reading (topic_id alone no longer does).
+-- Refreshes update the row in place, so the id stays. Existing rows are numbered when it's added.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'topic_readings'::regclass AND conname = 'topic_readings_id_key') THEN
+        ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_id_key UNIQUE (id);
+    END IF;
+END $$;
+-- arXiv papers have ids like 2301.01234 or hep-th/9812234 instead of a numeric page_id
+-- (Source.ARXIV_ID). The link is built from it, so only these characters are allowed.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS item_key TEXT
+    CONSTRAINT topic_readings_item_key_valid CHECK (item_key ~ '^[A-Za-z0-9./-]{1,40}$');
+-- Found (title, text and the id its source links by) or not found (none of them), never half of
+-- each. The wikis link by page_id, arXiv by item_key.
+ALTER TABLE topic_readings DROP CONSTRAINT IF EXISTS topic_readings_found_or_not;
+ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_found_or_not CHECK (
+    (page_id IS NULL AND item_key IS NULL AND title IS NULL AND extract IS NULL)
+    OR (title IS NOT NULL AND extract IS NOT NULL AND CASE WHEN source = 'arxiv'
+        THEN item_key IS NOT NULL AND page_id IS NULL
+        ELSE page_id IS NOT NULL AND item_key IS NULL END));
+-- An admin hid this one reading (one source for one topic). topics.reading_hidden (below) still
+-- hides every source's reading for a topic. Refreshes update the row in place, so this stays.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
+-- Which version of its source's rules picked this row (reading/Source.pickerVersion). NULL on rows
+-- from before this column, which counts as version 1. When a source's picker gets better, its
+-- version goes up and ReadingRefresher looks those topics up again right away instead of keeping
+-- the old pick for 30 days (the first time: Wikibooks and Wikiversity, version 2, 2026-12-05).
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS picker_version SMALLINT
+    CONSTRAINT topic_readings_picker_version_range CHECK (picker_version BETWEEN 1 AND 1000);
+
 -- The Wikipedia article for a seeded topic whose name alone finds the wrong one or none (Quick
 -- reads, reading/ReadingRefresher): "Space" finds the idea of space, not outer space, and
 -- "Programming" is a disambiguation page. NULL means look it up by name. Only set here, never from
@@ -806,7 +884,7 @@ ALTER TABLE topics ADD COLUMN IF NOT EXISTS wikipedia_title TEXT
         CHECK (char_length(wikipedia_title) BETWEEN 1 AND 255 AND wikipedia_title !~ '[[:cntrl:]|]');
 
 -- Setting, changing or (by taking a name out of the list) clearing a title deletes the topic's
--- stored reading, so the next lookup uses the new one.
+-- stored Wikipedia reading, so the next lookup uses the new one.
 -- Checked against Wikipedia on 2026-11-30: each is a real article, not a redirect or disambiguation.
 WITH wanted (name, title) AS (VALUES
     ('Space', 'Outer space'),
@@ -837,20 +915,21 @@ WITH wanted (name, title) AS (VALUES
       AND t.wikipedia_title IS DISTINCT FROM (SELECT w.title FROM wanted w WHERE w.name = t.name)
     RETURNING t.id
 )
-DELETE FROM topic_readings WHERE topic_id IN (SELECT id FROM changed);
+DELETE FROM topic_readings WHERE source = 'wikipedia' AND topic_id IN (SELECT id FROM changed);
 
 -- Kinds of admin action added since admin_actions first shipped: rewriting a reported quiz,
 -- dismissing its reports, refreshing, hiding or unhiding a topic's Quick read, and approving a
--- typed topic the AI review held back.
+-- typed topic the AI review held back, and rewriting a bad flashcard set.
 ALTER TABLE admin_actions DROP CONSTRAINT IF EXISTS admin_actions_action_check;
 ALTER TABLE admin_actions ADD CONSTRAINT admin_actions_action_check CHECK (action IN (
     'ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic',
     'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading',
-    'approve_topic'));
+    'approve_topic', 'rewrite_flashcards'));
 
--- An admin hid this topic's Quick read (SECURITY.md gap 22): it isn't shown until they unhide it.
--- On the topic, not on topic_readings, because that row is replaced by every refresh and deleted
--- when a topic's wikipedia_title changes (above); the flag must outlive both. ReadingRefresher
+-- An admin hid every Quick read of this topic, from all sources (SECURITY.md gap 22): none is
+-- shown until they unhide it. On the topic, not on topic_readings, because a topic's Wikipedia row
+-- is deleted when its wikipedia_title changes (above), and it covers sources not looked up yet.
+-- topic_readings.hidden hides one source's reading instead. ReadingRefresher
 -- still refreshes a hidden topic, so the admin can see whether a fresh copy is fine to unhide.
 ALTER TABLE topics ADD COLUMN IF NOT EXISTS reading_hidden BOOLEAN NOT NULL DEFAULT false;
 
@@ -874,6 +953,71 @@ ALTER TABLE topics ADD COLUMN IF NOT EXISTS listed BOOLEAN
 -- "Show me on the leaderboard" on the Account page (SECURITY.md gap 15). A hidden user isn't on
 -- the board anyone else sees; they still see their own place (LeaderboardRepository).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS show_on_leaderboard BOOLEAN NOT NULL DEFAULT true;
+
+
+-- =================================================================================================
+-- Flashcards
+-- =================================================================================================
+
+-- After "Changes to existing tables", because flashcard_sets points at topic_readings.id, which is
+-- added there.
+
+-- The flashcards the LLM wrote for one video or one Quick read (flashcards/FlashcardGenerator).
+-- Written the first time someone opens them, then shared by everyone, like video_study. Exactly one
+-- of youtube_id and reading_id is set; each is UNIQUE, so a source has at most one set, and the
+-- unique indexes also serve the foreign keys. A reading is one row of topic_readings (one per topic
+-- and source); refreshes update it in place, so its id stays. Banning the video, or deleting the
+-- reading or its topic, deletes the set, and with it everyone's saved copies of its cards. A set
+-- whose reading now holds a different item (another title) is replaced the next time it's asked
+-- for (FlashcardGenerator.request).
+CREATE TABLE IF NOT EXISTS flashcard_sets (
+    id               BIGSERIAL   PRIMARY KEY,
+    youtube_id       TEXT        UNIQUE REFERENCES videos (youtube_id) ON DELETE CASCADE,
+    reading_id       BIGINT      UNIQUE REFERENCES topic_readings (id) ON DELETE CASCADE,
+    -- what the model read (FlashcardRepository.TRANSCRIPT, DESCRIPTION, READING)
+    source           TEXT        NOT NULL CHECK (source IN ('transcript', 'description', 'reading')),
+    -- the video's or reading's title when it was written, so a deck can say where a card came from
+    title            TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300 AND title !~ '[[:cntrl:]]'),
+    -- which Ollama model wrote it, so old ones can be found if we switch models
+    model            TEXT        NOT NULL CHECK (char_length(model) BETWEEN 1 AND 100),
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT flashcard_sets_one_source CHECK ((youtube_id IS NULL) <> (reading_id IS NULL)),
+    CONSTRAINT flashcard_sets_source_kind CHECK ((source = 'reading') = (reading_id IS NOT NULL))
+);
+
+-- for the daily generation limit (rows from the last 24 hours) and the admin list (newest first)
+CREATE INDEX IF NOT EXISTS flashcard_sets_created_at_idx ON flashcard_sets (created_at);
+
+-- One card of a set, in the order the model wrote them. LLM output is untrusted: FlashcardParser
+-- checks every card before saving (FlashcardParser.MAX_FRONT and MAX_BACK), and the frontend shows
+-- it as plain text only. The unique key also serves the set_id foreign key.
+CREATE TABLE IF NOT EXISTS flashcards (
+    id       BIGSERIAL PRIMARY KEY,
+    set_id   BIGINT    NOT NULL REFERENCES flashcard_sets (id) ON DELETE CASCADE,
+    -- FlashcardParser.MAX_CARDS is 10
+    position SMALLINT  NOT NULL CHECK (position BETWEEN 0 AND 9),
+    front    TEXT      NOT NULL CHECK (char_length(front) BETWEEN 1 AND 150 AND front !~ '[[:cntrl:]]'),
+    back     TEXT      NOT NULL CHECK (char_length(back) BETWEEN 1 AND 300 AND back !~ '[[:cntrl:]]'),
+    CONSTRAINT flashcards_one_per_position UNIQUE (set_id, position)
+);
+
+-- "My flashcards": the cards each user added to their own deck, and where each is in the Leitner
+-- boxes (flashcards/Leitner). Private to the user; at most DeckRepository.MAX_CARDS (500) each,
+-- checked under a lock on the user row. Deleting the account or the card's set deletes these.
+CREATE TABLE IF NOT EXISTS user_flashcards (
+    user_id     BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    card_id     BIGINT      NOT NULL REFERENCES flashcards (id) ON DELETE CASCADE,
+    box         SMALLINT    NOT NULL DEFAULT 1 CHECK (box BETWEEN 1 AND 5),
+    due_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reviewed_at TIMESTAMPTZ,
+    added_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, card_id)
+);
+
+-- for the cascade when a set is rewritten or its video banned (the primary key starts with user_id)
+CREATE INDEX IF NOT EXISTS user_flashcards_card_id_idx ON user_flashcards (card_id);
+-- the deck list reads one user's cards soonest due first
+CREATE INDEX IF NOT EXISTS user_flashcards_due_idx ON user_flashcards (user_id, due_at);
 
 
 -- =================================================================================================

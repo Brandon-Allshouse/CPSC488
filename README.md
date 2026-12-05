@@ -25,9 +25,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
   title takes you back to that video in your feed. The feed stops showing videos you disliked and
   shows less from their channels. Guests can vote too; their votes stay in the browser
-- Quick reads: every few videos, a card with the opening of a picked topic's Wikipedia article and
-  a link to read the rest, credited to Wikipedia (looked up slowly in the background through
-  Wikipedia's official API)
+- Quick reads: every few videos, a short read about a picked topic from one of four openly licensed
+  sources, taking turns: the opening of its Wikipedia article, a Wikibooks textbook page, a
+  Wikiversity lesson, or the abstract of an arXiv paper that introduces it (science, math and
+  computing topics). Each card names its source, links its license and the full text. Looked up
+  slowly in the background through each site's official API
 - Save videos with the bookmark button: every account has a "Watch later" playlist, and you can make
   your own playlists. They're all on the "Your videos" page in the Profile menu
 - A Study notebook: save videos to it from the same bookmark button, write a private note on each,
@@ -37,8 +39,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   you pressed play on
 - A new shuffle of your feed every visit, plus "Explore more subjects" suggestions you can add in
   one click
-- A short summary and a 2-question quiz under every video, written from the video's captions (or its
+- A short summary and a 5-question quiz under every video, written from the video's captions (or its
   description when there are none) by a free AI model that runs on your own laptop (no API key, no cost).
+  It shows how many you've answered as you go and your score out of 5 at the end. Quizzes written
+  before the switch from 2 questions get 3 more added in the background the next time they're opened,
+  so answers and points already earned keep pointing at the same questions
   Signed-in users can report one that's wrong with the small "Report" link under it
 - Quiz scoring and a leaderboard: 10 points for each question you get right the first time, a daily
   streak, and a weekly and all-time top 20 with your own rank (signed-in users; guests can still
@@ -47,6 +52,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
   try, grouped by topic. Retry any of them (retries don't change your points); get one right and
   it's cleared from the list
+- Flashcards: under a video's summary and on every Quick read, "Show flashcards" gives 6 to 10
+  cards on its key terms, written once by the same local AI and shared by everyone. Flip them with
+  a click, Space or Enter. Signed-in users add one card or the whole set to My flashcards and study
+  them on Your videos → Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got
+  it" moves a card up a box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends
+  it back to box 1. Guests can read and flip cards but not save them
 - Add any topic: type one to three words ("black holes", "guitar") and press Enter. You get the
   topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards,
   and only you see yours until it has (signed-in users; guests can pick topics we already have)
@@ -54,7 +65,7 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   totals, get completed videos back for review after 7 days, and download the plan as a CSV
   (Your videos → Learning progress)
 - Admin page: ban users, blacklist videos, approve or remove topics users added, rewrite or dismiss reported
-  quizzes, refresh or hide a topic's Quick read, see a log of every admin action, and read the
+  quizzes, refresh or hide a topic's Quick read from any source, have a bad flashcard set written again, see a log of every admin action, and read the
   security log (logins, failed logins, blocked requests). One tab per area, with a "needs
   attention" summary on top and search and filters on every list
 - Account page (Profile menu → Account): see your sign-in details, choose whether you show on the
@@ -72,7 +83,9 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - **Frontend:** React 19 + TypeScript, built with Vite (Node 24), styled with Tailwind CSS 4 and shadcn/ui components, tested with Vitest
 - **Database:** PostgreSQL 18. The schema is one Flyway file, `backend/src/main/resources/db/migration/R__schema.sql`
 - **Local development:** Docker Compose runs all of the above, so the only tools you need are Docker Desktop and Git
-- **External services:** YouTube Data API
+- **External services:** YouTube Data API; for Quick reads, the official APIs of Wikipedia,
+  Wikibooks and Wikiversity (MediaWiki `api.php`) and arXiv (`export.arxiv.org/api/query`). None
+  needs a key
 - **LLM:** [Ollama](https://ollama.com) running the free, open `gemma4:e4b` model (Apache 2.0) in its
   own container, for video summaries and quizzes. It runs on your CPU, so there's no API key and no bill
 
@@ -454,7 +467,7 @@ Then start your next change from step 1.
 Settings are read from `.env` in the repo root, and real environment variables override it.
 Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`, `DB_POOL_SIZE`,
 `PASSWORD_PEPPER`, `MFA_ENCRYPTION_KEY`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`, `SECURITY_LOG_MAX_MB`,
-`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
+`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `READING_SOURCES`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 Inside Docker, `docker-compose.yml` overrides `DB_URL`, `TRUSTED_PROXIES` and `OLLAMA_URL` for you.
 The test runner also reads an optional `TEST_DB_NAME` (see [docs/testing.md](docs/testing.md)).
 
@@ -555,6 +568,12 @@ counts: 10 points if it's right, plus a daily streak. The full rules are in
 
 The Review tab: `/api/me/missed-questions` lists the questions you got wrong the first time, and a
 right retry clears one (retries never score). See [docs/api.md](docs/api.md#missed-questions-api).
+
+### Flashcards API
+
+A video's or Quick read's cards (`/api/videos/{youtubeId}/flashcards`,
+`/api/readings/{readingId}/flashcards`, public) and each user's deck and reviews (`/api/me/flashcards`).
+See [docs/api.md](docs/api.md#flashcards-api).
 
 ### Topic finder API
 
@@ -664,6 +683,11 @@ Docker installs all of these; there's nothing to install by hand. Versions are p
 Ollama 0.40.11 (runs `gemma4:e4b`), Maven 3.9.15 with Eclipse Temurin 25, and yt-dlp 2026.10.26
 (reads video captions, see SECURITY.md gap 20).
 
+**Quick read sources** (no library, called with Java's own HTTP client; all keyless):
+Wikipedia, Wikibooks and Wikiversity through MediaWiki's `api.php` with TextExtracts (text CC BY-SA
+4.0), and arXiv's query API (abstracts CC0 1.0). The Atom reply from arXiv is read with the JDK's
+own XML parser, locked down against XXE.
+
 ## Admin accounts
 
 There's no button or endpoint that makes someone an admin, on purpose: that way a bug or a stolen
@@ -699,9 +723,12 @@ This is a class project, so scope is going to move around as we go. Rough direct
 4. **Done:** the first Duolingo piece: an LLM summary and quiz questions for each video, from a free
    model running locally in Ollama. **Done:** scoring (first answers saved and checked on the
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions
-   (Your videos → Review)
-5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, through its official API.
-   **Maybe next:** more sources with open licenses (OpenStax, MIT OpenCourseWare)
+   (Your videos → Review). **Done:** flashcards from videos and Quick reads, with a personal deck
+   and Leitner-box reviews (Your videos → Flashcards)
+5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, Wikibooks, Wikiversity
+   and arXiv, each through its official keyless API (see "Quick reads" in docs/architecture.md for
+   why these four, and why OpenStax, Project Gutenberg, Open Library and NASA weren't used).
+   **Maybe next:** more open sources if one gets an official text API (OpenStax has none today)
 6. **Done:** add any topic. Users type a topic and get it in about a second; the LLM then
    reviews it in the background (better subject and search, harmful ones removed), so any subject
    can be covered. The list seeded in `R__schema.sql` is now the starting catalog. **Maybe
@@ -720,17 +747,19 @@ Algebra 2. Up/down buttons on the feed page scroll one video at a time.
 
 Signed-in users can like and dislike videos, save them to playlists and a study notebook, track
 their learning progress on notebook videos, and see their watch history. Each video's "Video
-Summary" box has a short summary and a 2-question quiz, written from the video's captions or
+Summary" box has a short summary and a 5-question quiz, written from the video's captions or
 description by a free model running in Ollama the first time someone asks for it. Answers are
 checked on the server; signed-in users earn points and a daily streak and show up on the
 leaderboard (or hide from it), and can report a wrong summary or quiz for an admin to rewrite.
 Signed-in users can also type any topic on the interests page and get it in about a second, new
 ones included; an AI reviews new topics afterwards and admins can remove them. The feed also
-shows Quick reads, the opening of each topic's Wikipedia article. Accounts can turn on two-step
+shows Quick reads from Wikipedia, Wikibooks, Wikiversity and arXiv. Any video or Quick read can
+give a set of AI-written flashcards, which signed-in users save to their own deck and review on a
+Leitner schedule. Accounts can turn on two-step
 verification with an authenticator app, and change their password or username.
 
 Backend tests cover the logic, every repository's SQL against a real Postgres, and the auth, feed,
-quiz, topic, admin and security setup over real HTTP, plus a check that every private route refuses
+quiz, flashcard, topic, admin and security setup over real HTTP, plus a check that every private route refuses
 guests and non-admins. Frontend tests cover every page, component and API
 module, including what the user sees while things load, when lists are empty and when a request
 fails (each failed call shows a readable message instead of breaking the page).

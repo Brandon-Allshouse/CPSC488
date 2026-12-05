@@ -38,35 +38,35 @@ class ReadingRepositoryTest {
         user = TestDatabase.addUser("testuser");
     }
 
-    static WikipediaClient.Article article(long pageId, String title) {
-        return new WikipediaClient.Article(pageId, title, TEXT);
+    static ReadingSource.Found article(long pageId, String title) {
+        return ReadingSource.Found.page(pageId, title, TEXT);
     }
 
     List<Integer> dueIds(int limit) {
-        return readings.due(FOUND, MISSING, limit).stream().map(ReadingRepository.DueTopic::id).toList();
+        return readings.due(Source.WIKIPEDIA, FOUND, MISSING, limit).stream().map(ReadingRepository.DueTopic::id).toList();
     }
 
     @Test
     void everyTopicIsDueAtFirstExceptExplore() {
         long topics = TestDatabase.number("SELECT count(*) FROM topics");
-        List<ReadingRepository.DueTopic> due = readings.due(FOUND, MISSING, 1000);
+        List<ReadingRepository.DueTopic> due = readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000);
         assertEquals(topics - 1, due.size());
         assertTrue(due.stream().noneMatch(topic -> topic.name().equals("Explore")));
     }
 
     @Test
     void subTopicsComeWithTheirSubjectsName() {
-        ReadingRepository.DueTopic algebraTopic = readings.due(FOUND, MISSING, 1000).stream()
+        ReadingRepository.DueTopic algebraTopic = readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000).stream()
                 .filter(topic -> topic.id() == algebra).findFirst().orElseThrow();
         assertEquals("Math", algebraTopic.subjectName());
-        ReadingRepository.DueTopic mathTopic = readings.due(FOUND, MISSING, 1000).stream()
+        ReadingRepository.DueTopic mathTopic = readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000).stream()
                 .filter(topic -> topic.id() == math).findFirst().orElseThrow();
         assertNull(mathTopic.subjectName());
     }
 
     @Test
     void seededTopicsCanHaveTheirArticleSetByHand() {
-        ReadingRepository.DueTopic spaceTopic = readings.due(FOUND, MISSING, 1000).stream()
+        ReadingRepository.DueTopic spaceTopic = readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000).stream()
                 .filter(topic -> topic.id() == space).findFirst().orElseThrow();
         assertEquals("Outer space", spaceTopic.wikipediaTitle());
         // "|" would split the API's titles list, and control characters aren't allowed
@@ -82,8 +82,8 @@ class ReadingRepositoryTest {
 
     @Test
     void lookedUpTopicsArentDueUntilTheyreOld() {
-        readings.save(math, article(1, "Mathematics"));
-        readings.save(space, null);
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        readings.save(space, Source.WIKIPEDIA, null);
         List<Integer> due = dueIds(1000);
         assertFalse(due.contains(math));
         assertFalse(due.contains(space));
@@ -100,7 +100,7 @@ class ReadingRepositoryTest {
 
     @Test
     void neverLookedUpComesBeforeOld() {
-        readings.save(math, article(1, "Mathematics"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
         TestDatabase.exec("UPDATE topic_readings SET fetched_at = now() - interval '200 days'");
         List<Integer> due = dueIds(1000);
         assertEquals(math, due.getLast());
@@ -120,24 +120,24 @@ class ReadingRepositoryTest {
     void typedTopicsInExploreAreSearchedWithoutIt() {
         int explore = TestDatabase.topicId("Explore");
         TestDatabase.exec("INSERT INTO topics (parent_id, name, search_query, source, reviewed_at) VALUES (?, 'Cooking', 'cooking', 'ai', now())", explore);
-        ReadingRepository.DueTopic cooking = readings.due(FOUND, MISSING, 1000).stream()
+        ReadingRepository.DueTopic cooking = readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000).stream()
                 .filter(topic -> topic.name().equals("Cooking")).findFirst().orElseThrow();
         assertNull(cooking.subjectName());
     }
 
     @Test
     void savingAgainReplacesTheRow() {
-        readings.save(math, null);
-        readings.save(math, article(5, "Mathematics"));
+        readings.save(math, Source.WIKIPEDIA, null);
+        readings.save(math, Source.WIKIPEDIA, article(5, "Mathematics"));
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE topic_id = ?", math));
         assertEquals("Mathematics", TestDatabase.text("SELECT title FROM topic_readings WHERE topic_id = ?", math));
-        readings.save(math, null);
+        readings.save(math, Source.WIKIPEDIA, null);
         assertNull(TestDatabase.text("SELECT title FROM topic_readings WHERE topic_id = ?", math));
     }
 
     @Test
     void aTopicDeletedMeanwhileIsSkipped() {
-        readings.save(999_999, article(1, "Gone"));
+        readings.save(999_999, Source.WIKIPEDIA, article(1, "Gone"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings"));
     }
 
@@ -145,17 +145,17 @@ class ReadingRepositoryTest {
     void deletingATopicDeletesItsReading() {
         long comets = TestDatabase.number(
                 "INSERT INTO topics (parent_id, name, search_query, source, reviewed_at) VALUES (?, 'Comets', 'comets', 'ai', now()) RETURNING id", space);
-        readings.save((int) comets, article(3, "Comet"));
+        readings.save((int) comets, Source.WIKIPEDIA, article(3, "Comet"));
         TestDatabase.exec("DELETE FROM topics WHERE id = ?", comets);
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings"));
     }
 
     @Test
     void readingsIncludeSubTopicsAndLeaveOutMisses() {
-        readings.save(math, article(1, "Mathematics"));
-        readings.save(algebra, article(2, "Algebra"));
-        readings.save(TestDatabase.topicId("Calculus"), null);
-        readings.save(space, article(3, "Outer space"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        readings.save(algebra, Source.WIKIPEDIA, article(2, "Algebra"));
+        readings.save(TestDatabase.topicId("Calculus"), Source.WIKIPEDIA, null);
+        readings.save(space, Source.WIKIPEDIA, article(3, "Outer space"));
         List<ReadingRepository.Reading> found = readings.forTopics(Set.of(math), 1, 30);
         assertEquals(Set.of("Mathematics", "Algebra"), Set.copyOf(found.stream().map(ReadingRepository.Reading::title).toList()));
         ReadingRepository.Reading algebraReading = found.stream().filter(r -> r.topicId() == algebra).findFirst().orElseThrow();
@@ -166,8 +166,8 @@ class ReadingRepositoryTest {
 
     @Test
     void theSameArticleShowsOnce() {
-        readings.save(math, article(7, "Algebra"));
-        readings.save(algebra, article(7, "Algebra"));
+        readings.save(math, Source.WIKIPEDIA, article(7, "Algebra"));
+        readings.save(algebra, Source.WIKIPEDIA, article(7, "Algebra"));
         assertEquals(1, readings.forTopics(Set.of(math), 1, 30).size());
     }
 
@@ -175,7 +175,7 @@ class ReadingRepositoryTest {
     void typedTopicsAreHiddenUntilReviewed() {
         long comets = TestDatabase.number(
                 "INSERT INTO topics (parent_id, name, search_query, source) VALUES (?, 'Comets', 'comets', 'ai') RETURNING id", space);
-        readings.save((int) comets, article(3, "Comet"));
+        readings.save((int) comets, Source.WIKIPEDIA, article(3, "Comet"));
         assertTrue(readings.forTopics(Set.of(space), 1, 30).isEmpty());
         TestDatabase.exec("UPDATE topics SET reviewed_at = now() WHERE id = ?", comets);
         assertEquals(1, readings.forTopics(Set.of(space), 1, 30).size());
@@ -186,9 +186,9 @@ class ReadingRepositoryTest {
         long comets = TestDatabase.number("INSERT INTO topics (parent_id, name, search_query, source, reviewed_at, "
                 + "held_for_admin) VALUES (?, 'Comets', 'comets', 'ai', now(), true) RETURNING id", space);
         // never looked up while it's held...
-        assertTrue(readings.due(FOUND, MISSING, 1000).stream().noneMatch(t -> t.id() == comets));
+        assertTrue(readings.due(Source.WIKIPEDIA, FOUND, MISSING, 1000).stream().noneMatch(t -> t.id() == comets));
         // ...and a reading it already had isn't shown
-        readings.save((int) comets, article(3, "Comet"));
+        readings.save((int) comets, Source.WIKIPEDIA, article(3, "Comet"));
         assertTrue(readings.forTopics(Set.of(space), 1, 30).isEmpty());
         TestDatabase.exec("UPDATE topics SET held_for_admin = false WHERE id = ?", comets);
         assertEquals(1, readings.forTopics(Set.of(space), 1, 30).size());
@@ -199,7 +199,7 @@ class ReadingRepositoryTest {
         List<Integer> subs = IntStream.range(0, 10).mapToObj(i -> (int) TestDatabase.number(
                 "SELECT id FROM topics WHERE parent_id = ? ORDER BY id OFFSET ? LIMIT 1", math, i)).toList();
         for (int i = 0; i < subs.size(); i++) {
-            readings.save(subs.get(i), article(100 + i, "Article " + i));
+            readings.save(subs.get(i), Source.WIKIPEDIA, article(100 + i, "Article " + i));
         }
         List<Integer> first = readings.forTopics(Set.of(math), 1, 30).stream().map(ReadingRepository.Reading::topicId).toList();
         assertEquals(first, readings.forTopics(Set.of(math), 1, 30).stream().map(ReadingRepository.Reading::topicId).toList());
@@ -230,22 +230,22 @@ class ReadingRepositoryTest {
 
     @Test
     void anAdminsRefreshRequestComesFirstAndSavingClearsIt() {
-        readings.save(math, article(1, "Mathematics"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
         // fresh, so not due
         assertFalse(dueIds(1000).contains(math));
         TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?", math);
         // ahead even of topics never looked up
         assertEquals(List.of(math), dueIds(1));
 
-        readings.save(math, article(1, "Mathematics"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested"));
         assertFalse(dueIds(1000).contains(math));
     }
 
     @Test
     void aHiddenReadingIsLeftOutAndStaysHiddenAfterARefresh() {
-        readings.save(math, article(1, "Mathematics"));
-        readings.save(algebra, article(2, "Algebra"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        readings.save(algebra, Source.WIKIPEDIA, article(2, "Algebra"));
         TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", math);
         assertEquals(List.of(algebra), readings.forTopics(Set.of(math), 1, 30).stream()
                 .map(ReadingRepository.Reading::topicId).toList());
@@ -253,11 +253,148 @@ class ReadingRepositoryTest {
         // the refresher still updates it (so an admin can check the new copy), but it stays hidden
         TestDatabase.exec("UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?", math);
         assertTrue(dueIds(1000).contains(math));
-        readings.save(math, article(1, "Mathematics"));
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
         assertEquals(List.of(algebra), readings.forTopics(Set.of(math), 1, 30).stream()
                 .map(ReadingRepository.Reading::topicId).toList());
 
         TestDatabase.exec("UPDATE topics SET reading_hidden = false WHERE id = ?", math);
         assertEquals(2, readings.forTopics(Set.of(math), 1, 30).size());
+    }
+
+    @Test
+    void eachSourceHasItsOwnRowAndItsOwnTurn() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        // a source's lookup doesn't make the topic look done for the others
+        assertFalse(dueIds(1000).contains(math));
+        assertTrue(readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == math));
+        readings.save(math, Source.WIKIBOOKS, article(1, "Calculus: Introduction"));
+        readings.save(math, Source.ARXIV, ReadingSource.Found.paper("1312.3824", "An introduction to spinors", TEXT));
+        assertEquals(3, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE topic_id = ?", math));
+        assertFalse(readings.due(Source.ARXIV, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == math));
+    }
+
+    @Test
+    void readingsSayWhereTheyreFromWithTheirLicenseAndLink() {
+        readings.save(math, Source.WIKIBOOKS, article(575, "Calculus"));
+        readings.save(algebra, Source.ARXIV, ReadingSource.Found.paper("1312.3824", "An introduction to spinors", TEXT));
+        List<ReadingRepository.Reading> found = readings.forTopics(Set.of(math), 1, 30);
+        ReadingRepository.Reading book = found.stream().filter(r -> r.source().equals("wikibooks")).findFirst().orElseThrow();
+        assertEquals("Wikibooks", book.sourceName());
+        assertEquals("https://en.wikibooks.org/?curid=575", book.url());
+        assertEquals("CC BY-SA 4.0", book.license());
+        assertEquals("https://creativecommons.org/licenses/by-sa/4.0/", book.licenseUrl());
+        ReadingRepository.Reading paper = found.stream().filter(r -> r.source().equals("arxiv")).findFirst().orElseThrow();
+        assertEquals("https://arxiv.org/abs/1312.3824", paper.url());
+        assertEquals("CC0 1.0", paper.license());
+        assertTrue(paper.id() > 0);
+        assertTrue(book.id() != paper.id());
+    }
+
+    @Test
+    void theFeedTakesTurnsBetweenSources() {
+        List<Integer> subs = IntStream.range(0, 6).mapToObj(i -> (int) TestDatabase.number(
+                "SELECT id FROM topics WHERE parent_id = ? ORDER BY id OFFSET ? LIMIT 1", math, i)).toList();
+        for (int i = 0; i < subs.size(); i++) {
+            readings.save(subs.get(i), Source.WIKIPEDIA, article(100 + i, "Article " + i));
+        }
+        readings.save(subs.get(0), Source.WIKIBOOKS, article(5, "Book"));
+        readings.save(subs.get(1), Source.ARXIV, ReadingSource.Found.paper("2301.01234", "Lecture notes", TEXT));
+        for (long seed = 0; seed < 5; seed++) {
+            List<String> order = readings.forTopics(Set.of(math), seed, 30).stream().map(ReadingRepository.Reading::source).toList();
+            assertEquals(8, order.size());
+            // the first three are one from each source, not three from Wikipedia
+            assertEquals(Set.of("wikipedia", "wikibooks", "arxiv"), Set.copyOf(order.subList(0, 3)));
+        }
+    }
+
+    @Test
+    void oneSourcesReadingCanBeHiddenOnItsOwn() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        readings.save(math, Source.WIKIBOOKS, article(2, "Mathematics book"));
+        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE topic_id = ? AND source = 'wikibooks'", math);
+        assertEquals(List.of("wikipedia"), readings.forTopics(Set.of(math), 1, 30).stream().map(ReadingRepository.Reading::source).toList());
+        // a refresh updates the row in place: same id, still hidden
+        long id = TestDatabase.number("SELECT id FROM topic_readings WHERE topic_id = ? AND source = 'wikibooks'", math);
+        readings.save(math, Source.WIKIBOOKS, article(3, "Mathematics book"));
+        assertEquals(id, TestDatabase.number("SELECT id FROM topic_readings WHERE topic_id = ? AND source = 'wikibooks'", math));
+        assertEquals(1, readings.forTopics(Set.of(math), 1, 30).size());
+    }
+
+    @Test
+    void byIdOnlyFindsReadingsTheFeedWouldShow() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        long id = TestDatabase.number("SELECT id FROM topic_readings WHERE topic_id = ?", math);
+        assertEquals("Mathematics", readings.byId(id).orElseThrow().title());
+        assertTrue(readings.byId(id + 1000).isEmpty());
+        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE id = ?", id);
+        assertTrue(readings.byId(id).isEmpty());
+        TestDatabase.exec("UPDATE topic_readings SET hidden = false WHERE id = ?", id);
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", math);
+        assertTrue(readings.byId(id).isEmpty());
+        // a miss has no text to show
+        readings.save(space, Source.WIKIPEDIA, null);
+        assertTrue(readings.byId(TestDatabase.number("SELECT id FROM topic_readings WHERE topic_id = ?", space)).isEmpty());
+    }
+
+    @Test
+    void theDatabaseKeepsEachSourcesIdsApart() {
+        // a wiki reading needs a page id, an arXiv one a paper id, never the other way round
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, item_key, title, extract) VALUES (?, 'wikibooks', '1234.5678', 'A', 'B')", math));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, page_id, title, extract) VALUES (?, 'arxiv', 5, 'A', 'B')", math));
+        // only the allow-listed sources, and no odd characters in a paper id (it goes in a link)
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source) VALUES (?, 'example')", math));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, item_key, title, extract) VALUES (?, 'arxiv', 'a b?c=1', 'A', 'B')", math));
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, source, item_key, title, extract) VALUES (?, 'arxiv', 'hep-th/9812234', 'A', 'B')", math);
+        // one row per topic and source
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source) VALUES (?, 'arxiv')", math));
+    }
+
+    @Test
+    void rowsFromAnOlderPickerAreDueAtOnce() {
+        readings.save(math, Source.WIKIBOOKS, article(1, "C programming: Further math"));
+        assertFalse(readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == math));
+        // a row the first picker saved (picker_version 1, or NULL from before the column)
+        TestDatabase.exec("UPDATE topic_readings SET picker_version = NULL WHERE topic_id = ?", math);
+        List<Integer> due = readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().map(ReadingRepository.DueTopic::id).toList();
+        assertTrue(due.contains(math));
+        // and ahead of rows that are only old
+        TestDatabase.exec("UPDATE topic_readings SET picker_version = 1 WHERE topic_id = ?", math);
+        // it may be showing a wrong page, so it comes before topics never looked up
+        assertEquals(math, readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1).getFirst().id());
+        readings.save(space, Source.WIKIBOOKS, null);
+        TestDatabase.exec("UPDATE topic_readings SET fetched_at = now() - interval '40 days' WHERE topic_id = ?", space);
+        due = readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().map(ReadingRepository.DueTopic::id).toList();
+        assertTrue(due.indexOf(math) < due.indexOf(space));
+        // saving with the new picker marks it, so it isn't asked again
+        readings.save(math, Source.WIKIBOOKS, null);
+        assertEquals(LearningWikiClient.PICKER_VERSION, TestDatabase.number(
+                "SELECT picker_version FROM topic_readings WHERE topic_id = ? AND source = 'wikibooks'", math));
+        assertFalse(readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == math));
+        // Wikipedia's picker didn't change, so its old rows wait their 30 days
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        TestDatabase.exec("UPDATE topic_readings SET picker_version = NULL WHERE source = 'wikipedia'");
+        assertFalse(dueIds(1000).contains(math));
+    }
+
+    @Test
+    void dueTopicsCarryTheWikipediaTitlesFoundForThemAndTheirSubject() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        ReadingRepository.DueTopic mathTopic = readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream()
+                .filter(t -> t.id() == math).findFirst().orElseThrow();
+        assertEquals("Mathematics", mathTopic.foundTitle());
+        assertNull(mathTopic.subjectTitle());
+        ReadingRepository.DueTopic algebraTopic = readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream()
+                .filter(t -> t.id() == algebra).findFirst().orElseThrow();
+        assertNull(algebraTopic.foundTitle());
+        assertEquals("Mathematics", algebraTopic.subjectTitle());
+        // a subject's title set by hand wins
+        ReadingRepository.DueTopic comets = readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream()
+                .filter(t -> "Solar System".equals(t.name())).findFirst().orElseThrow();
+        assertEquals("Outer space", comets.subjectTitle());
     }
 }

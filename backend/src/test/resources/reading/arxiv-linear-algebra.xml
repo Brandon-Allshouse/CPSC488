@@ -1,0 +1,94 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/S5LN9F78NvxDVhscrbgIBL+2aZw</id>
+  <title>arXiv Query: search_query=ti:"linear algebra" AND (ti:introduction OR ti:tutorial OR ti:primer OR ti:"lecture notes")&amp;id_list=&amp;start=0&amp;max_results=5</title>
+  <updated>2026-12-05T02:58:54Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=ti:%22linear+algebra%22+AND+(ti:introduction+OR+(ti:tutorial+OR+(ti:primer+OR+ti:%22lecture+notes%22)))&amp;start=0&amp;max_results=5&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>5</opensearch:itemsPerPage>
+  <opensearch:totalResults>5</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/1602.03006v1</id>
+    <title>Elements of Linear Algebra. Lecture Notes</title>
+    <updated>2016-01-06T09:33:37Z</updated>
+    <link href="https://arxiv.org/abs/1602.03006v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1602.03006v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>These pedagogical lecture notes address to the students in theoretical physics for helping them to understand the mechanisms of the linear operators defined on finite-dimensional vector spaces equipped with definite or indefinite inner products. The importance of the Dirac conjugation is pointed out presenting its general theory and a version of the Riesz theorem for the indefinite inner product spaces, based on the Dirac-Riesz map that combines the action of the Riesz map with that of the metric operator. The matrix representations of the linear operators on vector spaces with definite or indefinite inner products is also presented.</summary>
+    <category term="math.HO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="physics.ed-ph" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2016-01-06T09:33:37Z</published>
+    <arxiv:comment>44 pages, no figures</arxiv:comment>
+    <arxiv:primary_category term="math.HO"/>
+    <author>
+      <name>Ion I. Cotaescu</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1608.04481v1</id>
+    <title>Lecture Notes on Randomized Linear Algebra</title>
+    <updated>2016-08-16T04:55:26Z</updated>
+    <link href="https://arxiv.org/abs/1608.04481v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1608.04481v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>These are lecture notes that are based on the lectures from a class I taught on the topic of Randomized Linear Algebra (RLA) at UC Berkeley during the Fall 2013 semester.</summary>
+    <category term="cs.DS" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="stat.ML" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2016-08-16T04:55:26Z</published>
+    <arxiv:comment>188 pages</arxiv:comment>
+    <arxiv:primary_category term="cs.DS"/>
+    <author>
+      <name>Michael W. Mahoney</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/0609022v4</id>
+    <title>Introduction to Non-Linear Algebra</title>
+    <updated>2008-03-20T18:51:04Z</updated>
+    <link href="https://arxiv.org/abs/hep-th/0609022v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/hep-th/0609022v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  Concise introduction to a relatively new subject of non-linear algebra: literal extension of text-book linear algebra to the case of non-linear equations and maps. This powerful science is based on the notions of discriminant (hyperdeterminant) and resultant, which today can be effectively studied both analytically and by modern computer facilities. The paper is mostly focused on resultants of non-linear maps. First steps are described in direction of Mandelbrot-set theory, which is direct extension of the eigenvalue problem from linear algebra, and is related by renormalization group ideas to the theory of phase transitions and dualities.</summary>
+    <category term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2006-09-03T22:19:01Z</published>
+    <arxiv:comment>135 pages, 40 figures</arxiv:comment>
+    <arxiv:primary_category term="hep-th"/>
+    <author>
+      <name>V. Dolotin</name>
+    </author>
+    <author>
+      <name>A. Morozov</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1407.2650v3</id>
+    <title>Logic and linear algebra: an introduction</title>
+    <updated>2017-01-04T02:28:37Z</updated>
+    <link href="https://arxiv.org/abs/1407.2650v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1407.2650v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We give an introduction to logic tailored for algebraists, explaining how proofs in linear logic can be viewed as algorithms for constructing morphisms in symmetric closed monoidal categories with additional structure. This is made explicit by showing how to represent proofs in linear logic as linear maps between vector spaces. The interesting part of this vector space semantics is based on the cofree cocommutative coalgebra of Sweedler.</summary>
+    <category term="math.LO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LO" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="math.CT" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2014-07-09T22:33:31Z</published>
+    <arxiv:comment>v2: the article has been substantially rewritten to improve the exposition, some false statements about cut-elimination were corrected, a new section about second-order linear logic was added, and the material on geometry of interaction has been removed (to be published elsewhere), v3: fixed typos, added references</arxiv:comment>
+    <arxiv:primary_category term="math.LO"/>
+    <author>
+      <name>Daniel Murfet</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.14771v2</id>
+    <title>From MWM to iSLIP: A Linear-Algebraic Tutorial on Input-Queued Switch Scheduling</title>
+    <updated>2026-06-29T15:34:49Z</updated>
+    <link href="https://arxiv.org/abs/2606.14771v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.14771v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper uses three objects -- the queue matrix Q, the matching matrix P, and the Lyapunov energy function V = ||Q||^2 -- as a shared mathematical language to explain, within a single framework, the scheduling objective of maximum weight matching (MWM), queue stability under admissible traffic (per-port loads strictly below 1), and the mechanics of iSLIP's Grant-Accept row-column decoupling together with the long-run average service matrix P-bar. The setting throughout is an N-by-N SoC crossbar, where each clock cycle permits at most one cell transfer per input-output port pair. For the experimental comparison, we built a C++ discrete-event simulator and used exact MWM (solved by the Hungarian algorithm) as the performance reference. All three approximate algorithms are given a fixed iteration budget: r = 3 rounds per cycle for iSLIP and for spectral scheduling, and r_sink = 10 Sinkhorn normalization rounds for entropy-regularized optimal transport (OT). Throughput and average cell delay are measured across four traffic patterns. Spectral scheduling and entropy-regularized OT track MWM closely in both throughput and delay across most tested conditions. iSLIP, by contrast, hits a throughput ceiling of roughly 80% under non-uniform admissible traffic at high load (unbalanced pattern w = 0.5, rho_load &gt;= 0.9), with bottleneck queues growing without bound and delays reaching two orders of magnitude above MWM. Under uniform traffic this breakdown does not occur: at rho_load = 0.99 iSLIP delay is about 3.7x that of MWM. The performance gains of spectral scheduling and OT come at an additional per-cycle compute cost on the order of O(r*N^2) multiply-accumulate or exponential operations; whether this overhead is feasible in real hardware -- in terms of die area, power, and timing closure -- remains to be evaluated.</summary>
+    <category term="cs.NI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-09T06:43:01Z</published>
+    <arxiv:primary_category term="cs.NI"/>
+    <author>
+      <name>Xiaotong Yuan</name>
+    </author>
+    <author>
+      <name>An Guo</name>
+    </author>
+  </entry>
+</feed>

@@ -76,4 +76,30 @@ class ReadingTextTest {
         String title = ReadingText.title("t".repeat(ReadingText.MAX_TITLE - 1) + "😀");
         assertEquals(ReadingText.MAX_TITLE - 1, title.length());
     }
+
+    @Test
+    void proseKeepsSentencesAndDropsContentsListsAndNotesForEditors() {
+        String opening = "This wikibook aims to be a high quality calculus textbook. Standard topics such as limits are covered. "
+                + "Please contribute wherever you feel the need.\n\nIntroduction\nContributing\n"
+                + "2.1  An Introduction to Limits\nA limit describes what a function approaches near a point.";
+        assertEquals("Standard topics such as limits are covered.\nA limit describes what a function approaches near a point.",
+                ReadingText.prose(opening));
+        assertEquals("", ReadingText.prose(null));
+        // hidden characters go here too
+        assertEquals("Cells are the basic unit of life.", ReadingText.prose("Cells are the\u200B basic unit of life."));
+    }
+
+    @Test
+    void pageTitlesReadLikeBookAndChapter() {
+        assertEquals("Python Programming: Loops", ReadingText.pageTitle("Python Programming/Loops"));
+        assertEquals("Causes of Wars: World War I and Total War",
+                ReadingText.pageTitle("IB/Group 3/History/Route 2/Causes of Wars/World War I and Total War"));
+        assertEquals("Calculus", ReadingText.pageTitle("Calculus"));
+    }
+
+    @Test
+    void anAbstractsWrappedLinesBecomeOneParagraph() {
+        assertEquals("We introduce spinors at a level for undergraduates.",
+                ReadingText.oneParagraph("  We introduce spinors\n  at a level for\r\n undergraduates.\n"));
+    }
 }

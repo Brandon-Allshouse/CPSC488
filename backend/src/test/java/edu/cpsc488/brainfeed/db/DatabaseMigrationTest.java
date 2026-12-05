@@ -95,4 +95,26 @@ class DatabaseMigrationTest {
         // the file didn't change, so Flyway doesn't run it again
         assertEquals(historyRows, count("SELECT count(*) FROM {s}.flyway_schema_history"));
     }
+
+    @Test
+    void anOldQuickReadsTableGetsSourcesAndKeepsItsReadings() {
+        // topic_readings as it was before Wikibooks, Wikiversity and arXiv: one row per topic
+        TestDatabase.exec("DROP TABLE " + SCHEMA + ".topic_readings CASCADE");
+        TestDatabase.exec("CREATE TABLE " + SCHEMA + ".topic_readings (topic_id INT PRIMARY KEY REFERENCES " + SCHEMA
+                + ".topics (id) ON DELETE CASCADE, page_id BIGINT CHECK (page_id > 0), title TEXT, extract TEXT,"
+                + " fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(), refresh_requested BOOLEAN NOT NULL DEFAULT false,"
+                + " CONSTRAINT topic_readings_found_or_not CHECK ((page_id IS NULL AND title IS NULL AND extract IS NULL)"
+                + " OR (page_id IS NOT NULL AND title IS NOT NULL AND extract IS NOT NULL)))");
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".topic_readings (topic_id, page_id, title, extract) VALUES (2, 18831, 'Mathematics', 'Math text.')");
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".topic_readings (topic_id) VALUES (3)");
+
+        Database.migrate(oldDatabase);
+
+        // the rows are Wikipedia's, numbered, and the key is now topic and source
+        assertEquals(2, count("SELECT count(*) FROM {s}.topic_readings WHERE source = 'wikipedia' AND id IS NOT NULL AND NOT hidden"));
+        assertEquals(1, count("SELECT count(*) FROM {s}.topic_readings WHERE topic_id = 2 AND page_id = 18831"));
+        assertEquals(2, count("SELECT array_length(conkey, 1) FROM pg_constraint WHERE conrelid = '{s}.topic_readings'::regclass AND contype = 'p'"));
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".topic_readings (topic_id, source, item_key, title, extract) VALUES (2, 'arxiv', '1312.3824', 'Spinors', 'Text.')");
+        assertEquals(3, count("SELECT count(DISTINCT id) FROM {s}.topic_readings"));
+    }
 }

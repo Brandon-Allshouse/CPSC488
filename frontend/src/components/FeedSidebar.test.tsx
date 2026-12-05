@@ -101,6 +101,15 @@ describe('FeedSidebar', () => {
     expect(screen.queryByRole('region', { name: 'Your progress' })).toBeNull();
   });
 
+  it('links to My flashcards for signed-in users only', () => {
+    const onShowFlashcards = vi.fn();
+    const { rerender } = render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowFlashcards={onShowFlashcards} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Flashcards' }));
+    expect(onShowFlashcards).toHaveBeenCalledTimes(1);
+    rerender(<FeedSidebar user={null} topicNames={[]} {...handlers} onShowFlashcards={onShowFlashcards} />);
+    expect(screen.queryByRole('button', { name: 'Flashcards' })).toBeNull();
+  });
+
   it('links straight to the Study notebook', () => {
     const onShowNotebook = vi.fn();
     render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowNotebook={onShowNotebook} />);

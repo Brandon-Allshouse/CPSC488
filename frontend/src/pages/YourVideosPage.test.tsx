@@ -8,6 +8,7 @@ import { fetchSavedVideos } from '../api/savedVideos';
 import { fetchStudyNotes } from '../api/studyNotes';
 import { fetchLearningProgress } from '../api/learningProgress';
 import { fetchMissedQuestions } from '../api/missedQuestions';
+import { fetchDeck } from '../api/flashcards';
 import YourVideosPage from './YourVideosPage';
 
 vi.mock('../api/feed', () => ({ fetchMyVideoFeedback: vi.fn() }));
@@ -15,6 +16,7 @@ vi.mock('../api/savedVideos', () => ({ fetchSavedVideos: vi.fn() }));
 vi.mock('../api/studyNotes', () => ({ fetchStudyNotes: vi.fn(), saveStudyNote: vi.fn() }));
 vi.mock('../api/learningProgress', () => ({ fetchLearningProgress: vi.fn(), setLearningStatus: vi.fn(), markLearningReviewed: vi.fn(), downloadLearningProgress: vi.fn() }));
 vi.mock('../api/missedQuestions', () => ({ fetchMissedQuestions: vi.fn(), retryMissedQuestion: vi.fn() }));
+vi.mock('../api/flashcards', () => ({ fetchDeck: vi.fn(), reviewCard: vi.fn(), removeFromDeck: vi.fn() }));
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.mocked(fetchStudyNotes).mockReset().mockResolvedValue([]);
   vi.mocked(fetchLearningProgress).mockReset().mockResolvedValue({ items: [], summary: { total: 0, planned: 0, inProgress: 0, completed: 0, dueForReview: 0, completionPercent: 0 }, reviewIntervalDays: 7 });
   vi.mocked(fetchMissedQuestions).mockReset().mockResolvedValue({ total: 0, topics: [] });
+  vi.mocked(fetchDeck).mockReset().mockResolvedValue({ total: 0, due: 0, max: 500, boxes: [0, 0, 0, 0, 0], nextDueAt: null, cards: [] });
   handlers.onRemoveNotebookVideo.mockReset().mockResolvedValue(undefined);
   handlers.onCreatePlaylist.mockResolvedValue(undefined);
   handlers.onDeletePlaylist.mockResolvedValue(undefined);
@@ -63,7 +66,7 @@ afterEach(() => {
 });
 
 describe('YourVideosPage', () => {
-  it('shows five tabs for a signed-in user and starts on Saved', async () => {
+  it('shows six tabs for a signed-in user and starts on Saved', async () => {
     vi.mocked(fetchMyVideoFeedback).mockResolvedValue({ likedVideos: [], dislikedVideos: [] });
     renderPage();
 
@@ -71,6 +74,7 @@ describe('YourVideosPage', () => {
       'Saved',
       'Learning progress',
       'Review',
+      'Flashcards',
       'Liked',
       'Disliked',
     ]);
@@ -85,6 +89,36 @@ describe('YourVideosPage', () => {
     expect(fetchLearningProgress).toHaveBeenCalledOnce();
     expect(handlers.onRemoveNotebookVideo).not.toHaveBeenCalled();
     expect(handlers.onDeletePlaylist).not.toHaveBeenCalled();
+  });
+
+  it('opens My flashcards on the Flashcards tab', async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Flashcards' }));
+    expect(await screen.findByText(/No flashcards yet/)).toBeTruthy();
+    expect(fetchDeck).toHaveBeenCalledOnce();
+  });
+
+  it('starts on the Flashcards tab when opened from a Flashcards link', async () => {
+    render(<YourVideosPage user={testUser} {...handlers} playlists={testPlaylists} focusFlashcards />);
+    expect(screen.getByRole('tab', { name: 'Flashcards' }).getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByText(/No flashcards yet/)).toBeTruthy();
+  });
+
+  it('switches to Flashcards from the Profile menu without leaving the page', async () => {
+    const onShowFlashcards = vi.fn();
+    render(<YourVideosPage user={testUser} {...handlers} playlists={testPlaylists} onShowFlashcards={onShowFlashcards} />);
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Flashcards' }));
+    expect(screen.getByRole('tab', { name: 'Flashcards' }).getAttribute('aria-selected')).toBe('true');
+    expect(onShowFlashcards).not.toHaveBeenCalled();
+    expect(await screen.findByText(/No flashcards yet/)).toBeTruthy();
+  });
+
+  it('has no Flashcards tab for guests, even from a Flashcards link', () => {
+    render(<YourVideosPage user={null} {...handlers} playlists={null} focusFlashcards />);
+    expect(screen.queryByRole('tab', { name: 'Flashcards' })).toBeNull();
+    expect(screen.getByRole('tab', { name: /^Saved/ }).getAttribute('aria-selected')).toBe('true');
+    expect(fetchDeck).not.toHaveBeenCalled();
   });
 
   it('does not offer private learning progress to guests', () => {
@@ -527,23 +561,23 @@ describe('YourVideosPage', () => {
   it('moves between tabs with the arrow keys, Home and End, and keeps only one tab in the Tab order', () => {
     renderPage();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
 
     tabs[0].focus();
     fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
     expect(document.activeElement).toBe(tabs[1]);
     fireEvent.keyDown(tabs[1], { key: 'End' });
-    expect(document.activeElement).toBe(tabs[4]);
-    fireEvent.keyDown(tabs[4], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabs[5]);
+    fireEvent.keyDown(tabs[5], { key: 'ArrowRight' });
     expect(document.activeElement).toBe(tabs[0]);
     fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
-    expect(document.activeElement).toBe(tabs[4]);
-    fireEvent.keyDown(tabs[4], { key: 'Home' });
+    expect(document.activeElement).toBe(tabs[5]);
+    fireEvent.keyDown(tabs[5], { key: 'Home' });
     expect(document.activeElement).toBe(tabs[0]);
 
     // Moving focus alone doesn't switch tabs; clicking (or Enter) does.
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(tabs[3]);
+    fireEvent.click(tabs[4]);
     expect(screen.getByRole('tab', { name: /^Liked/ }).tabIndex).toBe(0);
     expect(screen.getByRole('tab', { name: /^Saved/ }).tabIndex).toBe(-1);
   });

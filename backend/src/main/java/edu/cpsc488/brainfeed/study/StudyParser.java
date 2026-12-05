@@ -31,6 +31,7 @@ final class StudyParser {
     static final int MAX_EXPLANATION = 500;
     static final int OPTIONS = StudyMaterial.OPTIONS;
     static final int MAX_QUESTIONS = StudyMaterial.MAX_QUESTIONS;
+    static final int MIN_QUESTIONS = StudyMaterial.MIN_QUESTIONS;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // "A) ", "b. ", "3: " at the start of an option
@@ -58,8 +59,10 @@ final class StudyParser {
     }
 
     /**
-     * Turns the model's JSON into study material. Bad questions are dropped. Returns empty when
-     * the JSON is broken, the summary is missing, or no question survived.
+     * Turns the model's JSON into study material. Bad questions are dropped, and so is a question
+     * on the same fact as an earlier one ({@link #sameFact}). Returns empty when the JSON is broken,
+     * the summary is missing, or fewer than {@link #MIN_QUESTIONS} questions survived, so the
+     * generator asks again.
      */
     static Optional<StudyMaterial> parse(String json) {
         JsonNode root;
@@ -76,18 +79,56 @@ final class StudyParser {
             return Optional.empty();
         }
         List<StudyMaterial.Question> questions = new ArrayList<>();
-        Set<String> asked = new HashSet<>();
         for (JsonNode item : root.path("questions")) {
             Optional<StudyMaterial.Question> question = question(item);
-            // the same question twice would score twice for one fact
-            if (question.isPresent() && asked.add(optionKey(question.get().question()))) {
+            // the same fact twice would score twice for one thing learned
+            if (question.isPresent() && questions.stream().noneMatch(q -> sameFact(q, question.get()))) {
                 questions.add(question.get());
             }
             if (questions.size() == MAX_QUESTIONS) {
                 break;
             }
         }
-        return questions.isEmpty() ? Optional.empty() : Optional.of(new StudyMaterial(summary, List.copyOf(questions)));
+        return questions.size() < MIN_QUESTIONS
+                ? Optional.empty()
+                : Optional.of(new StudyMaterial(summary, List.copyOf(questions)));
+    }
+
+    /**
+     * True if two questions ask about the same fact: the same question, or right answers where one
+     * is the other or has it inside as whole words ("A 2D plane" and "Extend it to a 2D plane").
+     * Asked for 5, gemma4 sometimes asks one thing twice in other words (1 of 6 videos in our
+     * check), and the answers give it away. A one-word answer only counts when it's the same, so
+     * "2" doesn't match "2x" or "12 - 2".
+     */
+    static boolean sameFact(StudyMaterial.Question a, StudyMaterial.Question b) {
+        if (optionKey(a.question()).equals(optionKey(b.question()))) {
+            return true;
+        }
+        List<String> first = List.of(optionKey(a.options().get(a.answerIndex())).split("\\s+"));
+        List<String> second = List.of(optionKey(b.options().get(b.answerIndex())).split("\\s+"));
+        List<String> shorter = first.size() <= second.size() ? first : second;
+        List<String> longer = shorter == first ? second : first;
+        return shorter.equals(longer) || (shorter.size() >= 2 && Collections.indexOfSubList(longer, shorter) >= 0);
+    }
+
+    /**
+     * An older, shorter quiz with new questions added after its own, up to {@link #MAX_QUESTIONS}.
+     * The saved questions keep their places, because quiz_attempts and missed_question_clears point
+     * at a question by its place in the list: answers already given still mean the same question.
+     * New questions on a fact the quiz already asks about are skipped. The summary and source stay.
+     */
+    static StudyMaterial toppedUp(StudyMaterial saved, StudyMaterial fresh) {
+        List<StudyMaterial.Question> questions = new ArrayList<>(saved.questions());
+        for (StudyMaterial.Question question : fresh.questions()) {
+            if (questions.size() >= MAX_QUESTIONS) {
+                break;
+            }
+            if (questions.stream().noneMatch(q -> sameFact(q, question))) {
+                questions.add(question);
+            }
+        }
+        return new StudyMaterial(saved.summary(), List.copyOf(questions), saved.source());
     }
 
     /** One question, or empty if any field is bad, two options match, or the answer isn't one of them. */

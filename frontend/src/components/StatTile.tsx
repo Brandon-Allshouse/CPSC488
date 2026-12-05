@@ -19,7 +19,7 @@ export default function StatTile({ icon, label, value, hint, className }: Props)
     <div className={cn('stat-tile flex min-w-0 items-start gap-3 rounded-xl border bg-card p-4 shadow-sm', className)}>
       <span
         aria-hidden="true"
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary [&_svg]:size-[18px]"
+        className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary [&_svg]:size-[18px]"
       >
         {icon}
       </span>

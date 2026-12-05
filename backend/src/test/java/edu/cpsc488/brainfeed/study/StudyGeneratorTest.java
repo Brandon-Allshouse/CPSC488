@@ -44,7 +44,15 @@ class StudyGeneratorTest {
               {"question": "What does a derivative measure?",
                "options": ["Total change", "Rate of change at one instant", "Average change", "Area"],
                "explanation": "It is the instantaneous rate of change.",
-               "answer": "Rate of change at one instant"}]}""";
+               "answer": "Rate of change at one instant"},
+              {"question": "What is the derivative of x^2?", "options": ["x", "2x", "x^3", "2"],
+               "explanation": "Bring the power down.", "answer": "2x"},
+              {"question": "What is the derivative of a constant?", "options": ["1", "0", "The constant", "x"],
+               "explanation": "A constant doesn't change.", "answer": "0"},
+              {"question": "Which rule handles f(g(x))?", "options": ["Product rule", "Chain rule", "Power rule", "Sum rule"],
+               "explanation": "The chain rule is for compositions.", "answer": "Chain rule"},
+              {"question": "A derivative is the slope of what line?", "options": ["Secant", "Tangent", "Normal", "Axis"],
+               "explanation": "The tangent line touches at one point.", "answer": "Tangent"}]}""";
 
     // pretends to be the video_study and videos tables
     static class FakeRepository extends StudyRepository {
@@ -56,6 +64,9 @@ class StudyGeneratorTest {
         List<String> savedIds = new CopyOnWriteArrayList<>();
         volatile int writtenToday = 0;
         int withMaterialCalls = 0;
+        // videos whose saved quiz is from the 2-question prompt and can be topped up
+        Set<String> outdated = ConcurrentHashMap.newKeySet();
+        List<String> toppedUpIds = new CopyOnWriteArrayList<>();
 
         FakeRepository() {
             super(null);
@@ -70,7 +81,25 @@ class StudyGeneratorTest {
         @Override
         Set<String> withMaterial(Collection<String> youtubeIds) {
             withMaterialCalls++;
-            return youtubeIds.stream().filter(saved::containsKey).collect(Collectors.toSet());
+            return youtubeIds.stream().filter(id -> saved.containsKey(id) && !outdated.contains(id))
+                    .collect(Collectors.toSet());
+        }
+
+        @Override
+        Optional<StudyMaterial> findOutdated(String youtubeId) {
+            return outdated.contains(youtubeId) ? find(youtubeId) : Optional.empty();
+        }
+
+        @Override
+        boolean topUp(String youtubeId, StudyMaterial old, StudyMaterial toppedUp) {
+            if (!outdated.contains(youtubeId) || !old.equals(saved.get(youtubeId))) {
+                return false;
+            }
+            saved.put(youtubeId, toppedUp);
+            outdated.remove(youtubeId);
+            toppedUpIds.add(youtubeId);
+            writtenToday++;
+            return true;
         }
 
         @Override
@@ -495,6 +524,90 @@ class StudyGeneratorTest {
         generator.request(VIDEO);
         runJobs();
         assertEquals(List.of(StudyPrompt.MAX_REPLY_TOKENS), llm.replyCaps);
+    }
+
+    // --- topping up older 2-question quizzes ---
+
+    static final StudyMaterial TWO_QUESTIONS = new StudyMaterial("Saved before.", List.of(
+            new StudyMaterial.Question("Old one?", List.of("a", "b", "c", "d"), 0, "Because a."),
+            new StudyMaterial.Question("Old two?", List.of("e", "f", "g", "h"), 3, "Because h.")));
+
+    @Test
+    void anOldQuizIsServedRightAwayAndToppedUpInTheBackground() {
+        repository.saved.put(VIDEO, TWO_QUESTIONS);
+        repository.outdated.add(VIDEO);
+        StudyGenerator generator = generator();
+        StudyGenerator.Result first = generator.request(VIDEO, "203.0.113.7");
+        // the old one is shown meanwhile
+        assertEquals(StudyGenerator.Status.READY, first.status());
+        assertEquals(TWO_QUESTIONS, first.material());
+        assertEquals(1, jobs.size());
+        runJobs();
+        StudyMaterial topped = generator.request(VIDEO, "203.0.113.7").material();
+        assertEquals(StudyMaterial.MAX_QUESTIONS, topped.questions().size());
+        // the old questions keep their places, so answers already given still point at them
+        assertEquals(TWO_QUESTIONS.questions(), topped.questions().subList(0, 2));
+        assertEquals("Saved before.", topped.summary());
+        assertEquals(List.of(VIDEO), repository.toppedUpIds);
+        // a new row wasn't saved, and asking again doesn't top it up twice
+        assertEquals(List.of(), repository.savedIds);
+        assertEquals(0, jobs.size());
+        assertEquals(1, llm.prompts.size());
+    }
+
+    @Test
+    void aShortQuizFromTheCurrentPromptIsNotToppedUp() {
+        repository.saved.put(VIDEO, TWO_QUESTIONS);
+        StudyGenerator generator = generator();
+        assertEquals(StudyGenerator.Status.READY, generator.request(VIDEO, "203.0.113.7").status());
+        assertEquals(0, jobs.size());
+    }
+
+    @Test
+    void aFullQuizDoesNotEvenCheckForATopUp() {
+        StudyGenerator generator = generator();
+        generator.request(VIDEO);
+        runJobs();
+        int checks = repository.withMaterialCalls;
+        generator.request(VIDEO, "203.0.113.7");
+        assertEquals(checks, repository.withMaterialCalls);
+    }
+
+    @Test
+    void topUpsUseThePrefetchLimits() {
+        repository.saved.put(VIDEO, TWO_QUESTIONS);
+        repository.outdated.add(VIDEO);
+        repository.writtenToday = StudyGenerator.PREFETCH_DAILY_LIMIT;
+        StudyGenerator generator = generator();
+        assertEquals(StudyGenerator.Status.READY, generator.request(VIDEO, "203.0.113.7").status());
+        assertEquals(0, jobs.size());
+    }
+
+    @Test
+    void aBadReplyLeavesTheOldQuizAsItWas() {
+        repository.saved.put(VIDEO, TWO_QUESTIONS);
+        repository.outdated.add(VIDEO);
+        llm.replies.add("{\"summary\": \"no questions\"}");
+        llm.replies.add("{\"summary\": \"still none\"}");
+        StudyGenerator generator = generator();
+        generator.request(VIDEO, "203.0.113.7");
+        runJobs();
+        assertEquals(TWO_QUESTIONS, repository.saved.get(VIDEO));
+        assertEquals(1, generator.failedCount());
+        // still served
+        assertEquals(TWO_QUESTIONS, generator.request(VIDEO, "203.0.113.7").material());
+    }
+
+    @Test
+    void prefetchTopsUpOldQuizzesOnAFeedPage() {
+        List<String> page = moreVideos(2);
+        repository.saved.put(page.get(0), TWO_QUESTIONS);
+        repository.outdated.add(page.get(0));
+        repository.saved.put(page.get(1), TWO_QUESTIONS);
+        assertEquals(1, generator().prefetch(page, "203.0.113.7"));
+        runJobs();
+        assertEquals(List.of(page.get(0)), repository.toppedUpIds);
+        assertEquals(StudyMaterial.MAX_QUESTIONS, repository.saved.get(page.get(0)).questions().size());
     }
 
     // --- prefetching from the feed ---

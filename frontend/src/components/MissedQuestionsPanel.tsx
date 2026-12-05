@@ -188,9 +188,9 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
                   type="button"
                   className={cn(
                     'missed-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                    isAnswer && 'border-success/60 bg-success/10 hover:bg-success/10',
-                    result && isChoice && !isAnswer && 'border-destructive/60 bg-destructive/10 hover:bg-destructive/10',
-                    result && !isAnswer && !isChoice && 'opacity-60 hover:bg-transparent',
+                    isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
+                    result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
+                    result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
                   )}
                   aria-pressed={isChoice}
                   // Off while any retry is sending, so a double click can't send two answers.

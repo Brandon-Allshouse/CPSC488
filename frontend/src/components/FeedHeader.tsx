@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { BookOpen, ChevronDown, Heart, History, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy, UserRound } from 'lucide-react';
+import { BookOpen, ChevronDown, Heart, History, Layers, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { cn } from '@/lib/utils';
@@ -12,6 +12,8 @@ interface Props {
   onEditInterests: () => void;
   onShowLikedVideos: () => void;
   onShowNotebook?: () => void;
+  // My flashcards; signed-in users only.
+  onShowFlashcards?: () => void;
   onShowLeaderboard: () => void;
   onShowHistory?: () => void;
   // Only admins see this menu item. The backend still checks on every admin request.
@@ -52,6 +54,7 @@ export default function FeedHeader({
   onEditInterests,
   onShowLikedVideos,
   onShowNotebook,
+  onShowFlashcards,
   onShowLeaderboard,
   onShowHistory,
   onShowAdmin,
@@ -98,7 +101,7 @@ export default function FeedHeader({
   return (
     <header
       id="app-header"
-      className="feed-header sticky top-0 z-20 flex items-center justify-between gap-4 border-b bg-background/80 px-4 py-3 backdrop-blur-md"
+      className="feed-header sticky top-0 z-20 flex items-center justify-between gap-4 border-b bg-header/95 px-4 py-3 shadow-sm backdrop-blur-md"
     >
       <button
         type="button"
@@ -117,7 +120,7 @@ export default function FeedHeader({
           <summary className="flex cursor-pointer items-center gap-2 rounded-full border bg-card py-1 pr-3 pl-1 text-sm font-medium transition-colors duration-150 select-none hover:bg-accent">
             <span
               aria-hidden="true"
-              className="flex size-7 items-center justify-center rounded-full bg-primary/20 text-xs font-semibold text-primary uppercase"
+              className="flex size-7 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary uppercase"
             >
               {user ? user.username.charAt(0) : '?'}
             </span>
@@ -143,6 +146,11 @@ export default function FeedHeader({
             {onShowNotebook && (
               <MenuItem icon={<NotebookPen />} onSelect={select(onShowNotebook)}>
                 Study notebook
+              </MenuItem>
+            )}
+            {user && onShowFlashcards && (
+              <MenuItem icon={<Layers />} onSelect={select(onShowFlashcards)}>
+                Flashcards
               </MenuItem>
             )}
             {onShowHistory && (

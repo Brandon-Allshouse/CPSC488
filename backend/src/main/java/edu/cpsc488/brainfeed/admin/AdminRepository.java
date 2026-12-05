@@ -5,7 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.db.Database;
-import edu.cpsc488.brainfeed.reading.ReadingRepository;
+import edu.cpsc488.brainfeed.reading.Source;
 import edu.cpsc488.brainfeed.study.StudyMaterial;
 import edu.cpsc488.brainfeed.topics.TopicReviewer;
 
@@ -17,8 +17,10 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Database side of the admin page: user and video bans, AI topic removals, quiz reports, Quick
@@ -449,32 +451,35 @@ public class AdminRepository {
     }
 
     /**
-     * A topic's Quick read as admins see it. title, extract and url are null when no article fits
-     * the topic; fetchedAt is null for a hidden topic that was never looked up. The text is from
-     * Wikipedia: plain text only.
+     * One topic's Quick read from one source, as admins see it. title, extract and url are null
+     * when nothing fits; fetchedAt is null when that source hasn't looked the topic up yet.
+     * hidden is true when readers can't see it, because this reading was hidden or because the
+     * whole topic's Quick reads were (topicHidden). readingId is the row's id, null with no row.
+     * The text is from the source: plain text only.
      */
-    public record AdminReading(int topicId, String topic, String subject, String title, String extract, String url,
-                               OffsetDateTime fetchedAt, boolean hidden, boolean refreshRequested) {
+    public record AdminReading(int topicId, String topic, String subject, String source, String sourceName,
+                               Long readingId, String title, String extract, String url, OffsetDateTime fetchedAt,
+                               boolean hidden, boolean topicHidden, boolean refreshRequested) {
     }
 
     /**
      * The ?status= filter on the admin Quick reads list. Like {@link UserStatus}, each value is a
-     * fixed piece of SQL ({@code t} is the topic, {@code r} its stored reading, if any).
+     * fixed piece of SQL ({@code t} is the topic, {@code r} its stored reading from one source, if any).
      */
     public enum ReadingStatus {
-        /** Topics with a stored reading, found or not, plus hidden ones (the list before filters existed). */
+        /** Stored readings, found or not, plus every source of a topic hidden as a whole. */
         ALL("r.topic_id IS NOT NULL OR t.reading_hidden"),
-        /** What readers see: not hidden, with an article. */
-        SHOWN("NOT t.reading_hidden AND r.title IS NOT NULL"),
-        /** Hidden by an admin. */
-        HIDDEN("t.reading_hidden"),
+        /** What readers see: not hidden, with something found. */
+        SHOWN("NOT t.reading_hidden AND NOT coalesce(r.hidden, false) AND r.title IS NOT NULL"),
+        /** Hidden by an admin: this reading, or the whole topic. */
+        HIDDEN("t.reading_hidden OR coalesce(r.hidden, false)"),
         /** Waiting for the lookup an admin asked for. */
         REFRESH("r.refresh_requested"),
         /**
-         * Not hidden but nothing to show: never looked up yet, or looked up with no article found.
-         * Includes topics with no stored row at all, which ALL leaves out.
+         * Not hidden but nothing to show: never looked up yet, or looked up with nothing found.
+         * Includes topics a source has no stored row for at all, which ALL leaves out.
          */
-        MISSING("NOT t.reading_hidden AND r.title IS NULL");
+        MISSING("NOT t.reading_hidden AND NOT coalesce(r.hidden, false) AND r.title IS NULL");
 
         private final String sql;
 
@@ -483,81 +488,142 @@ public class AdminRepository {
         }
     }
 
-    /** Readings matching a name pattern; see {@link #readings(String, ReadingStatus, int)}. */
+    // Every source as a row (source id, its place in the list), so each topic is listed once per
+    // source. Built from the Source enum, never from a request.
+    private static final String SOURCE_ROWS = Arrays.stream(Source.values())
+            .map(source -> "('" + source.id() + "', " + source.ordinal() + ")")
+            .collect(Collectors.joining(", ", "(VALUES ", ")"));
+
+    /** Readings matching a name pattern; see {@link #readings(String, ReadingStatus, Source, int)}. */
     public List<AdminReading> readings(String pattern, int limit) {
-        return readings(pattern, ReadingStatus.ALL, limit);
+        return readings(pattern, ReadingStatus.ALL, null, limit);
+    }
+
+    /** Readings from every source; see {@link #readings(String, ReadingStatus, Source, int)}. */
+    public List<AdminReading> readings(String pattern, ReadingStatus status, int limit) {
+        return readings(pattern, status, null, limit);
     }
 
     /**
-     * Topics matching a name pattern, narrowed to one {@code status}: hidden ones first, then by
-     * name. {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
+     * Readings of topics matching a name pattern, one row per topic and source, narrowed to one
+     * {@code status} and, unless it's null, one {@code source}: hidden ones first, then by topic
+     * name and source. {@code pattern} is a ready-made ILIKE pattern (see AdminController.likePattern).
      */
-    public List<AdminReading> readings(String pattern, ReadingStatus status, int limit) {
+    public List<AdminReading> readings(String pattern, ReadingStatus status, Source source, int limit) {
         String sql = """
-                SELECT t.id, t.name, p.name AS subject, r.page_id, r.title, r.extract, r.fetched_at,
-                       t.reading_hidden, coalesce(r.refresh_requested, false) AS refresh_requested
+                SELECT t.id, t.name, p.name AS subject, s.source, r.id AS reading_id, r.page_id, r.item_key,
+                       r.title, r.extract, r.fetched_at, t.reading_hidden, coalesce(r.hidden, false) AS row_hidden,
+                       coalesce(r.refresh_requested, false) AS refresh_requested
                 FROM topics t
+                CROSS JOIN %s AS s (source, place)
                 LEFT JOIN topics p ON p.id = t.parent_id
-                LEFT JOIN topic_readings r ON r.topic_id = t.id
+                LEFT JOIN topic_readings r ON r.topic_id = t.id AND r.source = s.source
                 WHERE (%s) AND t.name ILIKE ? ESCAPE '\\'
-                ORDER BY t.reading_hidden DESC, lower(t.name), t.id
+                  AND (CAST(? AS text) IS NULL OR s.source = ?)
+                ORDER BY t.reading_hidden OR coalesce(r.hidden, false) DESC, lower(t.name), t.id, s.place
                 LIMIT ?
-                """.formatted(status.sql);
+                """.formatted(SOURCE_ROWS, status.sql);
+        String sourceId = source == null ? null : source.id();
         return query(sql, ps -> {
             ps.setString(1, pattern);
-            ps.setInt(2, limit);
+            ps.setString(2, sourceId);
+            ps.setString(3, sourceId);
+            ps.setInt(4, limit);
         }, rs -> {
+            // the source column only ever holds ids from the Source enum (SOURCE_ROWS)
+            Source rowSource = Source.fromId(rs.getString("source")).orElseThrow();
             long pageId = rs.getLong("page_id");
-            String url = rs.wasNull() ? null : ReadingRepository.articleUrl(pageId);
-            return new AdminReading(rs.getInt("id"), rs.getString("name"), rs.getString("subject"),
-                    rs.getString("title"), rs.getString("extract"), url,
-                    rs.getObject("fetched_at", OffsetDateTime.class), rs.getBoolean("reading_hidden"),
-                    rs.getBoolean("refresh_requested"));
+            Long page = rs.wasNull() ? null : pageId;
+            String url = rs.getString("title") == null ? null : rowSource.link(page, rs.getString("item_key"));
+            long readingId = rs.getLong("reading_id");
+            Long id = rs.wasNull() ? null : readingId;
+            boolean topicHidden = rs.getBoolean("reading_hidden");
+            return new AdminReading(rs.getInt("id"), rs.getString("name"), rs.getString("subject"), rowSource.id(),
+                    rowSource.displayName(), id, rs.getString("title"), rs.getString("extract"), url,
+                    rs.getObject("fetched_at", OffsetDateTime.class), topicHidden || rs.getBoolean("row_hidden"),
+                    topicHidden, rs.getBoolean("refresh_requested"));
         });
     }
 
-    /**
-     * Marks a topic's reading to be looked up again. ReadingRefresher does it on its next run (within
-     * 10 minutes); nothing is fetched here. Returns false if the topic has no stored reading yet
-     * (it's already waiting for its first lookup then).
-     */
+    /** {@link #refreshReading(long, String, int, Source)} for every source of the topic. */
     public boolean refreshReading(long adminId, String adminIp, int topicId) {
-        return inTransaction(conn -> {
-            int changed = update(conn, "UPDATE topic_readings SET refresh_requested = true WHERE topic_id = ?",
-                    ps -> ps.setInt(1, topicId));
-            if (changed == 0) {
-                return false;
-            }
-            logTopicAction(conn, adminId, adminIp, "refresh_reading", topicId, null);
-            return true;
-        });
+        return refreshReading(adminId, adminIp, topicId, null);
     }
 
     /**
-     * Stops showing a topic's Quick read until it's unhidden. Refreshes don't undo it (the flag is
-     * on the topic). Hiding a hidden one just logs the new reason. Returns false if there's no such
-     * topic.
+     * Marks a topic's reading from {@code source} (from every source when null) to be looked up
+     * again. ReadingRefresher does it on its next run (within 10 minutes); nothing is fetched
+     * here. Returns false if there's no stored reading yet (it's already waiting for its first
+     * lookup then).
      */
-    public boolean hideReading(long adminId, String adminIp, int topicId, String reason) {
+    public boolean refreshReading(long adminId, String adminIp, int topicId, Source source) {
         return inTransaction(conn -> {
-            int changed = update(conn, "UPDATE topics SET reading_hidden = true WHERE id = ?", ps -> ps.setInt(1, topicId));
+            int changed = update(conn, """
+                    UPDATE topic_readings SET refresh_requested = true
+                    WHERE topic_id = ? AND (CAST(? AS text) IS NULL OR source = ?)
+                    """, ps -> {
+                ps.setInt(1, topicId);
+                ps.setString(2, source == null ? null : source.id());
+                ps.setString(3, source == null ? null : source.id());
+            });
             if (changed == 0) {
                 return false;
             }
-            logTopicAction(conn, adminId, adminIp, "hide_reading", topicId, reason);
+            logTopicAction(conn, adminId, adminIp, "refresh_reading", topicId, source, null);
             return true;
         });
     }
 
-    /** Shows a hidden Quick read again. Returns false if the topic doesn't exist or wasn't hidden. */
-    public boolean unhideReading(long adminId, String adminIp, int topicId) {
+    /** {@link #hideReading(long, String, int, Source, String)} for the whole topic. */
+    public boolean hideReading(long adminId, String adminIp, int topicId, String reason) {
+        return hideReading(adminId, adminIp, topicId, null, reason);
+    }
+
+    /**
+     * Stops showing a topic's Quick read from {@code source} until it's unhidden, or, when
+     * {@code source} is null, every source's (a flag on the topic, which also covers sources not
+     * looked up yet). Refreshes don't undo either. Hiding a hidden one just logs the new reason.
+     * Returns false if there's no such topic, or no stored reading from that source.
+     */
+    public boolean hideReading(long adminId, String adminIp, int topicId, Source source, String reason) {
         return inTransaction(conn -> {
-            int changed = update(conn, "UPDATE topics SET reading_hidden = false WHERE id = ? AND reading_hidden",
-                    ps -> ps.setInt(1, topicId));
+            int changed = source == null
+                    ? update(conn, "UPDATE topics SET reading_hidden = true WHERE id = ?", ps -> ps.setInt(1, topicId))
+                    : update(conn, "UPDATE topic_readings SET hidden = true WHERE topic_id = ? AND source = ?", ps -> {
+                        ps.setInt(1, topicId);
+                        ps.setString(2, source.id());
+                    });
             if (changed == 0) {
                 return false;
             }
-            logTopicAction(conn, adminId, adminIp, "unhide_reading", topicId, null);
+            logTopicAction(conn, adminId, adminIp, "hide_reading", topicId, source, reason);
+            return true;
+        });
+    }
+
+    /** {@link #unhideReading(long, String, int, Source)} for the whole topic. */
+    public boolean unhideReading(long adminId, String adminIp, int topicId) {
+        return unhideReading(adminId, adminIp, topicId, null);
+    }
+
+    /**
+     * Shows a hidden Quick read again: the one from {@code source}, or with null, the whole topic's
+     * (a reading hidden on its own stays hidden). Returns false if it wasn't hidden that way.
+     */
+    public boolean unhideReading(long adminId, String adminIp, int topicId, Source source) {
+        return inTransaction(conn -> {
+            int changed = source == null
+                    ? update(conn, "UPDATE topics SET reading_hidden = false WHERE id = ? AND reading_hidden",
+                            ps -> ps.setInt(1, topicId))
+                    : update(conn, "UPDATE topic_readings SET hidden = false WHERE topic_id = ? AND source = ? AND hidden",
+                            ps -> {
+                                ps.setInt(1, topicId);
+                                ps.setString(2, source.id());
+                            });
+            if (changed == 0) {
+                return false;
+            }
+            logTopicAction(conn, adminId, adminIp, "unhide_reading", topicId, source, null);
             return true;
         });
     }
@@ -577,7 +643,7 @@ public class AdminRepository {
      */
     public static final List<String> ACTIONS = List.of("ban_user", "unban_user", "ban_video", "unban_video",
             "remove_topic", "approve_topic", "rewrite_quiz", "dismiss_quiz_reports", "refresh_reading",
-            "hide_reading", "unhide_reading");
+            "hide_reading", "unhide_reading", "rewrite_flashcards");
 
     /**
      * The newest admin actions, newest first, for the CSV export (which is never filtered).
@@ -637,15 +703,23 @@ public class AdminRepository {
     /** Logs the topic as "name (#id)", like topic removals. */
     private static void logTopicAction(Connection conn, long adminId, String adminIp, String action, int topicId,
                                        String reason) throws SQLException {
+        logTopicAction(conn, adminId, adminIp, action, topicId, null, reason);
+    }
+
+    /** Logs the topic as "name (#id)", plus " - Wikibooks" for one source's Quick read. */
+    private static void logTopicAction(Connection conn, long adminId, String adminIp, String action, int topicId,
+                                       Source source, String reason) throws SQLException {
+        String suffix = source == null ? "" : " - " + source.displayName();
         update(conn, """
                 INSERT INTO admin_actions (admin_id, ip, action, target, reason)
-                SELECT ?, CAST(? AS inet), ?, name || ' (#' || id || ')', ? FROM topics WHERE id = ?
+                SELECT ?, CAST(? AS inet), ?, left(name || ' (#' || id || ')' || ?, 100), ? FROM topics WHERE id = ?
                 """, ps -> {
             ps.setLong(1, adminId);
             ps.setString(2, ClientIp.normalize(adminIp));
             ps.setString(3, action);
-            ps.setString(4, reason);
-            ps.setInt(5, topicId);
+            ps.setString(4, suffix);
+            ps.setString(5, reason);
+            ps.setInt(6, topicId);
         });
     }
 

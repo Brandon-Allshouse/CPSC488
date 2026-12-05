@@ -31,17 +31,17 @@ class WikipediaClientTest {
             + "It has two main parts, differential calculus and integral calculus.";
 
     /** Answers each request with the next queued reply and remembers what was asked. */
-    static class FakeTransport implements WikipediaClient.Transport {
-        final Deque<WikipediaClient.Reply> replies = new ArrayDeque<>();
+    static class FakeTransport implements SourceHttp.Transport {
+        final Deque<SourceHttp.Reply> replies = new ArrayDeque<>();
         final List<URI> asked = new ArrayList<>();
 
         FakeTransport reply(String json) {
-            replies.add(new WikipediaClient.Reply(200, null, json));
+            replies.add(new SourceHttp.Reply(200, null, json));
             return this;
         }
 
         @Override
-        public WikipediaClient.Reply get(URI uri) {
+        public SourceHttp.Reply get(URI uri) {
             asked.add(uri);
             return replies.removeFirst();
         }
@@ -104,7 +104,7 @@ class WikipediaClientTest {
                 "{\"ns\": 0, \"title\": \"First Aid\", \"missing\": true}",
                 "{\"pageid\": 9, \"ns\": 0, \"title\": \"Art\", \"pageprops\": {\"disambiguation\": \"\"}, \"extract\": \"" + LONG_TEXT + "\"}",
                 page(0, 42, "First aid", LONG_TEXT));
-        Optional<WikipediaClient.Article> found = WikipediaClient.exactTitle(json(body), "First Aid");
+        Optional<ReadingSource.Found> found = WikipediaClient.exactTitle(json(body), "First Aid");
         assertEquals(42, found.orElseThrow().pageId());
         assertEquals("First aid", found.get().title());
     }
@@ -152,7 +152,7 @@ class WikipediaClientTest {
     @Test
     void subTopicsAreSearchedWithTheirSubject() throws Exception {
         FakeTransport transport = new FakeTransport().reply(pages(page(1, 7, "Python (programming language)", LONG_TEXT)));
-        Optional<WikipediaClient.Article> found = new WikipediaClient(transport).find("Python", "Programming");
+        Optional<ReadingSource.Found> found = new WikipediaClient(transport).find("Python", "Programming");
         assertEquals(7, found.orElseThrow().pageId());
         assertEquals(1, transport.asked.size());
         assertEquals("Python Programming", param(transport.asked.get(0), "gsrsearch"));
@@ -201,8 +201,8 @@ class WikipediaClientTest {
     @Test
     void tooManyRequestsWaitsAsLongAsAsked() {
         FakeTransport transport = new FakeTransport();
-        transport.replies.add(new WikipediaClient.Reply(429, "120", ""));
-        WikipediaClient.RateLimitedException e = assertThrows(WikipediaClient.RateLimitedException.class,
+        transport.replies.add(new SourceHttp.Reply(429, "120", ""));
+        SourceHttp.RateLimitedException e = assertThrows(SourceHttp.RateLimitedException.class,
                 () -> new WikipediaClient(transport).find("Calculus", null));
         assertEquals(Duration.ofSeconds(120), e.retryAfter());
     }
@@ -210,27 +210,27 @@ class WikipediaClientTest {
     @Test
     void maxlagCountsAsSlowDown() {
         FakeTransport transport = new FakeTransport();
-        transport.replies.add(new WikipediaClient.Reply(200, "5", "{\"error\": {\"code\": \"maxlag\"}}"));
-        assertThrows(WikipediaClient.RateLimitedException.class, () -> new WikipediaClient(transport).find("Calculus", null));
+        transport.replies.add(new SourceHttp.Reply(200, "5", "{\"error\": {\"code\": \"maxlag\"}}"));
+        assertThrows(SourceHttp.RateLimitedException.class, () -> new WikipediaClient(transport).find("Calculus", null));
     }
 
     @Test
     void retryAfterIsKeptBetweenAMinuteAndAnHour() {
-        assertEquals(Duration.ofMinutes(1), WikipediaClient.retryAfter("1"));
-        assertEquals(Duration.ofHours(1), WikipediaClient.retryAfter("999999"));
-        assertEquals(Duration.ofMinutes(10), WikipediaClient.retryAfter(null));
-        assertEquals(Duration.ofMinutes(10), WikipediaClient.retryAfter("Wed, 21 Oct 2026 07:28:00 GMT"));
+        assertEquals(Duration.ofMinutes(1), SourceHttp.retryAfter("1"));
+        assertEquals(Duration.ofHours(1), SourceHttp.retryAfter("999999"));
+        assertEquals(Duration.ofMinutes(10), SourceHttp.retryAfter(null));
+        assertEquals(Duration.ofMinutes(10), SourceHttp.retryAfter("Wed, 21 Oct 2026 07:28:00 GMT"));
     }
 
     @Test
     void errorsDontQuoteTheReplyIntoLogs() {
         FakeTransport transport = new FakeTransport();
-        transport.replies.add(new WikipediaClient.Reply(200, null, "<html>secret proxy page</html>"));
+        transport.replies.add(new SourceHttp.Reply(200, null, "<html>secret proxy page</html>"));
         IOException e = assertThrows(IOException.class, () -> new WikipediaClient(transport).find("Calculus", null));
         assertFalse(e.getMessage().contains("secret"));
 
         FakeTransport failing = new FakeTransport();
-        failing.replies.add(new WikipediaClient.Reply(500, null, "oops"));
+        failing.replies.add(new SourceHttp.Reply(500, null, "oops"));
         assertEquals("Wikipedia returned HTTP 500",
                 assertThrows(IOException.class, () -> new WikipediaClient(failing).find("Calculus", null)).getMessage());
     }
@@ -238,25 +238,25 @@ class WikipediaClientTest {
     @Test
     void anApiErrorIsAnIOException() {
         FakeTransport transport = new FakeTransport();
-        transport.replies.add(new WikipediaClient.Reply(200, null, "{\"error\": {\"code\": \"badvalue\"}}"));
+        transport.replies.add(new SourceHttp.Reply(200, null, "{\"error\": {\"code\": \"badvalue\"}}"));
         IOException e = assertThrows(IOException.class, () -> new WikipediaClient(transport).find("Calculus", null));
-        assertFalse(e instanceof WikipediaClient.RateLimitedException);
+        assertFalse(e instanceof SourceHttp.RateLimitedException);
         assertTrue(e.getMessage().contains("badvalue"));
     }
 
     @Test
     void userAgentNamesTheAppAndOnlyASafeContact() {
-        assertEquals("BrainFeedBot/1.0 (educational learning app) java.net.http", WikipediaClient.userAgent(null));
-        assertEquals("BrainFeedBot/1.0 (educational learning app; test@sru.edu) java.net.http", WikipediaClient.userAgent(" test@sru.edu "));
+        assertEquals("BrainFeedBot/1.0 (educational learning app) java.net.http", SourceHttp.userAgent(null));
+        assertEquals("BrainFeedBot/1.0 (educational learning app; test@sru.edu) java.net.http", SourceHttp.userAgent(" test@sru.edu "));
         // a new line would let the setting add headers of its own
-        assertEquals("BrainFeedBot/1.0 (educational learning app) java.net.http", WikipediaClient.userAgent("test@sru.edu\r\nX-Evil: 1"));
+        assertEquals("BrainFeedBot/1.0 (educational learning app) java.net.http", SourceHttp.userAgent("test@sru.edu\r\nX-Evil: 1"));
     }
 
     @Test
     void ratelimitedErrorCountsAsSlowDown() {
         FakeTransport transport = new FakeTransport();
-        transport.replies.add(new WikipediaClient.Reply(200, null, "{\"error\": {\"code\": \"ratelimited\"}}"));
-        assertThrows(WikipediaClient.RateLimitedException.class, () -> new WikipediaClient(transport).find("Calculus", null));
+        transport.replies.add(new SourceHttp.Reply(200, null, "{\"error\": {\"code\": \"ratelimited\"}}"));
+        assertThrows(SourceHttp.RateLimitedException.class, () -> new WikipediaClient(transport).find("Calculus", null));
     }
 
     @Test
@@ -265,19 +265,19 @@ class WikipediaClientTest {
         try (GZIPOutputStream out = new GZIPOutputStream(zipped)) {
             out.write("{\"ok\": true}".getBytes(StandardCharsets.UTF_8));
         }
-        assertEquals("{\"ok\": true}", WikipediaClient.readBody(new ByteArrayInputStream(zipped.toByteArray()), true));
-        assertEquals("plain", WikipediaClient.readBody(new ByteArrayInputStream("plain".getBytes(StandardCharsets.UTF_8)), false));
+        assertEquals("{\"ok\": true}", SourceHttp.readBody(new ByteArrayInputStream(zipped.toByteArray()), true));
+        assertEquals("plain", SourceHttp.readBody(new ByteArrayInputStream("plain".getBytes(StandardCharsets.UTF_8)), false));
     }
 
     @Test
     void aZipBombIsRefused() throws IOException {
         ByteArrayOutputStream zipped = new ByteArrayOutputStream();
         try (GZIPOutputStream out = new GZIPOutputStream(zipped)) {
-            out.write(new byte[WikipediaClient.MAX_REPLY_BYTES * 5]);
+            out.write(new byte[SourceHttp.MAX_REPLY_BYTES * 5]);
         }
         // a few KB zipped, 5 MB unzipped
         assertTrue(zipped.size() < 20_000);
-        assertThrows(IOException.class, () -> WikipediaClient.readBody(new ByteArrayInputStream(zipped.toByteArray()), true));
+        assertThrows(IOException.class, () -> SourceHttp.readBody(new ByteArrayInputStream(zipped.toByteArray()), true));
     }
 
     @Test
@@ -290,7 +290,7 @@ class WikipediaClientTest {
                 super.close();
             }
         };
-        assertThrows(IOException.class, () -> WikipediaClient.readBody(raw, true));
+        assertThrows(IOException.class, () -> SourceHttp.readBody(raw, true));
         assertTrue(closed[0], "the reply stream was left open");
     }
 
@@ -298,7 +298,7 @@ class WikipediaClientTest {
     void requestsAreSpacedOut() throws Exception {
         long[] now = {0};
         List<Long> sleeps = new ArrayList<>();
-        WikipediaClient.Transport paced = WikipediaClient.paced(uri -> new WikipediaClient.Reply(200, null, "{}"),
+        SourceHttp.Transport paced = SourceHttp.paced(uri -> new SourceHttp.Reply(200, null, "{}"),
                 Duration.ofSeconds(3), millis -> {
                     sleeps.add(millis);
                     now[0] += millis * 1_000_000;

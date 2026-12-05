@@ -31,10 +31,16 @@ import edu.cpsc488.brainfeed.feed.PlaylistRepository;
 import edu.cpsc488.brainfeed.feed.TopicRepository;
 import edu.cpsc488.brainfeed.feed.VideoRepository;
 import edu.cpsc488.brainfeed.feed.YouTubeClient;
+import edu.cpsc488.brainfeed.flashcards.DeckController;
+import edu.cpsc488.brainfeed.flashcards.DeckRepository;
+import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
+import edu.cpsc488.brainfeed.flashcards.FlashcardController;
+import edu.cpsc488.brainfeed.flashcards.FlashcardGenerator;
+import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
 import edu.cpsc488.brainfeed.reading.ReadingController;
 import edu.cpsc488.brainfeed.reading.ReadingRefresher;
 import edu.cpsc488.brainfeed.reading.ReadingRepository;
-import edu.cpsc488.brainfeed.reading.WikipediaClient;
+import edu.cpsc488.brainfeed.reading.ReadingSources;
 import edu.cpsc488.brainfeed.saved.SavedVideoController;
 import edu.cpsc488.brainfeed.saved.SavedVideoRepository;
 import edu.cpsc488.brainfeed.saved.StudyNoteController;
@@ -275,7 +281,16 @@ public class App {
         FeedController.MissingVideoFetcher fetcher = startFeedRefresher(youtubeKey, topics, videos, workers);
         // One model client for summaries and topic reviews; null when OLLAMA_URL isn't set.
         Llm llm = llm(settings);
-        StudyGenerator studyGenerator = studyGenerator(llm, youtubeKey, dataSource, workers);
+        // One worker thread for everything the model writes from a video or reading (summaries and
+        // flashcards): Ollama answers one request at a time on a CPU, so they just take turns.
+        ExecutorService llmWriter = worker(workers, "study-writer");
+        StudyGenerator.Descriptions descriptions = descriptions(youtubeKey);
+        StudyGenerator.Transcripts transcripts = transcripts();
+        StudyGenerator studyGenerator = studyGenerator(llm, transcripts, descriptions, dataSource, llmWriter);
+        FlashcardRepository flashcardSets = new FlashcardRepository(dataSource);
+        FlashcardGenerator flashcardGenerator = new FlashcardGenerator(flashcardSets, llm, transcripts, descriptions,
+                llmWriter);
+        DeckRepository decks = new DeckRepository(dataSource);
         // Typed topics are added instantly; the model reviews each one afterwards on its own thread
         // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
         AiTopicRepository aiTopics = new AiTopicRepository(dataSource);
@@ -310,7 +325,12 @@ public class App {
                 // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
                 new MissedQuestionController(new MissedQuestionRepository(dataSource), auth)::register,
                 new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth)::register,
-                new ReadingController(readingRepository)::register);
+                new ReadingController(readingRepository)::register,
+                // Flashcards from a video or Quick read, shared like summaries; saving them to a
+                // deck and reviewing need a login. Admins can have a bad set written again.
+                new FlashcardController(flashcardGenerator, decks, auth)::register,
+                new DeckController(decks, auth)::register,
+                new FlashcardAdminController(flashcardSets, admin)::register);
     }
 
     /** Sign-up, login, sessions and the password rules. */
@@ -342,18 +362,19 @@ public class App {
     }
 
     /**
-     * Quick reads: Wikipedia openings for each topic, looked up slowly in the background on a
-     * thread of their own (each request waits 7 seconds after the last, which mustn't hold up
-     * YouTube fetches). WIKIPEDIA_READINGS=false turns the lookups off, e.g. to work offline;
-     * already stored readings are still shown.
+     * Quick reads: openings from Wikipedia, Wikibooks and Wikiversity and arXiv abstracts for each
+     * topic, looked up slowly in the background on a thread of their own (each request waits
+     * seconds after the last, which mustn't hold up YouTube fetches). WIKIPEDIA_READINGS=false
+     * turns all lookups off, e.g. to work offline; READING_SOURCES picks which sources are used.
+     * Already stored readings are still shown either way.
      */
     private static void startReadingRefresher(Config settings, ReadingRepository readings,
                                               List<ExecutorService> workers) {
         if (!Boolean.parseBoolean(settings.get("WIKIPEDIA_READINGS", "true"))) {
             return;
         }
-        ReadingRefresher refresher = new ReadingRefresher(readings,
-                new WikipediaClient(settings.get("WIKIPEDIA_CONTACT", null)));
+        ReadingRefresher refresher = new ReadingRefresher(readings, ReadingSources.build(
+                settings.get("READING_SOURCES", null), settings.get("WIKIPEDIA_CONTACT", null)));
         scheduleFromNow(scheduledWorker(workers, "reading-refresher"), refresher, READING_REFRESH_EVERY);
     }
 
@@ -422,38 +443,47 @@ public class App {
         return new OllamaClient(ollamaUrl, model);
     }
 
-    /** Writes video summaries and quizzes in the background (see StudyGenerator). */
-    private static StudyGenerator studyGenerator(Llm llm, String youtubeKey, HikariDataSource dataSource,
-                                                 List<ExecutorService> workers) {
-        StudyGenerator.Descriptions descriptions = youtubeId -> Optional.empty();
-        if (youtubeKey != null) {
-            YouTubeClient youtube = new YouTubeClient(youtubeKey);
-            descriptions = youtubeId -> {
-                try {
-                    return youtube.description(youtubeId);
-                } catch (IOException e) {
-                    // the summary can still be written from the title
-                    log.warn("Couldn't get the description for video {}: {}", youtubeId, e.getMessage());
-                    return Optional.empty();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return Optional.empty();
-                }
-            };
+    /** Video descriptions from YouTube, for summaries and flashcards without captions. Empty without a key. */
+    private static StudyGenerator.Descriptions descriptions(String youtubeKey) {
+        if (youtubeKey == null) {
+            return youtubeId -> Optional.empty();
         }
-        // yt-dlp is only in the Docker image. Without it, summaries come from descriptions as before.
-        StudyGenerator.Transcripts transcripts = StudyGenerator.NO_TRANSCRIPTS;
+        YouTubeClient youtube = new YouTubeClient(youtubeKey);
+        return youtubeId -> {
+            try {
+                return youtube.description(youtubeId);
+            } catch (IOException e) {
+                // the summary can still be written from the title
+                log.warn("Couldn't get the description for video {}: {}", youtubeId, e.getMessage());
+                return Optional.empty();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            }
+        };
+    }
+
+    /** Video captions with yt-dlp, which is only in the Docker image. Without it, descriptions are used as before. */
+    private static StudyGenerator.Transcripts transcripts() {
         Optional<TranscriptFetcher> fetcher = TranscriptFetcher.installed();
         if (fetcher.isPresent()) {
-            transcripts = fetcher.get();
             log.info("Summaries read video transcripts when there are English captions");
-        } else {
-            log.info("Summaries use descriptions only: yt-dlp isn't installed");
+            return fetcher.get();
         }
-        // Its own thread: the model takes much longer than a YouTube search, and shouldn't hold
-        // up new topics' videos.
+        log.info("Summaries use descriptions only: yt-dlp isn't installed");
+        return StudyGenerator.NO_TRANSCRIPTS;
+    }
+
+    /**
+     * Writes video summaries and quizzes in the background (see StudyGenerator), on {@code worker}:
+     * its own thread, since the model takes much longer than a YouTube search and shouldn't hold up
+     * new topics' videos.
+     */
+    private static StudyGenerator studyGenerator(Llm llm, StudyGenerator.Transcripts transcripts,
+                                                 StudyGenerator.Descriptions descriptions,
+                                                 HikariDataSource dataSource, ExecutorService worker) {
         StudyGenerator generator = new StudyGenerator(new StudyRepository(dataSource), llm, transcripts, descriptions,
-                worker(workers, "study-writer"));
+                worker);
         // Loads the model in the background so the first summary doesn't wait ~10 seconds for it.
         // If Ollama isn't up yet this only logs a warning.
         generator.warmUp();

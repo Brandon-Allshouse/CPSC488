@@ -8,8 +8,8 @@ const alertVariants = cva('relative flex w-full items-start gap-3 rounded-lg bor
   variants: {
     variant: {
       default: 'bg-card text-card-foreground',
-      destructive: 'border-destructive/40 bg-destructive/10 text-destructive',
-      success: 'border-success/40 bg-success/10 text-success',
+      destructive: 'border-destructive/50 bg-destructive-soft text-destructive',
+      success: 'border-success/50 bg-success-soft text-success',
     },
   },
   defaultVariants: {

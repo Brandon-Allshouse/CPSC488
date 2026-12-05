@@ -12,11 +12,16 @@ import java.util.Locale;
 public record StudyMaterial(String summary, List<Question> questions, Source source) {
 
     /**
-     * The quiz's shape: at most 3 questions of exactly 4 options each. The answer routes, the
-     * parser and the quiz_attempts CHECKs in R__schema.sql all use these numbers.
+     * The quiz's shape: the model is asked for 5 questions of exactly 4 options each. The answer
+     * routes, the parser and the quiz_attempts CHECKs in R__schema.sql all use these numbers.
      */
-    public static final int MAX_QUESTIONS = 3;
+    public static final int MAX_QUESTIONS = 5;
     public static final int OPTIONS = 4;
+    /**
+     * Fewer usable questions than this and the reply counts as failed and is asked for again. A
+     * one- or two-question quiz is what we're moving away from, so it isn't worth saving.
+     */
+    public static final int MIN_QUESTIONS = 3;
 
     /** One multiple-choice question. answerIndex points into options (0-3). */
     public record Question(String question, List<String> options, int answerIndex, String explanation) {

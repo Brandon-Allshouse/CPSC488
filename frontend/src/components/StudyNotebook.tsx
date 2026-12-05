@@ -179,7 +179,7 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
         <select
           id="notebook-note-filter"
           aria-label="Filter notebook by notes"
-          className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="h-10 rounded-md border border-input bg-card px-3 text-sm shadow-xs outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
           value={filter}
           onChange={(event) => setFilter(event.target.value as NoteFilter)}
           disabled={loading || Boolean(loadError)}
@@ -220,13 +220,13 @@ export default function StudyNotebook({ videos, removing, onOpenVideo, onRemoveV
       </Table>
 
       {selected && (
-        <form id="notebook-note-editor" className="space-y-3 rounded-xl border bg-muted/20 p-4 sm:p-5" aria-label={'Study notes for ' + selected.title} onSubmit={(event) => { event.preventDefault(); void persistNote(draft); }}>
+        <form id="notebook-note-editor" className="space-y-3 rounded-xl border bg-muted p-4 sm:p-5" aria-label={'Study notes for ' + selected.title} onSubmit={(event) => { event.preventDefault(); void persistNote(draft); }}>
           <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-base font-semibold">Your notes</h3><p className="break-words text-sm text-muted-foreground">{selected.title}</p></div><Button size="icon" variant="ghost" aria-label="Close note editor" disabled={saving} onClick={closeEditor}><X aria-hidden="true" /></Button></div>
           <label htmlFor="study-note-text" className="block text-sm font-medium">Personal study notes</label>
           <textarea
             ref={textareaRef}
             id="study-note-text"
-            className="min-h-44 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm leading-relaxed shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+            className="min-h-44 w-full resize-y rounded-lg border border-input bg-card px-3 py-2 text-sm leading-relaxed shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
             value={draft}
             maxLength={MAX_STUDY_NOTE_LENGTH}
             disabled={saving}

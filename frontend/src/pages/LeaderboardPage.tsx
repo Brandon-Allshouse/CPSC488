@@ -143,7 +143,7 @@ function Board({ board, period, signedIn, hidden }: { board: LeaderboardBoard; p
 
       {board.top.length === 0 ? (
         <Card role="region" aria-label="Rankings" className="leaderboard-panel items-center gap-3 px-6 py-10 text-center">
-          <span className="flex size-14 items-center justify-center rounded-full bg-primary/15 text-primary">
+          <span className="flex size-14 items-center justify-center rounded-full bg-primary-soft text-primary">
             <Trophy aria-hidden="true" className="size-7" />
           </span>
           <p className="text-lg font-semibold">Nobody has points {when}</p>
@@ -169,7 +169,7 @@ function Board({ board, period, signedIn, hidden }: { board: LeaderboardBoard; p
                 return (
                   <TableRow
                     key={entry.username}
-                    className={cn('leaderboard-row', isYou && 'bg-primary/10 font-medium')}
+                    className={cn('leaderboard-row', isYou && 'bg-primary-soft font-medium hover:bg-primary-soft')}
                     aria-current={isYou ? 'true' : undefined}
                   >
                     <TableCell>#{entry.rank}</TableCell>

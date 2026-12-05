@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -109,5 +110,76 @@ class StudyRepositoryTest {
                 "INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', 's', '{}', 'm')"));
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(
                 "INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', '', '[{}]', 'm')"));
+    }
+
+    // A row as the 2-question prompt saved it: no quiz_version.
+    private static void addOldQuiz() {
+        TestDatabase.exec("""
+                INSERT INTO video_study (youtube_id, summary, questions, model)
+                VALUES ('video000001', 'Old one.', '[{"question":"Q?","options":["a","b","c","d"],"answerIndex":0,"explanation":"E."}]', 'm')
+                """);
+    }
+
+    @Test
+    void newQuizzesAreSavedWithTheCurrentVersionAndNeverToppedUp() {
+        repository.save("video000001", MATERIAL, "gemma4:e4b");
+        assertEquals(StudyPrompt.QUIZ_VERSION, TestDatabase.number("SELECT quiz_version FROM video_study"));
+        // MATERIAL has only one question, but the current prompt wrote it
+        assertTrue(repository.findOutdated("video000001").isEmpty());
+        assertEquals(Set.of("video000001"), repository.withMaterial(List.of("video000001")));
+    }
+
+    @Test
+    void anOldShortQuizIsOutdatedUntilToppedUp() {
+        addOldQuiz();
+        StudyMaterial old = repository.findOutdated("video000001").orElseThrow();
+        // a feed page lines it up for a top-up like a video with no quiz
+        assertEquals(Set.of(), repository.withMaterial(List.of("video000001")));
+
+        StudyMaterial topped = new StudyMaterial(old.summary(), List.of(old.questions().get(0), MATERIAL.questions().get(0)));
+        assertTrue(repository.topUp("video000001", old, topped));
+        assertEquals(topped, repository.find("video000001").orElseThrow());
+        assertTrue(repository.findOutdated("video000001").isEmpty());
+        assertEquals(Set.of("video000001"), repository.withMaterial(List.of("video000001")));
+        // a second top-up of the same old quiz finds nothing to change
+        assertFalse(repository.topUp("video000001", old, topped));
+    }
+
+    @Test
+    void topUpsCountTowardTheDailyLimit() {
+        addOldQuiz();
+        TestDatabase.exec("UPDATE video_study SET created_at = now() - interval '3 days'");
+        assertEquals(0, repository.writtenInLastDay());
+        StudyMaterial old = repository.findOutdated("video000001").orElseThrow();
+        repository.topUp("video000001", old, old);
+        assertEquals(1, repository.writtenInLastDay());
+    }
+
+    @Test
+    void anOldQuizThatAlreadyHasFiveQuestionsIsNotOutdated() {
+        String five = MATERIAL_JSON.repeat(5).replace("}{", "},{");
+        TestDatabase.exec("INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', 's', CAST(? AS jsonb), 'm')",
+                "[" + five + "]");
+        assertTrue(repository.findOutdated("video000001").isEmpty());
+    }
+
+    static final String MATERIAL_JSON = "{\"question\":\"Q?\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"E.\"}";
+
+    @Test
+    void theDatabaseAllowsUpToFiveQuestionsAndAnswersToQuestionFour() {
+        String five = "[" + MATERIAL_JSON.repeat(5).replace("}{", "},{") + "]";
+        String six = "[" + MATERIAL_JSON.repeat(6).replace("}{", "},{") + "]";
+        String insert = "INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', 's', CAST(? AS jsonb), 'm')";
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, six));
+        TestDatabase.exec(insert, five);
+
+        long user = TestDatabase.addUser("testuser");
+        String attempt = "INSERT INTO quiz_attempts (user_id, youtube_id, question_index, choice, correct, points) VALUES (?, 'video000001', ?, 0, true, 10)";
+        TestDatabase.exec(attempt, user, 4);
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(attempt, user, 5));
+        String clear = "INSERT INTO missed_question_clears (user_id, youtube_id, question_index) VALUES (?, 'video000001', ?)";
+        TestDatabase.exec(clear, user, 4);
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(clear, user, 5));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("UPDATE video_study SET quiz_version = 1"));
     }
 }

@@ -8,7 +8,7 @@ const SHOWN_SUBJECTS = 10;
 // Only features that exist today: the login page shouldn't promise anything we haven't built.
 const FEATURES: { icon: ReactNode; title: string; text: string }[] = [
   { icon: <PlaySquare />, title: 'A feed from your topics', text: 'Pick whole subjects or just parts, like Algebra 2.' },
-  { icon: <ListChecks />, title: 'Summaries and quizzes', text: 'Get a short summary and two questions on each video.' },
+  { icon: <ListChecks />, title: 'Summaries and quizzes', text: 'Get a short summary and a quiz of up to five questions on each video.' },
   { icon: <BookOpen />, title: 'Study notes', text: 'Save a video and write down what you learned.' },
   { icon: <ListVideo />, title: 'Playlists and history', text: 'Keep videos for later and find ones you watched.' },
 ];
