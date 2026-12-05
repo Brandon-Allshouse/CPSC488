@@ -41,7 +41,9 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   one click
 - A short summary and a 5-question quiz under every video, written from the video's captions (or its
   description when there are none) by a free AI model that runs on your own laptop (no API key, no cost).
-  It shows how many you've answered as you go and your score out of 5 at the end. Quizzes written
+  It goes one question at a time (Back and Next, with how many you've answered) and ends with your
+  score out of 5 and a way to review your answers. The summary and quiz sit beside the video on wide
+  screens and scroll under it on narrow ones, so the video always stays in view. Quizzes written
   before the switch from 2 questions get 3 more added in the background the next time they're opened,
   so answers and points already earned keep pointing at the same questions
   Signed-in users can report one that's wrong with the small "Report" link under it
@@ -52,12 +54,13 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
   try, grouped by topic. Retry any of them (retries don't change your points); get one right and
   it's cleared from the list
-- Flashcards: under a video's summary and on every Quick read, "Show flashcards" gives 6 to 10
-  cards on its key terms, written once by the same local AI and shared by everyone. Flip them with
-  a click, Space or Enter. Signed-in users add one card or the whole set to My flashcards and study
-  them on Your videos → Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got
-  it" moves a card up a box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends
-  it back to box 1. Guests can read and flip cards but not save them
+- Flashcards in the feed: every few videos, a Flashcards card with a few random cards about your
+  topics, written by the same local AI in the background from the Quick reads (Wikipedia,
+  Wikibooks, Wikiversity and arXiv) and credited to their source. Flip them with a click, Space or
+  Enter. Signed-in users add the ones they want to My flashcards and study them on Your videos →
+  Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got it" moves a card up a
+  box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends it back to box 1.
+  Guests can flip cards but not save them
 - Add any topic: type one to three words ("black holes", "guitar") and press Enter. You get the
   topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards,
   and only you see yours until it has (signed-in users; guests can pick topics we already have)
@@ -571,8 +574,8 @@ right retry clears one (retries never score). See [docs/api.md](docs/api.md#miss
 
 ### Flashcards API
 
-A video's or Quick read's cards (`/api/videos/{youtubeId}/flashcards`,
-`/api/readings/{readingId}/flashcards`, public) and each user's deck and reviews (`/api/me/flashcards`).
+The feed's cards (`/api/flashcards?topics=`, public) and each user's deck and reviews
+(`/api/me/flashcards`).
 See [docs/api.md](docs/api.md#flashcards-api).
 
 ### Topic finder API
@@ -723,8 +726,8 @@ This is a class project, so scope is going to move around as we go. Rough direct
 4. **Done:** the first Duolingo piece: an LLM summary and quiz questions for each video, from a free
    model running locally in Ollama. **Done:** scoring (first answers saved and checked on the
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions
-   (Your videos → Review). **Done:** flashcards from videos and Quick reads, with a personal deck
-   and Leitner-box reviews (Your videos → Flashcards)
+   (Your videos → Review). **Done:** flashcards in the feed, written in the background from Quick
+   reads, with a personal deck and Leitner-box reviews (Your videos → Flashcards)
 5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, Wikibooks, Wikiversity
    and arXiv, each through its official keyless API (see "Quick reads" in docs/architecture.md for
    why these four, and why OpenStax, Project Gutenberg, Open Library and NASA weren't used).
@@ -753,9 +756,9 @@ checked on the server; signed-in users earn points and a daily streak and show u
 leaderboard (or hide from it), and can report a wrong summary or quiz for an admin to rewrite.
 Signed-in users can also type any topic on the interests page and get it in about a second, new
 ones included; an AI reviews new topics afterwards and admins can remove them. The feed also
-shows Quick reads from Wikipedia, Wikibooks, Wikiversity and arXiv. Any video or Quick read can
-give a set of AI-written flashcards, which signed-in users save to their own deck and review on a
-Leitner schedule. Accounts can turn on two-step
+shows Quick reads from Wikipedia, Wikibooks, Wikiversity and arXiv. Every few videos the
+feed also shows a few AI-written flashcards about the picked topics, written in the background from
+those Quick reads; signed-in users save them to their own deck and review it on a Leitner schedule. Accounts can turn on two-step
 verification with an authenticator app, and change their password or username.
 
 Backend tests cover the logic, every repository's SQL against a real Postgres, and the auth, feed,

@@ -5,8 +5,7 @@ import {
   addToDeck,
   fetchAdminFlashcardSets,
   fetchDeck,
-  fetchReadingFlashcards,
-  fetchVideoFlashcards,
+  fetchFeedFlashcards,
   removeFromDeck,
   reviewCard,
   rewriteFlashcardSet,
@@ -15,18 +14,48 @@ import {
 vi.mock('./client', async (load) => ({ ...await load<typeof import('./client')>(), request: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
 
+function feedCard(id: number) {
+  return {
+    id,
+    front: 'Chlorophyll',
+    back: 'The green pigment.',
+    topicId: 3,
+    topicName: 'Biology',
+    source: 'wikipedia' as const,
+    sourceName: 'Wikipedia',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    title: 'Chlorophyll',
+    url: 'https://en.wikipedia.org/?curid=5',
+    saved: false,
+  };
+}
+
 describe('flashcards API', () => {
-  it('asks for a video set and a reading set by their ids', async () => {
-    vi.mocked(request).mockResolvedValue({ status: 'pending', signedIn: false });
-    await expect(fetchVideoFlashcards('video000001')).resolves.toEqual({ status: 'pending', signedIn: false });
-    expect(request).toHaveBeenCalledWith('/api/videos/video000001/flashcards');
-    await fetchReadingFlashcards(12);
-    expect(request).toHaveBeenCalledWith('/api/readings/12/flashcards');
+  it("asks for the feed's cards by topics, seed and page", async () => {
+    vi.mocked(request).mockResolvedValue({ signedIn: true, cards: [feedCard(1)] });
+    await expect(fetchFeedFlashcards([3, 4], 42, 1)).resolves.toEqual({ signedIn: true, cards: [feedCard(1)] });
+    expect(request).toHaveBeenCalledWith('/api/flashcards?topics=3%2C4&seed=42&page=1');
+    await fetchFeedFlashcards([3], 1);
+    expect(request).toHaveBeenLastCalledWith('/api/flashcards?topics=3&seed=1&page=0');
   });
 
-  it('encodes the video id so it stays one path segment', async () => {
-    await fetchVideoFlashcards('bad/id?x');
-    expect(request).toHaveBeenCalledWith('/api/videos/bad%2Fid%3Fx/flashcards');
+  it('drops cards with a link or license the backend never builds', async () => {
+    vi.mocked(request).mockResolvedValue({
+      signedIn: 'yes',
+      cards: [
+        feedCard(1),
+        { ...feedCard(2), url: 'javascript:alert(1)' },
+        { ...feedCard(3), url: 'https://evil.example/?curid=1' },
+        { ...feedCard(4), source: 'blog' },
+        { ...feedCard(5), licenseUrl: 'https://evil.example/license' },
+        { ...feedCard(6), source: 'arxiv', url: 'https://arxiv.org/abs/2301.01234' },
+      ],
+    });
+    const result = await fetchFeedFlashcards([3], 1);
+    expect(result.cards.map((card) => card.id)).toEqual([1, 6]);
+    // only a real true counts as signed in
+    expect(result.signedIn).toBe(false);
   });
 
   it('loads the deck from the signed-in user route', async () => {

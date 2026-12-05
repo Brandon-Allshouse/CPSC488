@@ -1,6 +1,5 @@
 package edu.cpsc488.brainfeed.flashcards;
 
-import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.User;
@@ -10,106 +9,106 @@ import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
 /**
- * The shared flashcard sets ("Flashcards API" in docs/api.md):
- * <ul>
- *   <li>GET /api/videos/{youtubeId}/flashcards: a video's cards</li>
- *   <li>GET /api/readings/{readingId}/flashcards: a Quick read's cards, by its reading id</li>
- * </ul>
- * Public like the summaries, so guests can read and flip cards too; only saving them to a deck
- * needs a login ({@link DeckController}). Asking for a set that doesn't exist yet starts writing
- * it; {@link FlashcardGenerator} keeps that bounded.
+ * GET /api/flashcards: shuffled flashcards about the topics a feed is built from, for the feed's
+ * Flashcards cards ("Flashcards API" in docs/api.md). Public like the feed and /api/readings, so
+ * guests can flip cards too; saving them needs a login ({@link DeckController}). It only reads
+ * sets {@link FlashcardWriter} already wrote, so it never starts any model work.
  */
 public class FlashcardController {
 
-    static final String READING_NOT_FOUND = "Quick read not found.";
+    // The feed shows a few cards after every few videos, so 40 covers 50+ videos of scrolling.
+    static final int MAX_LIMIT = 40;
+    static final int DEFAULT_LIMIT = 40;
+    // Past this many pages the feed has long run out of videos to put them between.
+    static final int MAX_PAGE = 20;
 
-    private final FlashcardGenerator generator;
+    /** The parsed query: 1-200 topic ids, a seed, a page and how many cards per page. */
+    record CardsQuery(Set<Integer> topicIds, long seed, int page, int limit) {
+    }
+
+    private final FlashcardRepository sets;
     private final DeckRepository decks;
     private final Function<Context, Optional<User>> currentUser;
-    // Polled every few seconds while a set is written, like the summaries. This only stops a
-    // flood; new sets have their own per-IP and daily limits in the generator.
+    // The feed asks about once per visit, so this is the same generous number as its other reads
+    // (see FeedController); it only stops a flood. Counted before the query is even parsed.
     private final RequestLimit limit = RequestLimit.perIp("flashcards_reads_rate_limited",
             FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
     /** Wired up in App; the user (for the "saved" marks) comes from the session cookie. */
-    public FlashcardController(FlashcardGenerator generator, DeckRepository decks, AuthController auth) {
-        this(generator, decks, auth::currentUser);
+    public FlashcardController(FlashcardRepository sets, DeckRepository decks, AuthController auth) {
+        this(sets, decks, auth::currentUser);
     }
 
     /** Lets tests stand in for the session lookup. */
-    FlashcardController(FlashcardGenerator generator, DeckRepository decks,
-                        Function<Context, Optional<User>> currentUser) {
-        this.generator = generator;
+    FlashcardController(FlashcardRepository sets, DeckRepository decks, Function<Context, Optional<User>> currentUser) {
+        this.sets = sets;
         this.decks = decks;
         this.currentUser = currentUser;
     }
 
-    /** Adds the two set routes. */
+    /** Adds GET /api/flashcards. */
     public void register(RoutesConfig routes) {
-        routes.get("/api/videos/{youtubeId}/flashcards", this::handleVideo);
-        routes.get("/api/readings/{readingId}/flashcards", this::handleReading);
+        routes.get("/api/flashcards", this::handleCards);
     }
 
-    /** GET /api/videos/{youtubeId}/flashcards: the cards, or a status while they're written. */
-    private void handleVideo(Context ctx) {
+    /** GET /api/flashcards?topics=1,2&seed=&page=&limit=: one page of cards, shuffled by the seed. */
+    private void handleCards(Context ctx) {
         limit.checkIp(ctx);
-        String youtubeId = FeedController.checkYoutubeId(ctx.pathParam("youtubeId"));
-        FlashcardGenerator.Result result = generator.request(FlashcardSource.video(youtubeId), ctx.ip());
-        if (result.status() == FlashcardGenerator.Status.NOT_FOUND) {
-            throw ApiException.notFound(FeedController.VIDEO_NOT_FOUND);
-        }
-        ctx.json(body(result, currentUser.apply(ctx)));
-    }
-
-    /** GET /api/readings/{readingId}/flashcards: the same for a Quick read people can see. */
-    private void handleReading(Context ctx) {
-        limit.checkIp(ctx);
-        long readingId = parseReadingId(ctx.pathParam("readingId"));
-        FlashcardGenerator.Result result = generator.request(FlashcardSource.reading(readingId), ctx.ip());
-        if (result.status() == FlashcardGenerator.Status.NOT_FOUND) {
-            throw ApiException.notFound(READING_NOT_FOUND);
-        }
-        ctx.json(body(result, currentUser.apply(ctx)));
+        CardsQuery query = parseQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"),
+                ctx.queryParam("limit"));
+        List<FlashcardRepository.FeedCard> cards = sets.forTopics(query.topicIds(), query.seed(), query.limit(),
+                query.page() * query.limit());
+        ctx.json(body(cards, currentUser.apply(ctx)));
     }
 
     /**
-     * The response: the status, and for a ready set its title, what it was written from and the
-     * cards, each marked saved if it's already in the signed-in user's deck. Every string on a
-     * card came from the LLM (checked by FlashcardParser), so the page shows it as plain text.
+     * The response: the cards, each marked saved if it's already in the signed-in caller's deck
+     * (never anyone else's), and whether the caller is signed in, so the page knows whether to
+     * offer saving. Card text came from the LLM and titles from the source sites: plain text only.
      */
-    Map<String, Object> body(FlashcardGenerator.Result result, Optional<User> user) {
+    Map<String, Object> body(List<FlashcardRepository.FeedCard> cards, Optional<User> user) {
+        Set<Long> saved = user.isEmpty() || cards.isEmpty() ? Set.of()
+                : decks.savedAmong(user.get().id(), cards.stream().map(FlashcardRepository.FeedCard::id).toList());
+        List<Map<String, Object>> list = cards.stream().map(card -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", card.id());
+            item.put("front", card.front());
+            item.put("back", card.back());
+            item.put("topicId", card.topicId());
+            item.put("topicName", card.topicName());
+            item.put("source", card.source());
+            item.put("sourceName", card.sourceName());
+            item.put("license", card.license());
+            item.put("licenseUrl", card.licenseUrl());
+            item.put("title", card.title());
+            item.put("url", card.url());
+            item.put("saved", saved.contains(card.id()));
+            return item;
+        }).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("status", result.status().name().toLowerCase(Locale.ROOT));
         body.put("signedIn", user.isPresent());
-        FlashcardRepository.SavedSet set = result.set();
-        if (set != null) {
-            Set<Long> saved = user.isEmpty() ? Set.of()
-                    : decks.savedAmong(user.get().id(), set.cards().stream().map(FlashcardRepository.SavedCard::id).toList());
-            body.put("title", set.title());
-            body.put("source", set.source());
-            List<Map<String, Object>> cards = set.cards().stream()
-                    .map(card -> Map.<String, Object>of("id", card.id(), "front", card.front(), "back", card.back(),
-                            "saved", saved.contains(card.id())))
-                    .toList();
-            body.put("cards", cards);
-        }
+        body.put("cards", list);
         return body;
     }
 
-    /** A reading id from the URL: plain digits, at least 1, or a 400. */
-    static long parseReadingId(String text) {
-        Long id = NumberInput.parse(text);
-        if (id == null || id < 1 || !text.equals(text.strip())) {
-            throw ApiException.badRequest("Invalid reading id.");
-        }
-        return id;
+    /**
+     * The same topic and seed rules as the feed and /api/readings (see NumberInput), plus an
+     * optional page (0 to {@link #MAX_PAGE}) and limit (1 to {@link #MAX_LIMIT}); anything else is
+     * a 400 saying what's wrong. Ids that aren't topics just match nothing.
+     */
+    static CardsQuery parseQuery(String topicsParam, String seedParam, String pageParam, String limitParam) {
+        Set<Integer> ids = new LinkedHashSet<>(NumberInput.topicIds(topicsParam));
+        long seed = NumberInput.wholeNumber(seedParam, "Seed", 0L);
+        int page = NumberInput.wholeNumber(pageParam, "Page", 0, 0, MAX_PAGE);
+        int limit = NumberInput.wholeNumber(limitParam, "Limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
+        return new CardsQuery(ids, seed, page, limit);
     }
 }

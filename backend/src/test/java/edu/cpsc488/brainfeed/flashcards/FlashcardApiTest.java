@@ -25,18 +25,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// The flashcard routes over real HTTP, wired like App.java against a real database. The model is a
-// fake that answers right away, on the request's own thread.
+// The flashcard routes over real HTTP, wired like App.java against a real database. The sets are
+// saved straight through the repository, as FlashcardWriter would.
 class FlashcardApiTest {
 
-    static final String VIDEO = "video000001";
-    static final String VIDEO_CARDS = "/api/videos/" + VIDEO + "/flashcards";
     static final String DECK = "/api/me/flashcards";
     static final String REGISTER = "{\"email\":\"test@sru.edu\",\"username\":\"testuser\",\"password\":\"quiet lemon river walk\"}";
     static final String REGISTER_OTHER = "{\"email\":\"other@sru.edu\",\"username\":\"otheruser\",\"password\":\"quiet lemon river walk\"}";
@@ -48,7 +45,8 @@ class FlashcardApiTest {
 
     ApiServer server;
     int space;
-    final FlashcardGeneratorTest.FakeLlm llm = new FlashcardGeneratorTest.FakeLlm();
+    long reading;
+    String feedCards;
 
     @BeforeEach
     void setUp() {
@@ -59,18 +57,18 @@ class FlashcardApiTest {
                 new PasswordHasher(new byte[32], 2), new PasswordPolicy(password -> false), TestMfa.service(data), false);
         FlashcardRepository sets = new FlashcardRepository(data);
         DeckRepository decks = new DeckRepository(data);
-        FlashcardGenerator generator = new FlashcardGenerator(sets, llm, id -> Optional.empty(),
-                id -> Optional.of("Stars are huge balls of hot gas."), Runnable::run);
         AdminController admin = new AdminController(new AdminRepository(data), auth);
         server = new ApiServer(routes -> {
             auth.register(routes);
             admin.register(routes);
-            new FlashcardController(generator, decks, auth).register(routes);
+            new FlashcardController(sets, decks, auth).register(routes);
             new DeckController(decks, auth).register(routes);
             new FlashcardAdminController(sets, admin).register(routes);
         });
         space = TestDatabase.topicId("Space");
-        TestDatabase.addVideo(VIDEO, space);
+        reading = FlashcardRepositoryTest.addReading(space, "wikibooks");
+        sets.save(reading, "Outer space", FlashcardRepositoryTest.cards(6), "m");
+        feedCards = "/api/flashcards?topics=" + space + "&seed=1";
     }
 
     @AfterEach
@@ -78,17 +76,16 @@ class FlashcardApiTest {
         server.close();
     }
 
-    /** The video's cards, written on the first request (the fake model is instant). */
-    private JsonNode videoCards() {
-        server.get(VIDEO_CARDS);
-        HttpResponse<String> response = server.get(VIDEO_CARDS);
+    /** The feed's cards for Space. */
+    private JsonNode cards() {
+        HttpResponse<String> response = server.get(feedCards);
         assertEquals(200, response.statusCode(), response.body());
         return server.json(response);
     }
 
-    private List<Long> cardIds(JsonNode set) {
+    private List<Long> cardIds(JsonNode body) {
         List<Long> ids = new ArrayList<>();
-        set.get("cards").forEach(card -> ids.add(card.get("id").asLong()));
+        body.get("cards").forEach(card -> ids.add(card.get("id").asLong()));
         return ids;
     }
 
@@ -107,29 +104,66 @@ class FlashcardApiTest {
     }
 
     @Test
-    void guestsGetCardsWrittenAndCanReadThem() {
-        HttpResponse<String> first = server.get(VIDEO_CARDS);
-        assertEquals(200, first.statusCode());
-        // the fake model wrote them during the request; a real one says pending first
-        assertEquals("pending", server.json(first).get("status").asText());
-        JsonNode set = videoCards();
-        assertEquals("ready", set.get("status").asText());
-        assertFalse(set.get("signedIn").asBoolean());
-        assertEquals("Video " + VIDEO, set.get("title").asText());
-        assertEquals("description", set.get("source").asText());
-        assertEquals(6, set.get("cards").size());
-        JsonNode card = set.get("cards").get(0);
-        assertEquals("Photosynthesis", card.get("front").asText());
+    void guestsGetTheFeedsCardsWithTheirSourceCredited() {
+        JsonNode body = cards();
+        assertFalse(body.get("signedIn").asBoolean());
+        assertEquals(6, body.get("cards").size());
+        JsonNode card = body.get("cards").get(0);
+        assertEquals("Space", card.get("topicName").asText());
+        assertEquals(space, card.get("topicId").asInt());
+        assertEquals("wikibooks", card.get("source").asText());
+        assertEquals("Wikibooks", card.get("sourceName").asText());
+        assertEquals("CC BY-SA 4.0", card.get("license").asText());
+        assertTrue(card.get("licenseUrl").asText().startsWith("https://creativecommons.org/"));
+        assertEquals("Outer space", card.get("title").asText());
+        assertTrue(card.get("url").asText().startsWith("https://en.wikibooks.org/?curid="));
         assertFalse(card.get("saved").asBoolean());
-        // written once, shared after that
-        assertEquals(1, llm.prompts.size());
-        videoCards();
-        assertEquals(1, llm.prompts.size());
+        // nothing about any user is in it
+        assertFalse(card.has("userId") || body.has("user"));
+    }
+
+    @Test
+    void theSameSeedGivesTheSameOrderAndPagesDontOverlap() {
+        List<Long> all = cardIds(cards());
+        assertEquals(all, cardIds(cards()));
+        List<Long> first = cardIds(server.json(server.get(feedCards + "&limit=4&page=0")));
+        List<Long> second = cardIds(server.json(server.get(feedCards + "&limit=4&page=1")));
+        assertEquals(4, first.size());
+        assertEquals(2, second.size());
+        assertTrue(second.stream().noneMatch(first::contains));
+        assertEquals(all.subList(0, 4), first);
+    }
+
+    @Test
+    void topicsWithoutCardsGetAnEmptyList() {
+        JsonNode body = server.json(server.get("/api/flashcards?topics=" + TestDatabase.topicId("History")));
+        assertEquals(0, body.get("cards").size());
+        assertEquals(0, server.json(server.get("/api/flashcards?topics=999999")).get("cards").size());
+    }
+
+    @Test
+    void badQueriesAreA400() {
+        for (String query : List.of("", "?topics=", "?topics=abc", "?topics=1,,2", "?topics=1&seed=x",
+                "?topics=1&page=-1", "?topics=1&page=21", "?topics=1&limit=0", "?topics=1&limit=41",
+                "?topics=1&limit=1.5")) {
+            assertEquals(400, server.get("/api/flashcards" + query).statusCode(), query);
+        }
+        StringBuilder tooMany = new StringBuilder("1");
+        for (int i = 2; i <= FeedController.MAX_TOPICS_PER_REQUEST + 1; i++) {
+            tooMany.append(',').append(i);
+        }
+        assertEquals(400, server.get("/api/flashcards?topics=" + tooMany).statusCode());
+    }
+
+    @Test
+    void theOldPerVideoAndPerReadingRoutesAreGone() {
+        assertEquals(404, server.get("/api/videos/video000001/flashcards").statusCode());
+        assertEquals(404, server.get("/api/readings/" + reading + "/flashcards").statusCode());
     }
 
     @Test
     void guestsCantSaveOrReview() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         assertEquals(401, add(ids).statusCode());
         assertEquals(401, server.get(DECK).statusCode());
         assertEquals(401, review(ids.get(0), GOT_IT).statusCode());
@@ -138,70 +172,18 @@ class FlashcardApiTest {
     }
 
     @Test
-    void unknownSourcesAreA404AndBadIdsA400() {
-        assertEquals(404, server.get("/api/videos/video000002/flashcards").statusCode());
-        assertEquals(400, server.get("/api/videos/bad!/flashcards").statusCode());
-        assertEquals(404, server.get("/api/readings/999999999/flashcards").statusCode());
-        for (String bad : List.of("0", "-1", "abc", "1.5", "99999999999999999999")) {
-            assertEquals(400, server.get("/api/readings/" + bad + "/flashcards").statusCode(), bad);
-        }
-        assertTrue(llm.prompts.isEmpty());
-    }
-
-    @Test
-    void aQuickReadGetsItsOwnCards() {
-        long reading = FlashcardRepositoryTest.addReading(space, "wikibooks");
-        String path = "/api/readings/" + reading + "/flashcards";
-        server.get(path);
-        JsonNode set = server.json(server.get(path));
-        assertEquals("ready", set.get("status").asText());
-        assertEquals("reading", set.get("source").asText());
-        assertEquals("Outer space", set.get("title").asText());
-        assertTrue(llm.prompts.get(0).contains("Kind: article"));
-
-        assertTrue(llm.prompts.get(0).contains("From: Wikibooks"));
-
-        // hidden by an admin: gone for everyone
-        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE id = ?", reading);
-        assertEquals(404, server.get(path).statusCode());
-    }
-
-    @Test
-    void aReadingRefreshedWithAnotherItemGetsNewCards() {
-        long reading = FlashcardRepositoryTest.addReading(space);
-        String path = "/api/readings/" + reading + "/flashcards";
-        server.get(path);
-        List<Long> first = cardIds(server.json(server.get(path)));
-        server.send("POST", "/api/auth/register", REGISTER);
-        add(first);
-
-        // the same page, touched up: the cards and the deck stay
-        TestDatabase.exec("UPDATE topic_readings SET extract = extract || ' More text.' WHERE id = ?", reading);
-        assertEquals(first, cardIds(server.json(server.get(path))));
-        assertEquals(6, deck().get("total").asInt());
-
-        // a refresh found another page: the old set and the saved copies go, and new cards are written
-        TestDatabase.exec("UPDATE topic_readings SET title = 'Interstellar medium', page_id = 2 WHERE id = ?", reading);
-        assertEquals("pending", server.json(server.get(path)).get("status").asText());
-        JsonNode fresh = server.json(server.get(path));
-        assertEquals("Interstellar medium", fresh.get("title").asText());
-        assertTrue(cardIds(fresh).stream().noneMatch(first::contains));
-        assertEquals(0, deck().get("total").asInt());
-    }
-
-    @Test
     void savingReviewingAndRemovingCards() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
 
         HttpResponse<String> added = add(ids);
         assertEquals(200, added.statusCode(), added.body());
         assertEquals(6, server.json(added).get("added").asInt());
         assertEquals(6, server.json(added).get("total").asInt());
-        // the set now marks them saved
-        JsonNode set = videoCards();
-        assertTrue(set.get("signedIn").asBoolean());
-        set.get("cards").forEach(card -> assertTrue(card.get("saved").asBoolean()));
+        // the feed now marks them saved, for this user only
+        JsonNode body = cards();
+        assertTrue(body.get("signedIn").asBoolean());
+        body.get("cards").forEach(card -> assertTrue(card.get("saved").asBoolean()));
 
         JsonNode deck = deck();
         assertEquals(6, deck.get("total").asInt());
@@ -210,7 +192,10 @@ class FlashcardApiTest {
         assertEquals(6, deck.get("boxes").get(0).asInt());
         assertTrue(deck.get("nextDueAt").isNull());
         JsonNode first = deck.get("cards").get(0);
-        assertEquals(VIDEO, first.get("youtubeId").asText());
+        assertEquals(reading, first.get("readingId").asLong());
+        assertEquals("Wikibooks", first.get("sourceName").asText());
+        assertEquals("Space", first.get("topicName").asText());
+        assertFalse(first.has("youtubeId"));
         assertTrue(first.get("due").asBoolean());
 
         HttpResponse<String> gotIt = review(ids.get(0), GOT_IT);
@@ -229,11 +214,16 @@ class FlashcardApiTest {
         assertEquals(5, deck().get("total").asInt());
         // adding a card that's already in the deck adds nothing
         assertEquals(0, server.json(add(ids.subList(0, 1))).get("added").asInt());
+
+        // someone else sees the same cards, not marked as theirs
+        server.clearCookies();
+        server.send("POST", "/api/auth/register", REGISTER_OTHER);
+        cards().get("cards").forEach(card -> assertFalse(card.get("saved").asBoolean()));
     }
 
     @Test
     void someoneElsesCardsCantBeReviewedOrRemoved() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
         add(ids);
         server.clearCookies();
@@ -247,7 +237,7 @@ class FlashcardApiTest {
 
     @Test
     void badBodiesAndIdsAreA400() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
         for (String body : List.of("{}", "{\"cardIds\":[]}", "{\"cardIds\":\"1\"}", "{\"cardIds\":[\"1\"]}",
                 "{\"cardIds\":[1.5]}", "{\"cardIds\":[0]}", "{\"cardIds\":[-3]}", "{\"cardIds\":[null]}",
@@ -275,20 +265,10 @@ class FlashcardApiTest {
 
     @Test
     void aFullDeckIsA409() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
-        long user = TestDatabase.number("SELECT id FROM users WHERE username = 'testuser'");
-        // fill the deck with cards from other sets, straight in the database
-        TestDatabase.exec("""
-                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at)
-                SELECT 'filler' || lpad(g::text, 5, '0'), ?, 'Filler', 'Test Channel', now()
-                FROM generate_series(1, 50) g""", space);
-        TestDatabase.exec("INSERT INTO flashcard_sets (youtube_id, source, title, model) "
-                + "SELECT youtube_id, 'transcript', 'Filler', 'm' FROM videos WHERE title = 'Filler'");
-        TestDatabase.exec("INSERT INTO flashcards (set_id, position, front, back) SELECT s.id, p, 'T' || p, 'M' || p "
-                + "FROM flashcard_sets s, generate_series(0, 9) p WHERE s.title = 'Filler'");
-        TestDatabase.exec("INSERT INTO user_flashcards (user_id, card_id) SELECT ?, f.id FROM flashcards f "
-                + "JOIN flashcard_sets s ON s.id = f.set_id WHERE s.title = 'Filler'", user);
+        FlashcardRepositoryTest.fillDeck(TestDatabase.number("SELECT id FROM users WHERE username = 'testuser'"),
+                DeckRepository.MAX_CARDS);
         HttpResponse<String> full = add(ids);
         assertEquals(409, full.statusCode());
         assertEquals(DeckController.DECK_FULL, server.json(full).get("error").asText());
@@ -297,7 +277,7 @@ class FlashcardApiTest {
 
     @Test
     void writesNeedJsonFromOurSite() {
-        List<Long> ids = cardIds(videoCards());
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
         HttpResponse<String> form = server.send(server.builder(DECK)
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -317,7 +297,7 @@ class FlashcardApiTest {
         // SecurityLog is static, like in App; undone below so other tests don't write here
         SecurityLog.writeTo(file);
         try {
-            List<Long> ids = cardIds(videoCards());
+            List<Long> ids = cardIds(cards());
             server.send("POST", "/api/auth/register", REGISTER);
             // bad requests count too, since the limit is checked before the input
             for (int i = 0; i < FeedController.WRITES_PER_USER_PER_MINUTE; i++) {
@@ -333,33 +313,31 @@ class FlashcardApiTest {
     }
 
     @Test
-    void oneIpCanOnlyStartSoManyNewSetsAnHour() {
-        for (int i = 0; i <= FlashcardGenerator.NEW_PER_IP_PER_HOUR; i++) {
-            TestDatabase.addVideo(String.format("newvid%05d", i), space);
+    void tooManyFeedCardReadsGetA429() {
+        int[] byStatus = new int[600];
+        int sent = FeedController.READS_PER_IP_PER_MINUTE + 5;
+        // junk counts too, since the limit is checked before the query is read
+        for (int i = 0; i < sent; i++) {
+            byStatus[server.get("/api/flashcards?topics=abc").statusCode()]++;
         }
-        for (int i = 0; i < FlashcardGenerator.NEW_PER_IP_PER_HOUR; i++) {
-            assertEquals("pending", server.json(server.get("/api/videos/" + String.format("newvid%05d", i)
-                    + "/flashcards")).get("status").asText());
-        }
-        String last = "/api/videos/" + String.format("newvid%05d", FlashcardGenerator.NEW_PER_IP_PER_HOUR) + "/flashcards";
-        assertEquals("busy", server.json(server.get(last)).get("status").asText());
-        // sets already written are still served
-        assertEquals("ready", server.json(server.get("/api/videos/newvid00000/flashcards")).get("status").asText());
+        ApiServer.assertGetBurstLimited(byStatus, 400, FeedController.READS_PER_IP_PER_MINUTE, sent, "flashcards");
     }
 
     @Test
     void adminsCanSeeAndRewriteASet() {
-        JsonNode set = videoCards();
+        List<Long> ids = cardIds(cards());
         server.send("POST", "/api/auth/register", REGISTER);
         long admin = TestDatabase.number("SELECT id FROM users WHERE username = 'testuser'");
         TestDatabase.makeAdmin(admin);
-        add(cardIds(set));
+        add(ids);
 
-        HttpResponse<String> list = server.get("/api/admin/flashcards?q=video");
+        HttpResponse<String> list = server.get("/api/admin/flashcards?q=outer");
         assertEquals(200, list.statusCode(), list.body());
         JsonNode first = server.json(list).get("sets").get(0);
         assertEquals(6, first.get("cards").size());
         assertEquals(1, first.get("savedBy").asInt());
+        assertEquals(reading, first.get("readingId").asLong());
+        assertEquals("Wikibooks", first.get("sourceName").asText());
         long setId = first.get("id").asLong();
         assertEquals(0, server.json(server.get("/api/admin/flashcards?q=nothing")).get("sets").size());
 
@@ -370,9 +348,7 @@ class FlashcardApiTest {
         assertEquals(204, server.send("POST", rewrite, "{\"reason\":\"Wrong answers\"}").statusCode());
         assertEquals(404, server.send("POST", rewrite, "{\"reason\":\"Wrong answers\"}").statusCode());
         assertEquals(0, deck().get("total").asInt());
+        assertEquals(0, cards().get("cards").size());
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM admin_actions WHERE action = 'rewrite_flashcards'"));
-        // the next person to open the video gets a new set
-        assertEquals("pending", server.json(server.get(VIDEO_CARDS)).get("status").asText());
-        assertEquals(2, llm.prompts.size());
     }
 }

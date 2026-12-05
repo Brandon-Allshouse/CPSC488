@@ -6,7 +6,6 @@ import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type VideoStud
 import StudyBox, { STUDY_GIVE_UP_MS, STUDY_POLL_MS, STUDY_SLOW_AFTER_MS, STUDY_SLOW_POLL_MS } from './StudyBox';
 
 vi.mock('../api/study', () => ({ fetchVideoStudy: vi.fn(), answerVideoQuestion: vi.fn() }));
-vi.mock('../api/flashcards', () => ({ fetchVideoFlashcards: vi.fn(), fetchReadingFlashcards: vi.fn(), addToDeck: vi.fn() }));
 
 const ready: VideoStudy = {
   status: 'ready',
@@ -30,13 +29,6 @@ afterEach(() => {
 });
 
 describe('StudyBox', () => {
-  it('has a Flashcards section under the summary that waits for its own click', () => {
-    render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
-    expect(screen.getByRole('region', { name: 'Flashcards for this video' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Show flashcards' })).toBeTruthy();
-    expect(fetchVideoStudy).not.toHaveBeenCalled();
-  });
-
   it('waits for a click before asking the backend', () => {
     render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
     expect(screen.getByText('Video Summary')).toBeTruthy();
@@ -52,13 +44,14 @@ describe('StudyBox', () => {
     expect(fetchVideoStudy).toHaveBeenCalledWith('dQw4w9WgXcQ');
   });
 
-  it('shows the summary, both questions and the AI note', async () => {
+  it('shows the summary, the first question and the AI note', async () => {
     vi.mocked(fetchVideoStudy).mockResolvedValue(ready);
     render(<StudyBox youtubeId="dQw4w9WgXcQ" />);
     fireEvent.click(screen.getByRole('button', { name: 'Summarize and quiz me' }));
     expect(await screen.findByText(ready.summary)).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Question 1 of 2 What do plants use to make food?' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Question 2 of 2 Where does photosynthesis happen?' })).toBeTruthy();
+    // one question at a time, so 5 of them fit under the video
+    expect(screen.queryByText('Where does photosynthesis happen?')).toBeNull();
     expect(screen.getByText('Answered 0 of 2')).toBeTruthy();
     expect(screen.getByText(/Written by AI/)).toBeTruthy();
   });
@@ -213,6 +206,15 @@ describe('StudyBox', () => {
   });
 });
 
+const five: VideoStudy = {
+  status: 'ready',
+  summary: 'Plants make food from light.',
+  questions: ['One', 'Two', 'Three', 'Four', 'Five'].map((n) => ({
+    question: `Question ${n}?`,
+    options: [`${n} right`, `${n} wrong`, `${n} also wrong`, `${n} still wrong`],
+  })),
+};
+
 function result(overrides: Partial<AnswerResult> = {}): AnswerResult {
   return {
     correct: true,
@@ -278,41 +280,101 @@ describe('StudyBox answers', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sunlight' }));
     await screen.findByText('Correct.');
     expect(screen.queryByText(/You got/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
     fireEvent.click(screen.getByRole('button', { name: 'Roots' }));
-    const score = await screen.findByText(/You got 1 of 2 right/);
+    await screen.findByText('Not quite.');
+    fireEvent.click(screen.getByRole('button', { name: 'See your score' }));
+    const score = (await screen.findByText(/You got 1 of 2 right/)).closest('.study-score')!;
     expect(score.textContent).toContain('1/2');
     expect(score.textContent).toContain('+10 points');
     fireEvent.click(screen.getByRole('button', { name: 'See the leaderboard' }));
     expect(onShowLeaderboard).toHaveBeenCalledTimes(1);
   });
 
-  it('handles a 5-question quiz: counts as you go and scores out of 5', async () => {
-    const five: VideoStudy = {
-      status: 'ready',
-      summary: 'Plants make food from light.',
-      questions: ['One', 'Two', 'Three', 'Four', 'Five'].map((n) => ({
-        question: `Question ${n}?`,
-        options: [`${n} right`, `${n} wrong`, `${n} also wrong`, `${n} still wrong`],
-      })),
-    };
+  it('steps through a 5-question quiz one at a time and scores out of 5', async () => {
     vi.mocked(fetchVideoStudy).mockResolvedValue(five);
     vi.mocked(answerVideoQuestion).mockImplementation(async (_id, _question, choice) =>
       result({ correct: choice === 0, answerIndex: 0, pointsEarned: choice === 0 ? 10 : 0 }));
     render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
-    expect(await screen.findByRole('group', { name: 'Question 5 of 5 Question Five?' })).toBeTruthy();
+    expect(await screen.findByRole('group', { name: 'Question 1 of 5 Question One?' })).toBeTruthy();
     expect(screen.getByText('Answered 0 of 5')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'One right' }));
-    expect(await screen.findByText('Answered 1 of 5 · 1 right')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Two wrong' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Three right' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Four right' }));
-    expect(screen.queryByText(/You got/)).toBeNull();
+    for (const [n, pick] of [['One', 'right'], ['Two', 'wrong'], ['Three', 'right'], ['Four', 'right']]) {
+      expect(screen.getByRole('group', { name: new RegExp(`Question ${n}\\?`) })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: `${n} ${pick}` }));
+      await screen.findByText(pick === 'right' ? 'Correct.' : 'Not quite.');
+      fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    }
+    expect(screen.getByText('Answered 4 of 5 · 3 right')).toBeTruthy();
+    const scoreButton = screen.getByRole<HTMLButtonElement>('button', { name: 'See your score' });
+    expect(scoreButton.disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Five right' }));
-    const score = await screen.findByText(/You got 4 of 5 right/);
+    await screen.findByText('Correct.');
+    expect(screen.queryByText(/You got/)).toBeNull();
+    fireEvent.click(scoreButton);
+    const score = (await screen.findByText(/You got 4 of 5 right/)).closest('.study-score')!;
     expect(score.textContent).toContain('4/5');
     expect(score.textContent).toContain('+40 points');
     // the last question was sent as question 4, the highest the backend takes
     expect(answerVideoQuestion).toHaveBeenLastCalledWith('dQw4w9WgXcQ', 4, 0);
+  });
+
+  it('only moves on once a question is answered, and Back shows earlier answers', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(five);
+    vi.mocked(answerVideoQuestion).mockResolvedValue(result({ answerIndex: 0 }));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    await screen.findByRole('group', { name: /Question One\?/ });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Back' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next question' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'One right' }));
+    await screen.findByText('Correct.');
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(screen.getByRole('group', { name: /Question Two\?/ })).toBeTruthy();
+    expect(screen.queryByText('Correct.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    // the first question still shows its answer, and can't be answered twice
+    expect(screen.getByRole('group', { name: /Question One\?/ })).toBeTruthy();
+    expect(screen.getByText('Correct.')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'One wrong' }).disabled).toBe(true);
+    expect(answerVideoQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves keyboard focus to Next after an answer, and to the new question after Next', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(five);
+    vi.mocked(answerVideoQuestion).mockResolvedValue(result({ answerIndex: 0 }));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    const option = await screen.findByRole('button', { name: 'One right' });
+    // loading the quiz doesn't take focus away from the video
+    expect(document.activeElement).toBe(document.body);
+    option.focus();
+    fireEvent.click(option);
+    const next = screen.getByRole('button', { name: 'Next question' });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    fireEvent.click(next);
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('Question 2 of 5'));
+  });
+
+  it('reviews answers from the score screen', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(ready);
+    vi.mocked(answerVideoQuestion)
+      .mockResolvedValueOnce(result())
+      .mockResolvedValueOnce(result({ correct: false, answerIndex: 1, pointsEarned: 0, explanation: 'Leaves have chloroplasts.' }));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sunlight' }));
+    await screen.findByText('Correct.');
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Roots' }));
+    await screen.findByText('Not quite.');
+    fireEvent.click(screen.getByRole('button', { name: 'See your score' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review answers' }));
+    // back at question 1 with its result, then on to question 2 with its own
+    expect(screen.getByText('Correct.')).toBeTruthy();
+    expect(screen.getByLabelText('Correct answer').closest('button')?.textContent).toBe('Sunlight');
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(screen.getByText('Leaves have chloroplasts.')).toBeTruthy();
+    expect(screen.getByLabelText('Your answer').closest('button')?.textContent).toBe('Roots');
+    fireEvent.click(screen.getByRole('button', { name: 'See your score' }));
+    expect(await screen.findByText(/You got 1 of 2 right/)).toBeTruthy();
+    expect(answerVideoQuestion).toHaveBeenCalledTimes(2);
   });
 
   it('retake clears the answers', async () => {
@@ -321,10 +383,15 @@ describe('StudyBox answers', () => {
     render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
     fireEvent.click(await screen.findByRole('button', { name: 'Sunlight' }));
     await screen.findByText('Correct.');
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
     fireEvent.click(screen.getByRole('button', { name: 'Leaves' }));
+    await screen.findByText('Correct.');
+    fireEvent.click(screen.getByRole('button', { name: 'See your score' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Retake' }));
     expect(screen.queryByText(/You got/)).toBeNull();
+    expect(screen.getByRole('group', { name: /What do plants use/ })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Sand' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText('Answered 0 of 2')).toBeTruthy();
   });
 
   it('only sends one answer per question even with a double click', async () => {

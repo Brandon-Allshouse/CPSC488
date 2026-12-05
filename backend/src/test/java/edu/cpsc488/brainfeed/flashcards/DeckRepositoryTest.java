@@ -21,21 +21,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // Runs against the real test database (see TestDatabase).
 class DeckRepositoryTest {
 
-    static final String VIDEO = "video000001";
     static final Instant NOW = Instant.parse("2026-12-04T12:00:00Z");
 
     DeckRepository decks;
     long user;
     long otherUser;
     List<Long> cards;
+    long reading;
 
     @BeforeEach
     void setUp() {
         decks = new DeckRepository(TestDatabase.get());
         TestDatabase.reset();
-        TestDatabase.addVideo(VIDEO, TestDatabase.topicId("Space"));
-        new FlashcardRepository(TestDatabase.get()).save(FlashcardSource.video(VIDEO), "transcript", "Video one",
-                FlashcardRepositoryTest.cards(6), "m");
+        reading = FlashcardRepositoryTest.addReading(TestDatabase.topicId("Space"), "wikibooks");
+        new FlashcardRepository(TestDatabase.get()).save(reading, "Outer space", FlashcardRepositoryTest.cards(6), "m");
         cards = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             cards.add(TestDatabase.number("SELECT id FROM flashcards ORDER BY position OFFSET ? LIMIT 1", i));
@@ -54,10 +53,11 @@ class DeckRepositoryTest {
         DeckRepository.DeckCard first = deck.get(0);
         assertEquals(1, first.box());
         assertEquals(NOW, first.dueAt());
-        assertEquals("transcript", first.source());
-        assertEquals("Video one", first.title());
-        assertEquals(VIDEO, first.youtubeId());
-        assertEquals(null, first.readingId());
+        assertEquals("wikibooks", first.source());
+        assertEquals("Wikibooks", first.sourceName());
+        assertEquals("Outer space", first.title());
+        assertEquals("Space", first.topicName());
+        assertEquals(reading, first.readingId());
     }
 
     @Test
@@ -176,23 +176,7 @@ class DeckRepositoryTest {
         assertEquals(6, TestDatabase.number("SELECT count(*) FROM flashcards"));
     }
 
-    // Fills a deck with cards from extra sets, straight in the database (ten cards a set).
     private static void fillDeck(long userId, int count) {
-        int sets = (count + 9) / 10;
-        TestDatabase.exec("""
-                INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at)
-                SELECT 'filler' || lpad(g::text, 5, '0'), ?, 'Filler', 'Test Channel', now()
-                FROM generate_series(1, ?) g""", TestDatabase.topicId("Space"), sets);
-        TestDatabase.exec("""
-                INSERT INTO flashcard_sets (youtube_id, source, title, model)
-                SELECT youtube_id, 'transcript', 'Filler', 'm' FROM videos WHERE title = 'Filler'""");
-        TestDatabase.exec("""
-                INSERT INTO flashcards (set_id, position, front, back)
-                SELECT s.id, p, 'Term ' || p, 'Meaning ' || p FROM flashcard_sets s, generate_series(0, 9) p
-                WHERE s.title = 'Filler'""");
-        TestDatabase.exec("""
-                INSERT INTO user_flashcards (user_id, card_id)
-                SELECT ?, f.id FROM flashcards f JOIN flashcard_sets s ON s.id = f.set_id
-                WHERE s.title = 'Filler' ORDER BY f.id LIMIT ?""", userId, count);
+        FlashcardRepositoryTest.fillDeck(userId, count);
     }
 }

@@ -21,7 +21,6 @@ import edu.cpsc488.brainfeed.flashcards.DeckController;
 import edu.cpsc488.brainfeed.flashcards.DeckRepository;
 import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardController;
-import edu.cpsc488.brainfeed.flashcards.FlashcardGenerator;
 import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
@@ -49,7 +48,6 @@ import org.junit.jupiter.api.Test;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -164,8 +162,7 @@ class AccessControlTest {
             new MissedQuestionController(new MissedQuestionRepository(data), auth).register(routes);
             FlashcardRepository flashcardSets = new FlashcardRepository(data);
             DeckRepository decks = new DeckRepository(data);
-            new FlashcardController(new FlashcardGenerator(flashcardSets, null, id -> Optional.empty(),
-                    id -> Optional.empty(), Runnable::run), decks, auth).register(routes);
+            new FlashcardController(flashcardSets, decks, auth).register(routes);
             new DeckController(decks, auth).register(routes);
             new FlashcardAdminController(flashcardSets, admin).register(routes);
             new QuizReportController(new QuizReportRepository(data), auth).register(routes);
@@ -231,6 +228,8 @@ class AccessControlTest {
         // public so guests can see who's ahead; it only ever shows usernames and scores
         assertEquals(200, server.get("/api/leaderboard").statusCode());
         // public like summaries, so guests can read cards; there's no such video or reading here
+        assertEquals(200, server.get("/api/flashcards?topics=1&seed=1").statusCode());
+        // per-video and per-reading flashcards are gone; cards live in the feed now
         assertEquals(404, server.get("/api/videos/video000001/flashcards").statusCode());
         assertEquals(404, server.get("/api/readings/1/flashcards").statusCode());
     }

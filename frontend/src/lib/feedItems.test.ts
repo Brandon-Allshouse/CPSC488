@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { FeedVideo } from '../api/feed';
+import type { FeedFlashcard } from '../api/flashcards';
 import type { Reading } from '../api/readings';
-import { interleaveReadings, itemIndexOfVideo, mixSources, sameItem, videoIndexAt } from './feedItems';
+import {
+  CARDS_PER_GROUP,
+  groupFlashcards,
+  interleaveFeed,
+  interleaveReadings,
+  itemIndexOfVideo,
+  mixSources,
+  sameItem,
+  videoIndexAt,
+} from './feedItems';
 
 const videos: FeedVideo[] = Array.from({ length: 12 }, (_, i) => ({
   youtubeId: `video${String(i).padStart(6, '0')}`,
@@ -101,5 +111,80 @@ describe('index helpers', () => {
     expect(itemIndexOfVideo(items, 5)).toBe(6);
     expect(itemIndexOfVideo(items, 11)).toBe(13);
     expect(itemIndexOfVideo(items, 99)).toBe(-1);
+  });
+});
+
+function flashcard(id: number): FeedFlashcard {
+  return {
+    id,
+    front: `Term ${id}`,
+    back: `Meaning ${id}.`,
+    topicId: 1,
+    topicName: 'Biology',
+    source: 'wikipedia',
+    sourceName: 'Wikipedia',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    title: 'Biology',
+    url: 'https://en.wikipedia.org/?curid=1',
+    saved: false,
+  };
+}
+
+function cardIds(count: number, from = 1) {
+  return Array.from({ length: count }, (_, i) => flashcard(from + i));
+}
+
+// v for a video, r for a Quick read, f for a Flashcards card
+function allKinds(items: ReturnType<typeof interleaveFeed>) {
+  return items.map((item) => (item.kind === 'video' ? 'v' : item.kind === 'reading' ? 'r' : 'f')).join('');
+}
+
+describe('groupFlashcards', () => {
+  it('splits the cards into groups of four, in order', () => {
+    const groups = groupFlashcards(cardIds(8));
+    expect(groups.map((group) => group.map((card) => card.id))).toEqual([[1, 2, 3, 4], [5, 6, 7, 8]]);
+    expect(CARDS_PER_GROUP).toBe(4);
+  });
+
+  it('keeps a last group of three but drops one or two left over', () => {
+    expect(groupFlashcards(cardIds(7)).map((group) => group.length)).toEqual([4, 3]);
+    expect(groupFlashcards(cardIds(6)).map((group) => group.length)).toEqual([4]);
+    expect(groupFlashcards(cardIds(2))).toEqual([]);
+    expect(groupFlashcards([])).toEqual([]);
+  });
+});
+
+describe('interleaveFeed', () => {
+  it('puts flashcards after the third video of every five, never next to a Quick read', () => {
+    const items = interleaveFeed(videos, [reading(1), reading(2)], groupFlashcards(cardIds(8)));
+    expect(allKinds(items)).toBe('vvvfvvrvvvfvvrvv');
+    const flashcards = items[3];
+    expect(flashcards.kind === 'flashcards' && flashcards.cards.map((card) => card.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('shows each group once, then no more Flashcards cards', () => {
+    expect(allKinds(interleaveFeed(videos, [], groupFlashcards(cardIds(4))))).toBe('vvvf' + 'v'.repeat(9));
+  });
+
+  it('has no Flashcards cards when none are ready', () => {
+    expect(allKinds(interleaveFeed(videos, [reading(1)], []))).toBe(allKinds(interleaveReadings(videos, [reading(1)])));
+  });
+
+  it('tells groups of flashcards apart, and from other cards', () => {
+    const items = interleaveFeed(videos, [reading(1)], groupFlashcards(cardIds(8)));
+    const again = interleaveFeed(videos, [reading(1)], groupFlashcards(cardIds(8)));
+    expect(sameItem(items[3], again[3])).toBe(true);
+    expect(sameItem(items[3], items[10])).toBe(false);
+    expect(sameItem(items[3], items[6])).toBe(false);
+    expect(sameItem(items[3], items[2])).toBe(false);
+  });
+
+  it('counts videos around Flashcards cards like around Quick reads', () => {
+    const items = interleaveFeed(videos, [reading(1)], groupFlashcards(cardIds(4)));
+    // the Flashcards card after video 2
+    expect(videoIndexAt(items, 3)).toBe(2);
+    expect(itemIndexOfVideo(items, 3)).toBe(4);
+    expect(itemIndexOfVideo(items, 5)).toBe(7);
   });
 });

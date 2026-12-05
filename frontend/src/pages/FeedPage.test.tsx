@@ -12,6 +12,7 @@ import {
 } from '../api/feed';
 import { clearWatchHistory, fetchWatchHistory, recordWatch } from '../api/history';
 import { fetchReadings, type Reading } from '../api/readings';
+import { fetchFeedFlashcards } from '../api/flashcards';
 import { scrollInto, useFakeIntersectionObserver, keepObserversOf } from '../test/fakeIntersectionObserver';
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
@@ -85,8 +86,7 @@ vi.mock('../api/flashcards', () => ({
   fetchDeck: vi.fn().mockResolvedValue({ total: 0, due: 0, max: 500, boxes: [0, 0, 0, 0, 0], nextDueAt: null, cards: [] }),
   reviewCard: vi.fn(),
   removeFromDeck: vi.fn(),
-  fetchVideoFlashcards: vi.fn(),
-  fetchReadingFlashcards: vi.fn(),
+  fetchFeedFlashcards: vi.fn().mockResolvedValue({ signedIn: false, cards: [] }),
   addToDeck: vi.fn(),
 }));
 
@@ -152,6 +152,7 @@ beforeEach(() => {
   vi.mocked(addToPlaylist).mockReset().mockResolvedValue(undefined);
   vi.mocked(createPlaylist).mockReset();
   vi.mocked(fetchReadings).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchFeedFlashcards).mockReset().mockResolvedValue({ signedIn: false, cards: [] });
 });
 
 afterEach(() => {
@@ -1197,6 +1198,48 @@ describe('suggestSubjects', () => {
   });
 });
 
+describe('FeedPage Flashcards cards', () => {
+  const flashcard = (id: number) => ({
+    id,
+    front: `Term ${id}`,
+    back: `Meaning ${id}.`,
+    topicId: 1,
+    topicName: 'Math',
+    source: 'wikipedia' as const,
+    sourceName: 'Wikipedia',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    title: 'Mathematics',
+    url: 'https://en.wikipedia.org/?curid=18831',
+    saved: false,
+  });
+
+  it('asks for cards for the picked topics and puts them after the third video', async () => {
+    vi.mocked(fetchFeedFlashcards).mockResolvedValue({ signedIn: false, cards: [1, 2, 3, 4].map(flashcard) });
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed(null);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 5');
+    const [topicIds, , page] = vi.mocked(fetchFeedFlashcards).mock.calls[0];
+    expect(topicIds).toEqual([1, 2]);
+    expect(page).toBe(0);
+    const cards = [...container.querySelectorAll('.feed-list > .video-card')];
+    expect(cards).toHaveLength(6);
+    expect(cards[3].classList.contains('flashcard-feed-card')).toBe(true);
+    expect(within(cards[3] as HTMLElement).getByRole('button', { name: /Front: Term 1/ })).toBeTruthy();
+    expect(within(cards[3] as HTMLElement).getByText('Log in to save cards to My flashcards.')).toBeTruthy();
+  });
+
+  it('leaves Flashcards cards out when none are ready', async () => {
+    vi.mocked(fetchFeedFlashcards).mockResolvedValue({ signedIn: false, cards: [] });
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3, 4, 5].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed(null);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 5');
+    expect(container.querySelector('.flashcard-feed-card')).toBeNull();
+  });
+});
+
 describe('FeedPage Quick reads', () => {
   const reading: Reading = {
     id: 3,
@@ -1285,6 +1328,32 @@ describe('FeedPage Quick reads', () => {
     text.scrollTop = 400;
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     expect(list.scrollBy).toHaveBeenCalledWith({ top: 500, behavior: 'smooth' });
+  });
+
+  it("scrolls through a video's summary and quiz with the keyboard before moving on", async () => {
+    vi.mocked(fetchReadings).mockResolvedValue([]);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [1, 2, 3].map(makeVideo), nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 3');
+    const list = sizedList(container);
+    list.scrollTop = 500;
+    // the second video's details scroll inside the card when the quiz doesn't fit under the video
+    const panel = container.querySelectorAll<HTMLElement>('.video-panel-scroll')[1];
+    Object.defineProperty(panel, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(panel, 'scrollHeight', { value: 300, configurable: true });
+    panel.scrollBy = vi.fn() as unknown as typeof panel.scrollBy;
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(panel.scrollBy).toHaveBeenCalledWith({ top: 100, behavior: 'smooth' });
+    expect(list.scrollBy).not.toHaveBeenCalled();
+
+    panel.scrollTop = 100;
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(list.scrollBy).toHaveBeenCalledWith({ top: 500, behavior: 'smooth' });
+    // going back up scrolls the details back first
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(panel.scrollBy).toHaveBeenLastCalledWith({ top: -100, behavior: 'smooth' });
   });
 
   it("keeps the video on screen in place when readings arrive late", async () => {

@@ -6,30 +6,32 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Runs against the real test database (see TestDatabase).
 class FlashcardRepositoryTest {
 
-    static final String VIDEO = "video000001";
     static final String TEXT = "Some opening text from the article that is long enough to be worth showing on a card.";
 
     FlashcardRepository sets;
     int space;
+    int math;
+    int algebra;
 
     @BeforeEach
     void setUp() {
         sets = new FlashcardRepository(TestDatabase.get());
         TestDatabase.reset();
         space = TestDatabase.topicId("Space");
-        TestDatabase.addVideo(VIDEO, space);
+        math = TestDatabase.topicId("Math");
+        algebra = TestDatabase.topicId("Algebra 2");
     }
 
     static List<FlashcardParser.Card> cards(int count) {
@@ -40,7 +42,7 @@ class FlashcardRepositoryTest {
         return cards;
     }
 
-    /** Adds the topic's Wikipedia reading and returns its id. */
+    /** Adds the topic's Wikipedia reading, titled "Outer space", and returns its id. */
     static long addReading(int topicId) {
         return addReading(topicId, "wikipedia");
     }
@@ -54,13 +56,39 @@ class FlashcardRepositoryTest {
                         + "VALUES (?, ?, 1, 'Outer space', ?) RETURNING id", topicId, source, TEXT);
     }
 
+    /** A reading with a set of `count` cards written for it. Returns the reading id. */
+    long readingWithCards(int topicId, String source, int count) {
+        long reading = addReading(topicId, source);
+        assertTrue(sets.save(reading, "Outer space", cards(count), "m"));
+        return reading;
+    }
+
+    /** Fills a deck with cards from extra readings' sets, straight in the database (ten cards a set). */
+    static void fillDeck(long userId, int count) {
+        TestDatabase.exec("""
+                INSERT INTO topic_readings (topic_id, source, page_id, title, extract)
+                SELECT id, 'wikiversity', id, 'Filler', 'Filler text' FROM topics ORDER BY id LIMIT ?""",
+                (count + 9) / 10);
+        TestDatabase.exec("""
+                INSERT INTO flashcard_sets (reading_id, title, model)
+                SELECT id, 'Filler', 'm' FROM topic_readings WHERE title = 'Filler'""");
+        TestDatabase.exec("""
+                INSERT INTO flashcards (set_id, position, front, back)
+                SELECT s.id, p, 'Term ' || p, 'Meaning ' || p FROM flashcard_sets s, generate_series(0, 9) p
+                WHERE s.title = 'Filler'""");
+        TestDatabase.exec("""
+                INSERT INTO user_flashcards (user_id, card_id)
+                SELECT ?, f.id FROM flashcards f JOIN flashcard_sets s ON s.id = f.set_id
+                WHERE s.title = 'Filler' ORDER BY f.id LIMIT ?""", userId, count);
+    }
+
     @Test
     void aSavedSetComesBackInOrder() {
-        assertTrue(sets.find(FlashcardSource.video(VIDEO)).isEmpty());
-        assertTrue(sets.save(FlashcardSource.video(VIDEO), "transcript", "Video " + VIDEO, cards(6), "gemma4:e4b"));
-        FlashcardRepository.SavedSet set = sets.find(FlashcardSource.video(VIDEO)).orElseThrow();
-        assertEquals("transcript", set.source());
-        assertEquals("Video " + VIDEO, set.title());
+        long reading = addReading(space);
+        assertTrue(sets.find(reading).isEmpty());
+        assertTrue(sets.save(reading, "Outer space", cards(6), "gemma4:e4b"));
+        FlashcardRepository.SavedSet set = sets.find(reading).orElseThrow();
+        assertEquals("Outer space", set.title());
         assertEquals(6, set.cards().size());
         assertEquals("Term 0", set.cards().get(0).front());
         assertEquals("Meaning 5.", set.cards().get(5).back());
@@ -68,109 +96,141 @@ class FlashcardRepositoryTest {
     }
 
     @Test
-    void aSourceOnlyEverHasOneSet() {
-        assertTrue(sets.save(FlashcardSource.video(VIDEO), "description", "T", cards(6), "m"));
-        assertFalse(sets.save(FlashcardSource.video(VIDEO), "description", "T", cards(8), "m"));
-        assertEquals(6, sets.find(FlashcardSource.video(VIDEO)).orElseThrow().cards().size());
+    void aReadingOnlyEverHasOneCurrentSet() {
+        long reading = addReading(space);
+        assertTrue(sets.save(reading, "Outer space", cards(6), "m"));
+        assertFalse(sets.save(reading, "Outer space", cards(8), "m"));
+        assertEquals(6, sets.find(reading).orElseThrow().cards().size());
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM flashcard_sets"));
     }
 
     @Test
-    void aVideoThatWasBannedMeanwhileIsntSaved() {
-        assertFalse(sets.save(FlashcardSource.video("video000002"), "description", "T", cards(6), "m"));
+    void nothingIsSavedForAReadingThatsGoneOrWasRefreshedMeanwhile() {
+        assertFalse(sets.save(999_999_999L, "Outer space", cards(6), "m"));
+        long reading = addReading(space);
+        // the model wrote from "Outer space", but a refresh put another page in the row
+        TestDatabase.exec("UPDATE topic_readings SET title = 'Interstellar medium' WHERE id = ?", reading);
+        assertFalse(sets.save(reading, "Outer space", cards(6), "m"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcards"));
     }
 
     @Test
-    void readingsAndVideosAreKeptApart() {
-        long wikipedia = addReading(space);
-        long wikibooks = addReading(space, "wikibooks");
-        assertTrue(sets.save(FlashcardSource.reading(wikipedia), "reading", "Outer space", cards(4), "m"));
-        assertTrue(sets.save(FlashcardSource.reading(wikibooks), "reading", "Outer space", cards(5), "m"));
-        assertTrue(sets.save(FlashcardSource.video(VIDEO), "transcript", "T", cards(6), "m"));
-        // one topic's readings from two sources each get their own set
-        assertEquals(4, sets.find(FlashcardSource.reading(wikipedia)).orElseThrow().cards().size());
-        assertEquals(5, sets.find(FlashcardSource.reading(wikibooks)).orElseThrow().cards().size());
-        assertEquals(6, sets.find(FlashcardSource.video(VIDEO)).orElseThrow().cards().size());
-        assertFalse(sets.save(FlashcardSource.reading(999_999_999L), "reading", "T", cards(4), "m"));
+    void aStaleSetIsReplacedWithEveryonesSavedCopies() {
+        long reading = readingWithCards(space, "wikipedia", 6);
+        long user = TestDatabase.addUser("testuser");
+        new DeckRepository(TestDatabase.get()).add(user, Set.of(TestDatabase.number("SELECT min(id) FROM flashcards")),
+                Instant.now());
+        TestDatabase.exec("UPDATE topic_readings SET title = 'Interstellar medium' WHERE id = ?", reading);
+        assertTrue(sets.save(reading, "Interstellar medium", cards(4), "m"));
+        FlashcardRepository.SavedSet set = sets.find(reading).orElseThrow();
+        assertEquals("Interstellar medium", set.title());
+        assertEquals(4, set.cards().size());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM user_flashcards"));
     }
 
     @Test
-    void deletingAReadingOrItsTopicDeletesItsSet() {
-        long reading = addReading(space);
-        sets.save(FlashcardSource.reading(reading), "reading", "Outer space", cards(4), "m");
+    void dueListsShownReadingsWithoutACurrentSetPickedTopicsFirst() {
+        long notPicked = addReading(space);
+        long picked = addReading(algebra, "wikibooks");
+        long done = readingWithCards(math, "wikipedia", 4);
+        long hidden = addReading(math, "wikiversity");
+        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE id = ?", hidden);
+        long miss = TestDatabase.number("INSERT INTO topic_readings (topic_id, source) VALUES (?, 'arxiv') RETURNING id", math);
+        // someone picked Math, so Algebra 2 (a sub-topic) comes first
+        long user = TestDatabase.addUser("testuser");
+        TestDatabase.exec("INSERT INTO user_interests (user_id, topic_id) VALUES (?, ?)", user, math);
+
+        List<Long> due = sets.due(10).stream().map(FlashcardRepository.ReadingToWrite::readingId).toList();
+        assertEquals(List.of(picked, notPicked), due);
+        assertFalse(due.contains(done) || due.contains(hidden) || due.contains(miss));
+        FlashcardRepository.ReadingToWrite first = sets.due(1).get(0);
+        assertEquals("Algebra 2", first.topic());
+        assertEquals("Wikibooks", first.sourceName());
+        assertEquals(TEXT, first.text());
+
+        // a refresh that put another page in a reading's row makes its set due again
+        TestDatabase.exec("UPDATE topic_readings SET title = 'Numbers' WHERE id = ?", done);
+        assertTrue(sets.due(10).stream().anyMatch(r -> r.readingId() == done));
+    }
+
+    @Test
+    void readingsOfHiddenOrUnreviewedTopicsArentDue() {
+        addReading(space);
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
+        assertTrue(sets.due(10).isEmpty());
+    }
+
+    @Test
+    void theFeedGetsCardsForItsTopicsAndTheirSubTopics() {
+        readingWithCards(algebra, "wikipedia", 4);
+        readingWithCards(space, "arxiv", 5);
+        List<FlashcardRepository.FeedCard> math = sets.forTopics(List.of(this.math), 1, 40, 0);
+        assertEquals(4, math.size());
+        FlashcardRepository.FeedCard card = math.get(0);
+        assertEquals("Algebra 2", card.topicName());
+        assertEquals("wikipedia", card.source());
+        assertEquals("Wikipedia", card.sourceName());
+        assertEquals("CC BY-SA 4.0", card.license());
+        assertTrue(card.url().startsWith("https://en.wikipedia.org/?curid="));
+        assertEquals("Outer space", card.title());
+
+        FlashcardRepository.FeedCard paper = sets.forTopics(List.of(space), 1, 40, 0).get(0);
+        assertEquals("arXiv", paper.sourceName());
+        assertTrue(paper.url().startsWith("https://arxiv.org/abs/"));
+        assertEquals(9, sets.forTopics(List.of(this.math, space), 1, 40, 0).size());
+        assertTrue(sets.forTopics(List.of(TestDatabase.topicId("History")), 1, 40, 0).isEmpty());
+    }
+
+    @Test
+    void theSeedFixesTheOrderSoPagesDontRepeat() {
+        readingWithCards(space, "wikipedia", 10);
+        readingWithCards(space, "wikibooks", 10);
+        List<Long> all = ids(sets.forTopics(List.of(space), 7, 40, 0));
+        assertEquals(20, all.size());
+        assertEquals(20, new HashSet<>(all).size());
+        assertEquals(all, ids(sets.forTopics(List.of(space), 7, 40, 0)));
+        List<Long> paged = new ArrayList<>(ids(sets.forTopics(List.of(space), 7, 8, 0)));
+        paged.addAll(ids(sets.forTopics(List.of(space), 7, 8, 8)));
+        paged.addAll(ids(sets.forTopics(List.of(space), 7, 8, 16)));
+        assertEquals(all, paged);
+        assertFalse(all.equals(ids(sets.forTopics(List.of(space), 8, 40, 0))));
+    }
+
+    @Test
+    void hiddenStaleAndUnreviewedCardsStayOutOfTheFeed() {
+        long reading = readingWithCards(space, "wikipedia", 4);
+        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE id = ?", reading);
+        assertTrue(sets.forTopics(List.of(space), 1, 40, 0).isEmpty());
+        TestDatabase.exec("UPDATE topic_readings SET hidden = false WHERE id = ?", reading);
+        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
+        assertTrue(sets.forTopics(List.of(space), 1, 40, 0).isEmpty());
+        TestDatabase.exec("UPDATE topics SET reading_hidden = false WHERE id = ?", space);
+        TestDatabase.exec("UPDATE topic_readings SET title = 'Interstellar medium' WHERE id = ?", reading);
+        assertTrue(sets.forTopics(List.of(space), 1, 40, 0).isEmpty());
+
+        // a typed topic waiting for its AI review is only seen by its followers, so its cards aren't public
+        long typed = TestDatabase.number("INSERT INTO topics (name, parent_id, source, search_query) VALUES ('Black Holes', ?, 'ai', 'black holes') RETURNING id", space);
+        readingWithCards((int) typed, "wikipedia", 4);
+        assertTrue(sets.forTopics(List.of(space), 1, 40, 0).isEmpty());
+        assertTrue(sets.forTopics(List.of((int) typed), 1, 40, 0).isEmpty());
+    }
+
+    @Test
+    void deletingAReadingDeletesItsSet() {
+        long reading = readingWithCards(space, "wikipedia", 4);
         TestDatabase.exec("DELETE FROM topic_readings WHERE id = ?", reading);
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcard_sets"));
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcards"));
     }
 
     @Test
-    void aSetCanBeDeletedOnItsOwn() {
-        long reading = addReading(space);
-        sets.save(FlashcardSource.reading(reading), "reading", "Outer space", cards(4), "m");
-        long setId = TestDatabase.number("SELECT id FROM flashcard_sets");
-        assertTrue(sets.delete(setId));
-        assertFalse(sets.delete(setId));
-        assertTrue(sets.find(FlashcardSource.reading(reading)).isEmpty());
-    }
-
-    @Test
-    void videoInfoSaysWhatTheSummaryWasWrittenFrom() {
-        FlashcardRepository.VideoInfo info = sets.videoInfo(VIDEO).orElseThrow();
-        assertEquals("Video " + VIDEO, info.title());
-        assertEquals("Space", info.topic());
-        assertNull(info.studySource());
-        TestDatabase.exec("INSERT INTO video_study (youtube_id, summary, questions, model, source) "
-                + "VALUES (?, 'S', '[{}, {}, {}]', 'm', 'description')", VIDEO);
-        assertEquals("description", sets.videoInfo(VIDEO).orElseThrow().studySource());
-        assertTrue(sets.videoInfo("video000002").isEmpty());
-    }
-
-    @Test
-    void onlyReadingsPeopleCanSeeAreFound() {
-        assertTrue(sets.reading(1L).isEmpty());
-        long id = addReading(space, "arxiv");
-        FlashcardRepository.ReadingInfo reading = sets.reading(id).orElseThrow();
-        assertEquals("Outer space", reading.title());
-        assertEquals("Space", reading.topic());
-        assertEquals(TEXT, reading.text());
-        assertEquals("arXiv", reading.sourceName());
-
-        // hidden by an admin: the whole topic, or just this reading
-        TestDatabase.exec("UPDATE topics SET reading_hidden = true WHERE id = ?", space);
-        assertTrue(sets.reading(id).isEmpty());
-        TestDatabase.exec("UPDATE topics SET reading_hidden = false WHERE id = ?", space);
-        TestDatabase.exec("UPDATE topic_readings SET hidden = true WHERE id = ?", id);
-        assertTrue(sets.reading(id).isEmpty());
-        TestDatabase.exec("UPDATE topic_readings SET hidden = false WHERE id = ?", id);
-        // a miss (nothing found) has nothing to read
-        TestDatabase.exec("UPDATE topic_readings SET item_key = NULL, title = NULL, extract = NULL WHERE id = ?", id);
-        assertTrue(sets.reading(id).isEmpty());
-    }
-
-    @Test
-    void banningTheVideoDeletesItsSetAndEveryonesSavedCards() {
-        sets.save(FlashcardSource.video(VIDEO), "transcript", "T", cards(6), "m");
-        long user = TestDatabase.addUser("testuser");
-        long card = TestDatabase.number("SELECT min(id) FROM flashcards");
-        new DeckRepository(TestDatabase.get()).add(user, Set.of(card), Instant.now());
-        TestDatabase.exec("DELETE FROM videos WHERE youtube_id = ?", VIDEO);
-        assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcard_sets"));
-        assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcards"));
-        assertEquals(0, TestDatabase.number("SELECT count(*) FROM user_flashcards"));
-    }
-
-    @Test
     void theDatabaseRefusesBadRows() {
-        // neither source, both sources, and a card too long
+        // no reading, an unknown reading, a card too long and one with a line break
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(
-                "INSERT INTO flashcard_sets (source, title, model) VALUES ('reading', 'T', 'm')"));
+                "INSERT INTO flashcard_sets (title, model) VALUES ('T', 'm')"));
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(
-                "INSERT INTO flashcard_sets (youtube_id, reading_id, source, title, model) VALUES (?, ?, 'reading', 'T', 'm')",
-                VIDEO, addReading(space)));
-        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
-                "INSERT INTO flashcard_sets (youtube_id, source, title, model) VALUES (?, 'reading', 'T', 'm')", VIDEO));
-        sets.save(FlashcardSource.video(VIDEO), "transcript", "T", cards(4), "m");
+                "INSERT INTO flashcard_sets (reading_id, title, model) VALUES (999999999, 'T', 'm')"));
+        readingWithCards(space, "wikipedia", 4);
         long setId = TestDatabase.number("SELECT id FROM flashcard_sets");
         assertThrows(RuntimeException.class, () -> TestDatabase.exec(
                 "INSERT INTO flashcards (set_id, position, front, back) VALUES (?, 9, ?, 'b')", setId, "x".repeat(151)));
@@ -181,27 +241,30 @@ class FlashcardRepositoryTest {
     @Test
     void adminsSeeTheNewestSetsWithTheirCardsAndCanRewriteOne() {
         long admin = TestDatabase.addUser("testadmin");
-        sets.save(FlashcardSource.video(VIDEO), "transcript", "Video one", cards(6), "m");
-        long reading = addReading(space);
-        sets.save(FlashcardSource.reading(reading), "reading", "Outer space", cards(4), "m");
+        long reading = readingWithCards(space, "wikibooks", 6);
         long user = TestDatabase.addUser("testuser");
         new DeckRepository(TestDatabase.get()).add(user,
                 Set.of(TestDatabase.number("SELECT min(id) FROM flashcards")), Instant.now());
 
         List<FlashcardRepository.AdminSet> all = sets.adminList("%%", 50);
-        assertEquals(2, all.size());
-        FlashcardRepository.AdminSet video = all.stream().filter(set -> VIDEO.equals(set.youtubeId())).findFirst().orElseThrow();
-        assertEquals(6, video.cards().size());
-        assertEquals(1, video.savedBy());
-        assertEquals(reading, all.stream().filter(set -> set.youtubeId() == null).findFirst().orElseThrow().readingId());
+        assertEquals(1, all.size());
+        FlashcardRepository.AdminSet set = all.get(0);
+        assertEquals(reading, set.readingId());
+        assertEquals("Space", set.topic());
+        assertEquals("Wikibooks", set.sourceName());
+        assertEquals(6, set.cards().size());
+        assertEquals(1, set.savedBy());
         assertEquals(1, sets.adminList("%outer%", 50).size());
+        assertEquals(0, sets.adminList("%nothing%", 50).size());
 
-        assertTrue(sets.rewrite(admin, "203.0.113.5", video.id(), "Wrong answers"));
-        assertFalse(sets.rewrite(admin, "203.0.113.5", video.id(), "Again"));
-        assertTrue(sets.find(FlashcardSource.video(VIDEO)).isEmpty());
+        assertTrue(sets.rewrite(admin, "203.0.113.5", set.id(), "Wrong answers"));
+        assertFalse(sets.rewrite(admin, "203.0.113.5", set.id(), "Again"));
+        assertTrue(sets.find(reading).isEmpty());
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM user_flashcards"));
-        assertEquals("Video one (#" + video.id() + ")", TestDatabase.text(
+        assertEquals("Outer space (#" + set.id() + ")", TestDatabase.text(
                 "SELECT target FROM admin_actions WHERE action = 'rewrite_flashcards'"));
+        // the writer sees it again
+        assertTrue(sets.due(10).stream().anyMatch(r -> r.readingId() == reading));
     }
 
     @Test
@@ -209,5 +272,9 @@ class FlashcardRepositoryTest {
         String target = FlashcardRepository.target(123, "a".repeat(300));
         assertEquals(FlashcardRepository.MAX_TARGET, target.length());
         assertTrue(target.endsWith("… (#123)"));
+    }
+
+    private static List<Long> ids(List<FlashcardRepository.FeedCard> cards) {
+        return cards.stream().map(FlashcardRepository.FeedCard::id).toList();
     }
 }

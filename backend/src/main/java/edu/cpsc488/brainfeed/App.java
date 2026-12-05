@@ -35,7 +35,7 @@ import edu.cpsc488.brainfeed.flashcards.DeckController;
 import edu.cpsc488.brainfeed.flashcards.DeckRepository;
 import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardController;
-import edu.cpsc488.brainfeed.flashcards.FlashcardGenerator;
+import edu.cpsc488.brainfeed.flashcards.FlashcardWriter;
 import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
 import edu.cpsc488.brainfeed.reading.ReadingController;
 import edu.cpsc488.brainfeed.reading.ReadingRefresher;
@@ -288,8 +288,11 @@ public class App {
         StudyGenerator.Transcripts transcripts = transcripts();
         StudyGenerator studyGenerator = studyGenerator(llm, transcripts, descriptions, dataSource, llmWriter);
         FlashcardRepository flashcardSets = new FlashcardRepository(dataSource);
-        FlashcardGenerator flashcardGenerator = new FlashcardGenerator(flashcardSets, llm, transcripts, descriptions,
-                llmWriter);
+        // Flashcard sets are written from Quick reads in the background, one at a time on the
+        // summaries' worker, so the feed's Flashcards cards are ready when it loads.
+        scheduledWorker(workers, "flashcard-scheduler").scheduleWithFixedDelay(
+                new FlashcardWriter(flashcardSets, llm, llmWriter), FlashcardWriter.FIRST_RUN_AFTER.toSeconds(),
+                FlashcardWriter.RUN_EVERY.toSeconds(), TimeUnit.SECONDS);
         DeckRepository decks = new DeckRepository(dataSource);
         // Typed topics are added instantly; the model reviews each one afterwards on its own thread
         // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
@@ -326,9 +329,9 @@ public class App {
                 new MissedQuestionController(new MissedQuestionRepository(dataSource), auth)::register,
                 new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth)::register,
                 new ReadingController(readingRepository)::register,
-                // Flashcards from a video or Quick read, shared like summaries; saving them to a
+                // Flashcards from Quick reads for the feed, shared by everyone; saving them to a
                 // deck and reviewing need a login. Admins can have a bad set written again.
-                new FlashcardController(flashcardGenerator, decks, auth)::register,
+                new FlashcardController(flashcardSets, decks, auth)::register,
                 new DeckController(decks, auth)::register,
                 new FlashcardAdminController(flashcardSets, admin)::register);
     }
@@ -443,7 +446,7 @@ public class App {
         return new OllamaClient(ollamaUrl, model);
     }
 
-    /** Video descriptions from YouTube, for summaries and flashcards without captions. Empty without a key. */
+    /** Video descriptions from YouTube, for summaries of videos without captions. Empty without a key. */
     private static StudyGenerator.Descriptions descriptions(String youtubeKey) {
         if (youtubeKey == null) {
             return youtubeId -> Optional.empty();

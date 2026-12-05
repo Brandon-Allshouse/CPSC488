@@ -128,9 +128,10 @@ public class DeckController {
             item.put("box", card.box());
             item.put("dueAt", card.dueAt());
             item.put("due", isDue);
-            item.put("source", card.source());
             item.put("title", card.title());
-            item.put("youtubeId", card.youtubeId());
+            item.put("topicName", card.topicName());
+            item.put("source", card.source());
+            item.put("sourceName", card.sourceName());
             item.put("readingId", card.readingId());
             list.add(item);
         }

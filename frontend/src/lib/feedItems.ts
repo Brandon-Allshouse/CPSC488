@@ -1,17 +1,41 @@
-// The feed is a list of videos with a Quick read slipped in every few videos. These helpers build
-// that list and translate between a position in it and a position among the videos alone (the Up
-// next column counts videos, not cards).
+// The feed is a list of videos with a Quick read and a Flashcards card slipped in every few videos.
+// These helpers build that list and translate between a position in it and a position among the
+// videos alone (the Up next column counts videos, not cards).
 
 import type { FeedVideo } from '../api/feed';
+import type { FeedFlashcard } from '../api/flashcards';
 import type { Reading } from '../api/readings';
 
 /** A Quick read after every this many videos: often enough to notice, rare enough not to annoy. */
 export const VIDEOS_PER_READING = 5;
+/**
+ * A Flashcards card comes as often, but after the 3rd video of each 5 (3, 8, 13...), so it's never
+ * right next to a Quick read (after the 5th): there are always two videos between them.
+ */
+export const FLASHCARDS_AFTER_VIDEO = 3;
+/** How many cards one Flashcards card holds: a quick round, not a study session. */
+export const CARDS_PER_GROUP = 4;
+/** A group smaller than this isn't worth a card of its own, so the last few cards are left out. */
+export const MIN_CARDS_PER_GROUP = 3;
 
-/** One card in the feed. videoIndex is the video's place among the videos alone, skipping readings. */
+/** One card in the feed. videoIndex is the video's place among the videos alone, skipping the others. */
 export type FeedItem =
   | { kind: 'video'; video: FeedVideo; videoIndex: number }
-  | { kind: 'reading'; reading: Reading };
+  | { kind: 'reading'; reading: Reading }
+  | { kind: 'flashcards'; cards: FeedFlashcard[] };
+
+/**
+ * The feed's cards split into groups of CARDS_PER_GROUP, in the order given (the backend already
+ * shuffled them by the feed's seed). A short last group under MIN_CARDS_PER_GROUP is dropped.
+ */
+export function groupFlashcards(cards: FeedFlashcard[], size = CARDS_PER_GROUP): FeedFlashcard[][] {
+  const groups: FeedFlashcard[][] = [];
+  for (let start = 0; start < cards.length; start += size) {
+    const group = cards.slice(start, start + size);
+    if (group.length >= Math.min(size, MIN_CARDS_PER_GROUP)) groups.push(group);
+  }
+  return groups;
+}
 
 /**
  * The readings taking turns between sources (Wikipedia, then Wikibooks, then arXiv, then
@@ -42,13 +66,31 @@ export function mixSources(readings: Reading[]): Reading[] {
  * A reading only comes after a video, so the feed always opens with a video.
  */
 export function interleaveReadings(videos: FeedVideo[], readings: Reading[], every = VIDEOS_PER_READING): FeedItem[] {
+  return interleaveFeed(videos, readings, [], every);
+}
+
+/**
+ * Videos with Quick reads (see interleaveReadings) and Flashcards cards: the next unused group of
+ * cards after the FLASHCARDS_AFTER_VIDEO-th video of every `every`. Each group shows once; with no
+ * cards ready there are simply no Flashcards cards.
+ */
+export function interleaveFeed(
+  videos: FeedVideo[],
+  readings: Reading[],
+  flashcardGroups: FeedFlashcard[][],
+  every = VIDEOS_PER_READING,
+): FeedItem[] {
   const items: FeedItem[] = [];
   const mixed = mixSources(readings);
-  let used = 0;
+  let usedReadings = 0;
+  let usedGroups = 0;
   videos.forEach((video, videoIndex) => {
     items.push({ kind: 'video', video, videoIndex });
-    if ((videoIndex + 1) % every === 0 && used < mixed.length) {
-      items.push({ kind: 'reading', reading: mixed[used++] });
+    const place = (videoIndex + 1) % every;
+    if (place === FLASHCARDS_AFTER_VIDEO % every && usedGroups < flashcardGroups.length) {
+      items.push({ kind: 'flashcards', cards: flashcardGroups[usedGroups++] });
+    } else if (place === 0 && usedReadings < mixed.length) {
+      items.push({ kind: 'reading', reading: mixed[usedReadings++] });
     }
   });
   return items;
@@ -66,10 +108,11 @@ export function videoIndexAt(items: FeedItem[], itemIndex: number): number {
   return 0;
 }
 
-/** True if both are the same card: the same video, or the same reading. */
+/** True if both are the same card: the same video, the same reading or the same group of flashcards. */
 export function sameItem(a: FeedItem, b: FeedItem): boolean {
   if (a.kind === 'video' && b.kind === 'video') return a.video.youtubeId === b.video.youtubeId;
   if (a.kind === 'reading' && b.kind === 'reading') return a.reading.id === b.reading.id;
+  if (a.kind === 'flashcards' && b.kind === 'flashcards') return a.cards[0]?.id === b.cards[0]?.id;
   return false;
 }
 
