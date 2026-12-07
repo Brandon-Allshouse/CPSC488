@@ -101,6 +101,54 @@ class StudyControllerTest {
         assertEquals(400, answer("short", "{\"question\":0,\"choice\":1}").statusCode());
     }
 
+    // A quiz with one of each kind: multiple choice, true/false (answer False), fill in the blank.
+    private void mixedQuizReady() {
+        repository.saved.put(StudyGeneratorTest.VIDEO, new StudyMaterial("Derivatives measure change.", List.of(
+                new StudyMaterial.Question("What does a derivative measure?", List.of("Area", "Rate of change", "Volume", "Mass"),
+                        1, "A derivative is the rate of change."),
+                new StudyMaterial.Question("A derivative measures area.", StudyMaterial.TRUE_FALSE, 1,
+                        "It measures the rate of change.", StudyMaterial.Type.TRUE_FALSE),
+                new StudyMaterial.Question("A derivative is a rate of ____.", List.of("change", "area", "mass", "time"), 0,
+                        "It's the rate of change.", StudyMaterial.Type.FILL_BLANK))));
+    }
+
+    @Test
+    void eachQuestionSaysItsTypeButNotItsAnswer() throws Exception {
+        mixedQuizReady();
+        JsonNode questions = mapper.readTree(get(StudyGeneratorTest.VIDEO).body()).get("questions");
+        assertEquals("multiple_choice", questions.get(0).get("type").asText());
+        assertEquals("true_false", questions.get(1).get("type").asText());
+        assertEquals("[\"True\",\"False\"]", questions.get(1).get("options").toString());
+        assertEquals("fill_blank", questions.get(2).get("type").asText());
+        assertEquals("A derivative is a rate of ____.", questions.get(2).get("question").asText());
+        for (JsonNode question : questions) {
+            assertFalse(question.has("answerIndex"));
+            assertFalse(question.has("explanation"));
+        }
+    }
+
+    @Test
+    void aTrueFalseQuestionOnlyTakesChoicesZeroAndOne() throws Exception {
+        mixedQuizReady();
+        assertEquals(400, answer(StudyGeneratorTest.VIDEO, "{\"question\":1,\"choice\":2}").statusCode());
+        assertEquals(400, answer(StudyGeneratorTest.VIDEO, "{\"question\":1,\"choice\":3}").statusCode());
+        JsonNode right = mapper.readTree(answer(StudyGeneratorTest.VIDEO, "{\"question\":1,\"choice\":1}").body());
+        assertTrue(right.get("correct").asBoolean());
+        JsonNode wrong = mapper.readTree(answer(StudyGeneratorTest.VIDEO, "{\"question\":1,\"choice\":0}").body());
+        assertFalse(wrong.get("correct").asBoolean());
+        assertEquals(1, wrong.get("answerIndex").asInt());
+    }
+
+    @Test
+    void aFillInTheBlankQuestionTakesItsFourOptions() throws Exception {
+        mixedQuizReady();
+        assertTrue(mapper.readTree(answer(StudyGeneratorTest.VIDEO, "{\"question\":2,\"choice\":0}").body())
+                .get("correct").asBoolean());
+        assertFalse(mapper.readTree(answer(StudyGeneratorTest.VIDEO, "{\"question\":2,\"choice\":3}").body())
+                .get("correct").asBoolean());
+        assertEquals(400, answer(StudyGeneratorTest.VIDEO, "{\"question\":2,\"choice\":4}").statusCode());
+    }
+
     @Test
     void answeringAVideoWithNoQuizIs404() throws Exception {
         HttpResponse<String> response = answer(StudyGeneratorTest.VIDEO, "{\"question\":0,\"choice\":1}");

@@ -204,9 +204,9 @@ describe('insertCheckpoints', () => {
     title: `Video ${i}`,
     channelTitle: 'Test Channel',
   }));
-  // v video, r Quick read, f Flashcards, q Review card, c checkpoint
+  // v video, r Quick read, f Flashcards, q Review card, c checkpoint, k Quick check
   function letters(items: ReturnType<typeof insertCheckpoints>) {
-    return items.map((item) => ({ video: 'v', reading: 'r', flashcards: 'f', review: 'q', checkpoint: 'c' })[item.kind]).join('');
+    return items.map((item) => ({ video: 'v', reading: 'r', flashcards: 'f', review: 'q', checkpoint: 'c', quickCheck: 'k' })[item.kind]).join('');
   }
 
   it('puts a checkpoint after the ninth video of every ten, with a video on each side', () => {

@@ -28,11 +28,30 @@ describe('ReportedQuizCard', () => {
   it('lists all 5 questions of a quiz with each answer marked', () => {
     render(<ReportedQuizCard quiz={fiveQuestions} pending={null} onAsk={vi.fn()} onCancel={vi.fn()} onRewrite={vi.fn()} onDismiss={vi.fn()} />);
     const card = screen.getByRole('article', { name: 'How Plants Grow' });
-    expect(within(card).getByText('5. Question Five?')).toBeTruthy();
+    expect(within(card).getByText('Question Five?')).toBeTruthy();
+    // saved without a type: shown as multiple choice
+    expect(within(card).getAllByText('Multiple choice')).toHaveLength(5);
     // the fifth question's answer is its first option (index 4 % 4)
     expect(within(card).getByText('Five a (answer)')).toBeTruthy();
     expect(within(card).getAllByText(/\(answer\)/)).toHaveLength(5);
     expect(within(card).getByText(/^5 questions\./)).toBeTruthy();
+  });
+
+  it('shows true/false and fill-in-the-blank questions with their kind and the blank filled in', () => {
+    const quiz: ReportedQuiz = {
+      ...fiveQuestions,
+      questions: [
+        { type: 'true_false', question: 'Plants eat sand.', options: ['True', 'False'], answerIndex: 1, explanation: 'They use light.' },
+        { type: 'fill_blank', question: 'Plants make sugar by ____.', options: ['photosynthesis', 'osmosis', 'erosion', 'digestion'], answerIndex: 0, explanation: 'Light to sugar.' },
+      ],
+    };
+    render(<ReportedQuizCard quiz={quiz} pending={null} onAsk={vi.fn()} onCancel={vi.fn()} onRewrite={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.getByText('True or false')).toBeTruthy();
+    expect(screen.getByText('False (answer)')).toBeTruthy();
+    expect(screen.getByText('Fill in the blank')).toBeTruthy();
+    const blank = document.querySelector('.quiz-blank');
+    expect(blank?.textContent).toBe('photosynthesis');
+    expect(screen.getByText('photosynthesis (answer)')).toBeTruthy();
   });
 
   it('says "question" for an older one-question quiz', () => {

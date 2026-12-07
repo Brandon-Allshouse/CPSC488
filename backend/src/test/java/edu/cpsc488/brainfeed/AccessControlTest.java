@@ -22,6 +22,9 @@ import edu.cpsc488.brainfeed.flashcards.DeckRepository;
 import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckAdminController;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckController;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckRepository;
 import edu.cpsc488.brainfeed.goal.GoalController;
 import edu.cpsc488.brainfeed.goal.GoalRepository;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
@@ -144,7 +147,10 @@ class AccessControlTest {
             new String[]{"DELETE", "/api/admin/blocked-pictures/1", null},
             new String[]{"GET", "/api/admin/flashcards", null},
             new String[]{"GET", "/api/admin/flashcards?q=space", null},
-            new String[]{"POST", "/api/admin/flashcards/1/rewrite", "{\"reason\":\"x\"}"});
+            new String[]{"POST", "/api/admin/flashcards/1/rewrite", "{\"reason\":\"x\"}"},
+            new String[]{"GET", "/api/admin/quick-checks", null},
+            new String[]{"GET", "/api/admin/quick-checks?q=space", null},
+            new String[]{"POST", "/api/admin/quick-checks/1/rewrite", "{\"reason\":\"x\"}"});
 
     ApiServer server;
 
@@ -181,6 +187,9 @@ class AccessControlTest {
             new FlashcardController(flashcardSets, decks, auth).register(routes);
             new DeckController(decks, auth).register(routes);
             new FlashcardAdminController(flashcardSets, admin).register(routes);
+            QuickCheckRepository quickChecks = new QuickCheckRepository(data);
+            new QuickCheckController(quickChecks, auth).register(routes);
+            new QuickCheckAdminController(quickChecks, admin).register(routes);
             new QuizReportController(new QuizReportRepository(data), auth).register(routes);
             new TopicFinderController(new TopicFinder(aiTopics), new TopicReviewer(aiTopics, null, Runnable::run),
                     ids -> false, auth).register(routes);
@@ -248,5 +257,8 @@ class AccessControlTest {
         // per-video and per-reading flashcards are gone; cards live in the feed now
         assertEquals(404, server.get("/api/videos/video000001/flashcards").statusCode());
         assertEquals(404, server.get("/api/readings/1/flashcards").statusCode());
+        // Quick checks are public like flashcards; the answer route only checks, guests save nothing
+        assertEquals(200, server.get("/api/quick-checks?topics=1&seed=1").statusCode());
+        assertEquals(404, server.send("POST", "/api/quick-checks/1/answer", "{\"choice\":0}").statusCode());
     }
 }

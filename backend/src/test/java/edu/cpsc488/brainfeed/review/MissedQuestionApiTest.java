@@ -183,6 +183,38 @@ class MissedQuestionApiTest {
         assertEquals(404, retry(RIGHT).statusCode());
     }
 
+    @Test
+    void aMissedTrueFalseQuestionShowsItsTypeAndOnlyTakesTrueOrFalse() {
+        // question 0 becomes true/false with the answer False
+        TestDatabase.exec("""
+                UPDATE video_study SET questions = jsonb_set(questions, '{0}', '{"type":"true_false",
+                    "question":"Plants use sand to make food.","options":["True","False"],"answerIndex":1,
+                    "explanation":"They use sunlight."}')""");
+        server.send("POST", "/api/auth/register", REGISTER);
+        assertEquals(200, firstAnswer("{\"question\":0,\"choice\":0}").statusCode());
+        assertEquals(400, firstAnswer("{\"question\":0,\"choice\":2}").statusCode());
+
+        JsonNode question = server.json(server.get(LIST)).get("topics").get(0).get("questions").get(0);
+        assertEquals("true_false", question.get("type").asText());
+        assertEquals(2, question.get("options").size());
+        ageMisses(11);
+        assertEquals("true_false", due("").get(0).get("type").asText());
+
+        // 2 and 3 aren't options here: a 400, and the miss isn't pushed back
+        assertEquals(400, retry("{\"question\":0,\"choice\":2}").statusCode());
+        assertEquals(400, retry("{\"question\":0,\"choice\":3}").statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM missed_question_schedule"));
+        JsonNode right = server.json(retry("{\"question\":0,\"choice\":1}"));
+        assertTrue(right.get("cleared").asBoolean());
+    }
+
+    @Test
+    void missedQuestionsFromOlderQuizzesAreMultipleChoice() {
+        signUpAndMiss();
+        JsonNode question = server.json(server.get(LIST)).get("topics").get(0).get("questions").get(0);
+        assertEquals("multiple_choice", question.get("type").asText());
+    }
+
     private JsonNode due(String query) {
         HttpResponse<String> response = server.get(DUE + query);
         assertEquals(200, response.statusCode(), response.body());

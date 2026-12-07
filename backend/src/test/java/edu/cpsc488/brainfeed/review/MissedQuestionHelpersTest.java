@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.review;
 
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.feed.FeedController;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -24,6 +25,33 @@ class MissedQuestionHelpersTest {
         assertEquals(List.of("a", "b", "c", "d"), stored.options());
         assertEquals(2, stored.answerIndex());
         assertEquals("Because.", stored.explanation());
+        // saved before question types: multiple choice
+        assertEquals(StudyMaterial.Type.MULTIPLE_CHOICE, stored.type());
+    }
+
+    @Test
+    void typedStoredQuestionsAreRead() {
+        var trueFalse = MissedQuestionRepository.parse("{\"type\":\"true_false\",\"question\":\"Cells divide.\","
+                + "\"options\":[\"True\",\"False\"],\"answerIndex\":1,\"explanation\":\"x\"}").orElseThrow();
+        assertEquals(StudyMaterial.Type.TRUE_FALSE, trueFalse.type());
+        assertEquals(1, trueFalse.answerIndex());
+        var blank = MissedQuestionRepository.parse("{\"type\":\"fill_blank\",\"question\":\"Cells ____.\","
+                + "\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":3,\"explanation\":\"x\"}").orElseThrow();
+        assertEquals(StudyMaterial.Type.FILL_BLANK, blank.type());
+    }
+
+    @Test
+    void typedStoredQuestionsWithTheWrongShapeAreSkipped() {
+        for (String bad : new String[]{
+                // true/false with 4 options, or an answer past its 2
+                "{\"type\":\"true_false\",\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"x\"}",
+                "{\"type\":\"true_false\",\"question\":\"Q\",\"options\":[\"True\",\"False\"],\"answerIndex\":2,\"explanation\":\"x\"}",
+                // fill in the blank with 2 options, an unknown type, a type that isn't text
+                "{\"type\":\"fill_blank\",\"question\":\"Q\",\"options\":[\"True\",\"False\"],\"answerIndex\":0,\"explanation\":\"x\"}",
+                "{\"type\":\"essay\",\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"x\"}",
+                "{\"type\":3,\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"x\"}"}) {
+            assertTrue(MissedQuestionRepository.parse(bad).isEmpty(), bad);
+        }
     }
 
     @Test
@@ -45,7 +73,7 @@ class MissedQuestionHelpersTest {
 
     static MissedQuestionRepository.Row row(int topicId, String topic, String subject, String youtubeId, boolean due) {
         return new MissedQuestionRepository.Row(topicId, topic, subject, new MissedQuestionRepository.Question(
-                youtubeId, "Video", "Test Channel", 0, "Q?", List.of("a", "b", "c", "d"), 1, Instant.EPOCH,
+                youtubeId, "Video", "Test Channel", 0, StudyMaterial.Type.MULTIPLE_CHOICE, "Q?", List.of("a", "b", "c", "d"), 1, Instant.EPOCH,
                 Instant.EPOCH.plusSeconds(600), due));
     }
 

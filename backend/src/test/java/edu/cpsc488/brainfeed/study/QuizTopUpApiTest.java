@@ -92,7 +92,7 @@ class QuizTopUpApiTest {
         assertEquals("Where does it happen?", questions.get(1).get("question").asText());
         assertEquals("Plants make food.", study().get("summary").asText());
         assertEquals(1, llm.prompts.size());
-        assertEquals(2, TestDatabase.number("SELECT quiz_version FROM video_study"));
+        assertEquals(StudyPrompt.QUIZ_VERSION, TestDatabase.number("SELECT quiz_version FROM video_study"));
         assertEquals(1, TestDatabase.number("SELECT count(*) FROM video_study WHERE topped_up_at IS NOT NULL"));
 
         // the points already earned stay, and old questions don't score again

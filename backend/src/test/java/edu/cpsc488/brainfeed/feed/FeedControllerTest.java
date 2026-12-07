@@ -52,6 +52,36 @@ class FeedControllerTest {
     }
 
     @Test
+    void theLengthFilterDefaultsToAny() {
+        assertEquals(VideoLength.ANY, FeedController.parseFeedQuery("1", null, null).length());
+        assertEquals(VideoLength.ANY, FeedController.parseFeedQuery("1", null, null, "").length());
+        assertEquals(VideoLength.ANY, FeedController.parseFeedQuery("1", null, null, "any").length());
+        assertEquals(VideoLength.SHORT, FeedController.parseFeedQuery("1", null, null, "short").length());
+        assertEquals(VideoLength.LONG, FeedController.parseFeedQuery("1", null, null, "long").length());
+    }
+
+    @Test
+    void onlyTheThreeLengthsAreAccepted() {
+        for (String bad : List.of("SHORT", "shorts", " short", "short ", "medium", "1", "short,long", "'; DROP TABLE videos--")) {
+            ApiException e = assertThrows(ApiException.class, () -> FeedController.parseFeedQuery("1", null, null, bad));
+            assertEquals(400, e.status());
+            assertEquals(VideoLength.INVALID, e.getMessage());
+        }
+    }
+
+    @Test
+    void theVideoFromThePreviousPageIsDroppedAndTheLookaheadKept() {
+        List<Video> found = fakeVideos(FeedController.PAGE_SIZE + 2);
+        List<Video> page = FeedController.withVariety(found, true);
+        assertEquals(FeedController.PAGE_SIZE + 1, page.size());
+        assertTrue(!page.contains(found.get(0)));
+        assertEquals(found.get(FeedController.PAGE_SIZE + 1), page.get(FeedController.PAGE_SIZE));
+        // page 0 has no previous video; all from one channel and topic, so nothing moves either
+        List<Video> first = found.subList(0, FeedController.PAGE_SIZE + 1);
+        assertEquals(first, FeedController.withVariety(first, false));
+    }
+
+    @Test
     void missingTopicsIsRejected() {
         assertBadRequest(() -> FeedController.parseFeedQuery(null, null, null));
         assertBadRequest(() -> FeedController.parseFeedQuery(" ", null, null));

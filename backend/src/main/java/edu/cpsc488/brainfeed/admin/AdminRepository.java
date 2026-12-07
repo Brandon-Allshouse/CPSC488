@@ -735,7 +735,8 @@ public class AdminRepository {
      */
     public static final List<String> ACTIONS = List.of("ban_user", "unban_user", "ban_video", "unban_video",
             "remove_topic", "approve_topic", "rewrite_quiz", "dismiss_quiz_reports", "refresh_reading",
-            "hide_reading", "unhide_reading", "rewrite_flashcards", "hide_picture", "allow_picture");
+            "hide_reading", "unhide_reading", "rewrite_flashcards", "hide_picture", "allow_picture",
+            "rewrite_quick_checks");
 
     /**
      * The newest admin actions, newest first, for the CSV export (which is never filtered).

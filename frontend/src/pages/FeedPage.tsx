@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, CircleAlert, Inbox, Keyboard, Loader2 } from 'lucide-react';
 import type { User } from '../api/auth';
-import type { SavedVideo, Topic } from '../api/feed';
+import type { SavedVideo, Topic, VideoLength } from '../api/feed';
 import { addToPlaylist, createPlaylist, deletePlaylist, removeFromPlaylist } from '../api/playlists';
 import FeedHeader from '../components/FeedHeader';
+import FeedLengthFilter from '../components/FeedLengthFilter';
 import FeedSidebar from '../components/FeedSidebar';
 import UpNext from '../components/UpNext';
 import VideoCard, { videoCardId } from '../components/VideoCard';
@@ -11,22 +12,26 @@ import ReadingCard from '../components/ReadingCard';
 import FlashcardFeedCard, { flashcardCardId } from '../components/FlashcardFeedCard';
 import ReviewFeedCard, { reviewCardId } from '../components/ReviewFeedCard';
 import CheckpointFeedCard, { checkpointCardId } from '../components/CheckpointFeedCard';
+import QuickCheckFeedCard from '../components/QuickCheckFeedCard';
 import ShortcutsDialog from '../components/ShortcutsDialog';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
+import { loadFeedLength, saveFeedLength } from '@/lib/feedLength';
 import { useStableCallback } from '@/lib/useStableCallback';
 import PageLoading from '../components/PageLoading';
 import { CARDS_PER_GROUP, groupFlashcards, insertCheckpoints, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
 import { runOnCard, shortcutFor } from '@/lib/feedShortcuts';
 import { scrollBehavior } from '@/lib/motion';
 import { insertReviewCards } from '@/lib/reviewCards';
+import { insertQuickChecks, quickCheckCardId } from '@/lib/quickCheckCards';
 import { useFeedPages } from '@/hooks/useFeedPages';
 import { usePlaylists } from '@/hooks/usePlaylists';
 import { useFeedFlashcards } from '@/hooks/useFeedFlashcards';
 import { useFeedReview } from '@/hooks/useFeedReview';
 import { useReadings } from '@/hooks/useReadings';
 import { useReadyCheckpoints } from '@/hooks/useReadyCheckpoints';
+import { useFeedQuickChecks } from '@/hooks/useFeedQuickChecks';
 import { useSavedVideos } from '@/hooks/useSavedVideos';
 import { useTopics } from '@/hooks/useTopics';
 import { useVideoFeedback } from '@/hooks/useVideoFeedback';
@@ -109,6 +114,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const { watchTimes, historyLimit, recordPlay, syncWatchTimes } = useWatchTimes(user);
   const { savedIds, toggleSaved, removeNotebookVideo } = useSavedVideos(user, onLogout);
   const { playlists, error: playlistsError, retry: retryPlaylists, change: changePlaylists } = usePlaylists(user, onLogout);
+  // Any / Shorts / Long, remembered in this browser. A new choice starts the feed again.
+  const [length, setLength] = useState(loadFeedLength);
   const { videos, nextPage, loading, error, finding, restartPaging, retry, addToTop } = useFeedPages({
     topicIds,
     seed,
@@ -116,7 +123,14 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     sentinelRef,
     listRef,
     visible: view === 'feed',
+    length,
   });
+  function changeLength(next: VideoLength) {
+    saveFeedLength(next);
+    setLength(next);
+    if (listRef.current) listRef.current.scrollTop = 0;
+    setCurrentIndex(0);
+  }
   // A vote reorders what comes next, so paging starts again after one.
   const { feedbackByVideo, error: feedbackError, changeFeedback } = useVideoFeedback(user, onLogout, restartPaging);
 
@@ -128,11 +142,13 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const reviewSlots = useFeedReview(user?.id ?? null, videos.length);
   // Signed-in users with a topic checkpoint unlocked get a "Checkpoint ready" card now and then.
   const readyCheckpoints = useReadyCheckpoints(user?.id ?? null);
-  // Both helpers count videos, not items, so their order doesn't move either kind of card.
+  // AI-written practice questions from Quick reads, one after the 7th video of every 10 (guests too).
+  const quickChecks = useFeedQuickChecks(topicIds, seed, user?.id ?? null);
+  // The helpers count videos, not items, so their order doesn't move any kind of card.
   const items = useMemo(
-    () => insertCheckpoints(
-      insertReviewCards(interleaveFeed(videos, readings, flashcardGroups), reviewSlots), readyCheckpoints),
-    [videos, readings, flashcardGroups, reviewSlots, readyCheckpoints],
+    () => insertQuickChecks(insertCheckpoints(
+      insertReviewCards(interleaveFeed(videos, readings, flashcardGroups), reviewSlots), readyCheckpoints), quickChecks),
+    [videos, readings, flashcardGroups, reviewSlots, readyCheckpoints, quickChecks],
   );
   // Readings and flashcards load on their own, so they can arrive after someone has scrolled past them, and a
   // video saved from "Your videos" can be added at the top. Either moves the cards below it down
@@ -366,7 +382,11 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           activity={activity}
         />
 
-        <main className="relative min-w-0 flex-1">
+        <main className="relative flex min-w-0 flex-1 flex-col">
+          {/* A slim bar of its own rather than over the video, so it never covers the player. */}
+          <div className="feed-toolbar flex shrink-0 justify-end border-b px-4 py-1.5 sm:px-6">
+            <FeedLengthFilter value={length} onChange={changeLength} />
+          </div>
           <nav
             // Hidden on phones, where people swipe instead and the buttons would cover the video.
             className="feed-scroll-controls absolute top-1/2 right-4 z-10 hidden -translate-y-1/2 flex-col gap-2 sm:flex"
@@ -399,7 +419,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
             )}
           </p>
 
-          <div ref={listRef} id="feed-list" className="feed-list h-full overflow-y-auto" onScroll={handleFeedScroll}>
+          <div ref={listRef} id="feed-list" className="feed-list min-h-0 flex-1 overflow-y-auto" onScroll={handleFeedScroll}>
             {feedbackError && (
               <div className="mx-auto max-w-3xl px-4 pt-4 sm:px-6">
                 <Alert variant="destructive" role="alert">
@@ -420,6 +440,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
               }
               if (item.kind === 'checkpoint') {
                 return <CheckpointFeedCard key={checkpointCardId(item.topic)} topic={item.topic} />;
+              }
+              if (item.kind === 'quickCheck') {
+                return <QuickCheckFeedCard key={quickCheckCardId(item.check)} check={item.check} />;
               }
               const video = item.video;
               return (

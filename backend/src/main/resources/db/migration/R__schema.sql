@@ -1008,13 +1008,14 @@ DELETE FROM topic_readings WHERE source = 'wikipedia' AND topic_id IN (SELECT id
 
 -- Kinds of admin action added since admin_actions first shipped: rewriting a reported quiz,
 -- dismissing its reports, refreshing, hiding or unhiding a topic's Quick read, and approving a
--- typed topic the AI review held back, rewriting a bad flashcard set, and hiding a Quick read's
--- Commons picture or allowing it again (blocked_commons_files).
+-- typed topic the AI review held back, rewriting a bad flashcard set, hiding a Quick read's
+-- Commons picture or allowing it again (blocked_commons_files), and rewriting a reading's Quick
+-- check questions.
 ALTER TABLE admin_actions DROP CONSTRAINT IF EXISTS admin_actions_action_check;
 ALTER TABLE admin_actions ADD CONSTRAINT admin_actions_action_check CHECK (action IN (
     'ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic',
     'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading',
-    'approve_topic', 'rewrite_flashcards', 'hide_picture', 'allow_picture'));
+    'approve_topic', 'rewrite_flashcards', 'hide_picture', 'allow_picture', 'rewrite_quick_checks'));
 
 -- An admin hid every Quick read of this topic, from all sources (SECURITY.md gap 22): none is
 -- shown until they unhide it. On the topic, not on topic_readings, because a topic's Wikipedia row
@@ -1239,6 +1240,97 @@ CREATE TABLE IF NOT EXISTS streak_freezes_used (
     day     DATE   NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+
+
+-- =================================================================================================
+-- Quick checks
+-- =================================================================================================
+
+-- Multiple-choice questions the LLM wrote from one Quick read, for the feed's Quick check cards.
+-- Written in the background by quickcheck/QuickCheckWriter and shared by everyone, like
+-- flashcard_sets: one set per reading, stale when its title no longer matches the reading's (the
+-- row now holds another page or paper) or when prompt_version is older than the writer's
+-- (QuickCheckPrompt.VERSION), and then written again. Deleting the reading or its topic deletes
+-- the set, its questions and everyone's answers to them.
+CREATE TABLE IF NOT EXISTS quick_check_sets (
+    id             BIGSERIAL   PRIMARY KEY,
+    reading_id     BIGINT      NOT NULL UNIQUE REFERENCES topic_readings (id) ON DELETE CASCADE,
+    title          TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300 AND title !~ '[[:cntrl:]]'),
+    model          TEXT        NOT NULL CHECK (char_length(model) BETWEEN 1 AND 100),
+    prompt_version SMALLINT    NOT NULL CHECK (prompt_version >= 1),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- for the daily generation limit (rows from the last 24 hours) and the admin list (newest first)
+CREATE INDEX IF NOT EXISTS quick_check_sets_created_at_idx ON quick_check_sets (created_at);
+
+-- One question of a set. LLM output is untrusted: QuickCheckParser checks every field before
+-- saving (the same lengths as these CHECKs), and the frontend shows it as plain text only. The
+-- options are already shuffled; answer_index and the explanation never leave the server until
+-- someone has answered. The unique key also serves the set_id foreign key.
+CREATE TABLE IF NOT EXISTS quick_checks (
+    id           BIGSERIAL PRIMARY KEY,
+    set_id       BIGINT    NOT NULL REFERENCES quick_check_sets (id) ON DELETE CASCADE,
+    -- QuickCheckParser.MAX_QUESTIONS is 3
+    position     SMALLINT  NOT NULL CHECK (position BETWEEN 0 AND 2),
+    question     TEXT      NOT NULL CHECK (char_length(question) BETWEEN 1 AND 300 AND question !~ '[[:cntrl:]]'),
+    option_0     TEXT      NOT NULL CHECK (char_length(option_0) BETWEEN 1 AND 200 AND option_0 !~ '[[:cntrl:]]'),
+    option_1     TEXT      NOT NULL CHECK (char_length(option_1) BETWEEN 1 AND 200 AND option_1 !~ '[[:cntrl:]]'),
+    option_2     TEXT      NOT NULL CHECK (char_length(option_2) BETWEEN 1 AND 200 AND option_2 !~ '[[:cntrl:]]'),
+    option_3     TEXT      NOT NULL CHECK (char_length(option_3) BETWEEN 1 AND 200 AND option_3 !~ '[[:cntrl:]]'),
+    answer_index SMALLINT  NOT NULL CHECK (answer_index BETWEEN 0 AND 3),
+    explanation  TEXT      NOT NULL CHECK (char_length(explanation) BETWEEN 1 AND 500 AND explanation !~ '[[:cntrl:]]'),
+    CONSTRAINT quick_checks_one_per_position UNIQUE (set_id, position),
+    -- two options that read the same would make the question unanswerable
+    CONSTRAINT quick_checks_options_differ CHECK (
+        lower(option_0) NOT IN (lower(option_1), lower(option_2), lower(option_3))
+        AND lower(option_1) NOT IN (lower(option_2), lower(option_3))
+        AND lower(option_2) <> lower(option_3))
+);
+
+-- Each signed-in user's answer to a Quick check: practice only, never points or the leaderboard.
+-- The primary key keeps one row per user and question. choice, correct and answered_at are the
+-- first answer and never change, so a right first answer counts toward the daily goal once ever
+-- (goal/LearningActions); answering again only moves last_answered_at, which keeps the question out
+-- of that user's feed for a while (QuickCheckRepository.ANSWERED_RECENTLY). Private; deleted with
+-- the account or the question.
+CREATE TABLE IF NOT EXISTS quick_check_answers (
+    user_id          BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    check_id         BIGINT      NOT NULL REFERENCES quick_checks (id) ON DELETE CASCADE,
+    choice           SMALLINT    NOT NULL CHECK (choice BETWEEN 0 AND 3),
+    correct          BOOLEAN     NOT NULL,
+    answered_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_answered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, check_id),
+    CONSTRAINT quick_check_answers_times CHECK (last_answered_at >= answered_at)
+);
+
+-- for the cascade when a set is rewritten or its reading deleted (the primary key starts with user_id)
+CREATE INDEX IF NOT EXISTS quick_check_answers_check_id_idx ON quick_check_answers (check_id);
+-- the daily goal counts one user's right answers on one day
+CREATE INDEX IF NOT EXISTS quick_check_answers_goal_idx ON quick_check_answers (user_id, answered_at) WHERE correct;
+
+
+-- =================================================================================================
+-- Question types in video quizzes
+-- =================================================================================================
+
+-- A quiz question is multiple choice, true/false or fill in the blank (StudyMaterial.Type). All
+-- are answered by picking an option, so quiz_attempts.choice and mastery_checkpoint_questions.choice
+-- stay 0-3. The type is in each question's JSON as "type"; no type means multiple choice, which is
+-- what every quiz from before types is. This backs up StudyParser: an unknown type, a true/false
+-- question without exactly 2 options, or another question without exactly 4 can't be saved.
+-- NOT VALID, so rows already saved aren't re-read on every startup (StudyParser always made them
+-- 4-option multiple choice); every insert and update is still checked. jsonb_path_exists without
+-- _tz is immutable, so it can be used in a CHECK.
+ALTER TABLE video_study DROP CONSTRAINT IF EXISTS video_study_question_types;
+ALTER TABLE video_study ADD CONSTRAINT video_study_question_types CHECK (
+    NOT jsonb_path_exists(questions, '$[*].type ? (@.type() != "string"
+        || !(@ == "multiple_choice" || @ == "true_false" || @ == "fill_blank"))')
+    AND NOT jsonb_path_exists(questions, '$[*] ? (@.type == "true_false" && @.options.size() != 2)')
+    AND NOT jsonb_path_exists(questions, '$[*] ? ((!exists(@.type) || @.type != "true_false")
+        && @.options.size() != 4)')
+) NOT VALID;
 
 
 -- =================================================================================================

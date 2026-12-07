@@ -1060,7 +1060,7 @@ describe('AdminPage tabs', () => {
     renderPage();
     await screen.findByText('testuser');
     const tabs = within(screen.getByRole('tablist', { name: 'Admin tools' })).getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Users', 'Videos', 'Topics', 'Reported quizzes', 'Quick reads', 'Flashcards', 'Activity']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Users', 'Videos', 'Topics', 'Reported quizzes', 'Quick reads', 'Flashcards', 'Quick checks', 'Activity']);
     expect(tab('Users').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel', { name: 'Users' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Quick reads' })).toBeNull();

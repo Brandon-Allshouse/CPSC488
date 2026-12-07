@@ -29,6 +29,52 @@ public class VideoRepository {
     }
 
     /**
+     * The length filter on {@code videos v}: three placeholders, filled by {@link #bindLength}. A
+     * NULL length fails the BETWEEN, so unknown lengths only get through on "any".
+     */
+    static final String LENGTH_MATCHES = "(? OR v.duration_seconds BETWEEN ? AND ?)";
+
+    private static int bindLength(PreparedStatement ps, int i, VideoLength length) throws SQLException {
+        ps.setBoolean(i++, length == VideoLength.ANY);
+        ps.setInt(i++, length.minSeconds);
+        ps.setInt(i++, length.maxSeconds);
+        return i;
+    }
+
+    /**
+     * The videos a signed-in viewer has already had: played (watch_history) or answered every
+     * question of the quiz under (quiz_attempts), both as of {@code asOf}. Their feed shows these
+     * after everything else ("Fresh first" in docs/api.md). Two placeholders each: user id, asOf.
+     *
+     * <p>Reading both as of asOf keeps paging stable: a play or an answer while scrolling is newer
+     * than asOf, so nothing can join this set mid-session and pull the pages after it up (which
+     * would skip a video). Things can only leave it (replaying a video moves its watched_at past
+     * asOf; history keeps the newest 25 and can be cleared), which moves one already-seen video
+     * forward and at worst repeats a card the frontend already drops as a duplicate.
+     *
+     * <p>quiz_attempts has one row per question answered (a unique key), so count(*) is the number
+     * of different questions. A quiz that gets more questions later counts as not finished again.
+     */
+    private static final String SEEN = """
+            seen AS (
+                SELECT youtube_id FROM watch_history WHERE user_id = ? AND watched_at <= ?
+                UNION
+                SELECT q.youtube_id FROM quiz_attempts q JOIN video_study s ON s.youtube_id = q.youtube_id
+                WHERE q.user_id = ? AND q.answered_at <= ?
+                GROUP BY q.youtube_id
+                HAVING count(*) >= max(jsonb_array_length(s.questions))
+            )""";
+
+    private static int bindSeen(PreparedStatement ps, int i, Long userId, Instant asOf) throws SQLException {
+        OffsetDateTime at = asOf == null ? null : asOf.atOffset(ZoneOffset.UTC);
+        for (int k = 0; k < 2; k++) {
+            ps.setObject(i++, userId, java.sql.Types.BIGINT);
+            ps.setObject(i++, at, java.sql.Types.TIMESTAMP_WITH_TIMEZONE);
+        }
+        return i;
+    }
+
+    /**
      * Saves videos from a YouTube search, and videos an admin banned are skipped, so a refresh can
      * never bring them back. Videos we already have keep their topic and title; only a missing
      * length is filled in, so videos saved before we looked lengths up get one at the next refresh.
@@ -76,23 +122,31 @@ public class VideoRepository {
      * a 20,000-video feed page take 30 ms instead of 9.
      */
     public List<Video> page(Collection<Integer> topicIds, long seed, int offset, int limit) {
+        return page(topicIds, VideoLength.ANY, seed, offset, limit);
+    }
+
+    /** The same, only with videos of the given length ({@link VideoLength}). */
+    public List<Video> page(Collection<Integer> topicIds, VideoLength length, long seed, int offset, int limit) {
         String sql = """
-                SELECT youtube_id, title, channel_title, topic_id, published_at, duration_seconds FROM videos
-                WHERE topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
-                                   WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
-                                     AND t.listed)
-                ORDER BY hashtextextended(youtube_id, ?) DESC, youtube_id
+                SELECT v.youtube_id, v.title, v.channel_title, v.topic_id, v.published_at, v.duration_seconds FROM videos v
+                WHERE v.topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
+                                     WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                       AND t.listed)
+                  AND %s
+                ORDER BY hashtextextended(v.youtube_id, ?) DESC, v.youtube_id
                 LIMIT ? OFFSET ?
-                """;
+                """.formatted(LENGTH_MATCHES);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             Array ids = conn.createArrayOf("integer", topicIds.toArray());
-            ps.setArray(1, ids);
-            ps.setArray(2, ids);
-            ps.setArray(3, ids);
-            ps.setLong(4, seed);
-            ps.setInt(5, limit);
-            ps.setInt(6, offset);
+            int i = 1;
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            i = bindLength(ps, i, length);
+            ps.setLong(i++, seed);
+            ps.setInt(i++, limit);
+            ps.setInt(i, offset);
             return readVideos(ps);
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -130,8 +184,19 @@ public class VideoRepository {
      * would share a penalty; that only affects the voter's own feed.
      */
     public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, long seed, int offset, int limit) {
+        return page(topicIds, votes, VideoLength.ANY, Instant.now(), seed, offset, limit);
+    }
+
+    /**
+     * The same with a length filter, and for a signed-in viewer "fresh first": the videos they had
+     * already played or finished the quiz of by {@code asOf} ({@link #SEEN}) come after all the
+     * others, in their own shuffle. They're not left out, so a small catalog never runs dry.
+     * A guest's order is unchanged (we keep no history for guests).
+     */
+    public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, VideoLength length, Instant asOf,
+                            long seed, int offset, int limit) {
         if (votes.userId() == null && votes.guestDisliked().isEmpty() && votes.guestLiked().isEmpty()) {
-            return page(topicIds, seed, offset, limit);
+            return page(topicIds, length, seed, offset, limit);
         }
         // u = hash / 2^64 + 0.5 lands in [0, 1] (float rounding can reach both ends). GREATEST keeps
         // ln() away from 0, which would throw, and ln(u) only goes up with the hash, so weight 1
@@ -140,7 +205,9 @@ public class VideoRepository {
         // video we don't have gets a NULL channel, which matches nothing). The disliked videos are
         // left out with NOT IN, which Postgres checks with one hash table; NOT EXISTS against the
         // votes CTE became a loop over every vote for every video (180 ms instead of 5 for 20,000
-        // videos and 200 votes). Video ids are never NULL, so NOT IN means what it says.
+        // videos and 200 votes). Video ids are never NULL, so NOT IN means what it says. The seen
+        // videos are one hash table too; for a guest (user id NULL) it's empty, so every video
+        // sorts as unseen and the order is the one above.
         String sql = """
                 WITH votes AS (
                     SELECT youtube_id, feedback FROM user_video_feedback WHERE user_id = ?
@@ -157,7 +224,8 @@ public class VideoRepository {
                                  (SELECT v.channel_title FROM videos v WHERE v.youtube_id = f.youtube_id) AS channel_title
                           FROM votes f) AS voted
                     GROUP BY channel_title
-                )
+                ),
+                %s
                 SELECT v.youtube_id, v.title, v.channel_title, v.topic_id, v.published_at, v.duration_seconds
                 FROM videos v
                 LEFT JOIN channel_dislikes c ON c.channel_title = v.channel_title
@@ -165,26 +233,31 @@ public class VideoRepository {
                                      WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
                                        AND %s)
                   AND v.youtube_id NOT IN (SELECT youtube_id FROM votes WHERE feedback = 'disliked')
-                ORDER BY ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
+                  AND %s
+                ORDER BY v.youtube_id IN (SELECT youtube_id FROM seen),
+                         ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
                          * (1 + ? * COALESCE(c.net, 0)) DESC,
                          v.youtube_id
                 LIMIT ? OFFSET ?
-                """.formatted(TopicRepository.VISIBLE_TO_VIEWER);
+                """.formatted(SEEN, TopicRepository.VISIBLE_TO_VIEWER, LENGTH_MATCHES);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             Array ids = conn.createArrayOf("integer", topicIds.toArray());
-            ps.setObject(1, votes.userId(), java.sql.Types.BIGINT);
-            ps.setArray(2, conn.createArrayOf("text", votes.guestDisliked().toArray()));
-            ps.setArray(3, conn.createArrayOf("text", votes.guestLiked().toArray()));
-            ps.setInt(4, MAX_CHANNEL_DISLIKES);
-            ps.setArray(5, ids);
-            ps.setArray(6, ids);
-            ps.setArray(7, ids);
-            ps.setObject(8, votes.userId(), java.sql.Types.BIGINT);
-            ps.setLong(9, seed);
-            ps.setInt(10, CHANNEL_PENALTY);
-            ps.setInt(11, limit);
-            ps.setInt(12, offset);
+            int i = 1;
+            ps.setObject(i++, votes.userId(), java.sql.Types.BIGINT);
+            ps.setArray(i++, conn.createArrayOf("text", votes.guestDisliked().toArray()));
+            ps.setArray(i++, conn.createArrayOf("text", votes.guestLiked().toArray()));
+            ps.setInt(i++, MAX_CHANNEL_DISLIKES);
+            i = bindSeen(ps, i, votes.userId(), asOf);
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            ps.setObject(i++, votes.userId(), java.sql.Types.BIGINT);
+            i = bindLength(ps, i, length);
+            ps.setLong(i++, seed);
+            ps.setInt(i++, CHANNEL_PENALTY);
+            ps.setInt(i++, limit);
+            ps.setInt(i, offset);
             return readVideos(ps);
         } catch (SQLException e) {
             throw new RuntimeException(e);
@@ -200,34 +273,43 @@ public class VideoRepository {
     static final int BOOST_EVERY = 4;
 
     /**
-     * Like {@link #page(Collection, FeedVotes, long, int, int)} for a signed-in viewer, with some
-     * videos from the topics in {@code boosts} brought forward ("Mastery in the feed" in
-     * docs/api.md). Without boosts, or for a guest, it's exactly that query.
+     * Like {@link #page(Collection, FeedVotes, VideoLength, Instant, long, int, int)} for a signed-in
+     * viewer, with some videos from the topics in {@code boosts} brought forward ("Mastery in the
+     * feed" in docs/api.md). Without boosts, or for a guest, it's exactly that query.
      *
-     * <p>Every video first gets its place in the thumbs-weighted shuffle ({@code plain_rank}). The
-     * boosted ones are also shuffled among themselves with their boost's weight ({@code boost_rank},
-     * ln(u) / weight like the thumbs). The n-th of those moves up to just before slot
-     * {@code BOOST_EVERY * n + 3} if it was further down, and only those get the {@code boost}
-     * label; one that was already that high stays where it was, without one. So the feed is still
-     * the shuffle, with at most about one card in four pulled up.
+     * <p>Every video first gets its place in the thumbs-weighted shuffle ({@code plain_rank}), with
+     * the ones the viewer has already seen ({@link #SEEN}) after all the rest. The boosted ones are
+     * also shuffled among themselves with their boost's weight ({@code boost_rank}, ln(u) / weight
+     * like the thumbs). The n-th of those moves up to just before slot {@code BOOST_EVERY * n + 3}
+     * if it was further down, and only those get the {@code boost} label; one that was already that
+     * high stays where it was, without one. So the feed is still the shuffle, with at most about one
+     * card in four pulled up. A video already seen is never pulled up: that would undo fresh first.
      *
      * <p>Both orders depend only on the seed, the votes and {@code asOf}: which videos count as
-     * answered is read as of then (quiz answers keep their time), and so are the boosts
-     * (MasteryRepository.feedBoosts). Answering quizzes while scrolling therefore doesn't move
-     * anything between pages. Watch history isn't used for "answered": it's rewritten on every
-     * replay and can be cleared, which would move pages.
+     * answered or seen is read as of then (quiz answers and plays keep their time), and so are the
+     * boosts (MasteryRepository.feedBoosts). Answering quizzes or playing videos while scrolling
+     * therefore doesn't move anything between pages (see {@link #SEEN} for the one exception).
      */
     public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, List<FeedBoost> boosts, Instant asOf,
                             long seed, int offset, int limit) {
+        return page(topicIds, votes, boosts, asOf, VideoLength.ANY, seed, offset, limit);
+    }
+
+    /** The same, only with videos of the given length ({@link VideoLength}). */
+    public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, List<FeedBoost> boosts, Instant asOf,
+                            VideoLength length, long seed, int offset, int limit) {
         if (votes.userId() == null || boosts.isEmpty()) {
-            return page(topicIds, votes, seed, offset, limit);
+            return page(topicIds, votes, length, asOf, seed, offset, limit);
         }
         // The CTEs and the shuffle key are the votes query above (a signed-in viewer has no guest
         // lists). The boosts come in as three arrays, one entry per topic (FeedBoosts never repeats
         // a topic, so the join can't double a video). Only the id, key and weight go through the
-        // ranking, the boosted videos are ranked on their own, and the viewer's answered videos
-        // are one hash table; titles are joined back for the page alone. Ranking whole rows, with
-        // one quiz_attempts lookup per video, took 46 ms on 20,000 videos instead of about 15.
+        // ranking, the boosted videos are ranked on their own, and the viewer's answered and seen
+        // videos are one hash table each; titles are joined back for the page alone. Ranking whole
+        // rows, with one quiz_attempts lookup per video, took 46 ms on 20,000 videos instead of about 15.
+        // Seen videos get 1,000,000 taken off their key instead of a sort column of their own: an
+        // unseen key is never below ln(1e-18) x 31 (about -1,285), so they still all come last, in
+        // their own shuffle. Joining seen and sorting on it too took 28 ms a page instead of 22.
         String sql = """
                 WITH votes AS (
                     SELECT youtube_id, feedback FROM user_video_feedback WHERE user_id = ?
@@ -247,11 +329,15 @@ public class VideoRepository {
                 answered AS (
                     SELECT DISTINCT youtube_id FROM quiz_attempts WHERE user_id = ? AND answered_at <= ?
                 ),
+                %s,
                 keyed AS (
                     SELECT v.youtube_id,
                            ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
-                               * (1 + ? * COALESCE(c.net, 0)) AS key,
-                           CASE WHEN NOT b.unanswered_only OR a.youtube_id IS NULL THEN b.weight END AS weight
+                               * (1 + ? * COALESCE(c.net, 0))
+                               - CASE WHEN v.youtube_id IN (SELECT youtube_id FROM seen) THEN 1e6 ELSE 0 END AS key,
+                           CASE WHEN v.youtube_id NOT IN (SELECT youtube_id FROM seen)
+                                     AND (NOT b.unanswered_only OR a.youtube_id IS NULL)
+                                THEN b.weight END AS weight
                     FROM videos v
                     LEFT JOIN channel_dislikes c ON c.channel_title = v.channel_title
                     LEFT JOIN boosts b ON b.topic_id = v.topic_id
@@ -260,6 +346,7 @@ public class VideoRepository {
                                          WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
                                            AND %s)
                       AND v.youtube_id NOT IN (SELECT youtube_id FROM votes WHERE feedback = 'disliked')
+                      AND %s
                 ),
                 boosted AS (
                     SELECT youtube_id, row_number() OVER (ORDER BY key / weight DESC, youtube_id) - 1 AS boost_rank
@@ -284,7 +371,7 @@ public class VideoRepository {
                 SELECT v.youtube_id, v.title, v.channel_title, v.topic_id, v.published_at, v.duration_seconds, p.pulled
                 FROM picked p JOIN videos v ON v.youtube_id = p.youtube_id
                 ORDER BY p.slot, p.youtube_id
-                """.formatted(TopicRepository.VISIBLE_TO_VIEWER);
+                """.formatted(SEEN, TopicRepository.VISIBLE_TO_VIEWER, LENGTH_MATCHES);
         Map<Integer, String> labels = new HashMap<>();
         boosts.forEach(b -> labels.put(b.topicId(), b.label()));
         try (Connection conn = dataSource.getConnection();
@@ -298,12 +385,14 @@ public class VideoRepository {
             ps.setArray(i++, conn.createArrayOf("integer", boosts.stream().map(FeedBoost::weight).toArray()));
             ps.setLong(i++, votes.userId());
             ps.setObject(i++, asOf.atOffset(ZoneOffset.UTC));
+            i = bindSeen(ps, i, votes.userId(), asOf);
             ps.setLong(i++, seed);
             ps.setInt(i++, CHANNEL_PENALTY);
             ps.setArray(i++, ids);
             ps.setArray(i++, ids);
             ps.setArray(i++, ids);
             ps.setLong(i++, votes.userId());
+            i = bindLength(ps, i, length);
             ps.setInt(i++, BOOST_EVERY);
             ps.setInt(i++, BOOST_EVERY);
             ps.setInt(i++, limit);

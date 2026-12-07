@@ -86,6 +86,30 @@ class FeedApiTest {
     }
 
     @Test
+    void theLengthFilterIsAppliedAndAnythingElseIs400() {
+        TestDatabase.exec("UPDATE videos SET duration_seconds = 45 WHERE youtube_id = 'video000001'");
+        TestDatabase.addVideo("video000002", math);
+        TestDatabase.exec("UPDATE videos SET duration_seconds = 900 WHERE youtube_id = 'video000002'");
+        String feed = "/api/feed?topics=" + math + "&seed=7&page=0";
+        assertEquals("[\"video000001\"]", idsOf(server.get(feed + "&length=short")));
+        assertEquals("[\"video000002\"]", idsOf(server.get(feed + "&length=long")));
+        assertEquals(2, server.json(server.get(feed + "&length=any")).get("videos").size());
+        assertEquals(2, server.json(server.get(feed)).get("videos").size());
+        HttpResponse<String> bad = server.get(feed + "&length=Shorts");
+        assertEquals(400, bad.statusCode());
+        assertEquals(VideoLength.INVALID, server.json(bad).get("error").asText());
+        assertEquals(400, server.get(feed + "&length=%27%3B--").statusCode());
+    }
+
+    // The page's video ids as a JSON array, in order.
+    private String idsOf(HttpResponse<String> page) {
+        assertEquals(200, page.statusCode());
+        List<String> ids = new java.util.ArrayList<>();
+        server.json(page).get("videos").forEach(v -> ids.add("\"" + v.get("youtubeId").asText() + "\""));
+        return "[" + String.join(",", ids) + "]";
+    }
+
+    @Test
     void likingAndUnliking() {
         assertEquals(204, server.send("PUT", "/api/me/video-feedback/video000001", "{\"feedback\":\"liked\"}").statusCode());
         HttpResponse<String> lists = server.get("/api/me/video-feedback");

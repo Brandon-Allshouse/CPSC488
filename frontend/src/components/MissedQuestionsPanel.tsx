@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, Layers, Loader2, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, Layers, Loader2, RotateCcw } from 'lucide-react';
 import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import type { SavedVideo } from '../api/feed';
 import { fetchMissedQuestions, retryMissedQuestion, type MissedQuestion, type MissedQuestions, type RetryResult } from '../api/missedQuestions';
+import { AnswerOptions, QuestionText } from './QuizQuestion';
 import StatTile from './StatTile';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { questionType } from '@/lib/questionTypes';
 import { comesBack, comesBackLabel } from '@/lib/reviewCards';
 import { cn } from '@/lib/utils';
 
@@ -172,6 +174,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
     const result = attempt?.result;
     const checking = sending?.key === key;
     const titleId = `missed-${question.youtubeId}-${question.questionIndex}`;
+    const type = questionType(question);
     return (
       <Card
         key={key}
@@ -190,7 +193,14 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
           >
             {question.videoTitle}
           </button>
-          <p id={titleId} className="font-medium break-words">{question.question}</p>
+          <p id={titleId} className="font-medium break-words">
+            <QuestionText
+              type={type}
+              question={question.question}
+              chosen={attempt && result ? question.options[attempt.choice] : undefined}
+              answer={result ? question.options[result.answerIndex] : undefined}
+            />
+          </p>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>Missed on <time dateTime={question.missedAt}>{new Date(question.missedAt).toLocaleDateString()}</time></span>
             {/* In "All", say which ones are due; a not-due one says when it comes back. */}
@@ -205,35 +215,19 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
           </p>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="grid gap-2 sm:grid-cols-2">
-            {question.options.map((option, index) => {
-              const isAnswer = result !== undefined && index === result.answerIndex;
-              const isChoice = attempt?.choice === index || (checking && sending.choice === index);
-              const isFirst = index === question.yourChoice;
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  className={cn(
-                    'missed-option flex flex-wrap cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                    isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
-                    result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
-                    result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
-                  )}
-                  aria-pressed={isChoice}
-                  // Off while any retry is sending, so a double click can't send two answers.
-                  disabled={sending !== null || result !== undefined}
-                  onClick={() => void answer(question, index)}
-                >
-                  {checking && isChoice && <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />}
-                  {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
-                  {result && isChoice && !isAnswer && <XCircle aria-label="Your retry" className="mt-0.5 size-4 shrink-0 text-destructive" />}
-                  <span className="min-w-[7rem] flex-1 break-words">{option}</span>
-                  {isFirst && <Badge variant="outline" className="shrink-0">Your first answer</Badge>}
-                </button>
-              );
-            })}
-          </div>
+          <AnswerOptions
+            type={type}
+            options={question.options}
+            choice={attempt?.choice ?? (checking ? sending?.choice : undefined)}
+            answerIndex={result?.answerIndex}
+            checking={checking}
+            // Off while any retry is sending, so a double click can't send two answers.
+            disabled={sending !== null || result !== undefined}
+            onPick={(index) => void answer(question, index)}
+            optionClass="missed-option"
+            choiceLabel="Your retry"
+            extra={(index) => index === question.yourChoice && <Badge variant="outline" className="shrink-0">Your first answer</Badge>}
+          />
           {answerError?.key === key && <p role="alert" className="text-sm text-destructive">{answerError.message}</p>}
           <div role="status" className="text-sm text-muted-foreground">
             {result && (

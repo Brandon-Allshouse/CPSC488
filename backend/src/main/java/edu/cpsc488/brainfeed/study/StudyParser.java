@@ -3,6 +3,8 @@ package edu.cpsc488.brainfeed.study;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.llm.UntrustedText;
+import edu.cpsc488.brainfeed.study.StudyMaterial.Question;
+import edu.cpsc488.brainfeed.study.StudyMaterial.Type;
 
 import java.io.IOException;
 import java.text.Normalizer;
@@ -10,11 +12,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -22,6 +26,11 @@ import java.util.regex.Pattern;
  * likely but not guaranteed, and small models still slip up, so we treat the output like any
  * other untrusted input: every field is cleaned and length-checked, and a question is only kept if
  * its answer matches one of its options exactly. A quiz with a wrong answer key is worse than none.
+ *
+ * <p>Three kinds of question come back, all in one JSON shape (see {@link StudyPrompt#SCHEMA}):
+ * multiple choice, fill in the blank (a sentence with one blank and 4 short options), and true/false,
+ * which the model writes as a true statement and a false version of it. We pick which of the two
+ * the learner sees, so the right answer is "False" as often as "True" (see {@link #parse(String, Random)}).
  */
 final class StudyParser {
 
@@ -29,9 +38,15 @@ final class StudyParser {
     static final int MAX_QUESTION = 300;
     static final int MAX_OPTION = 200;
     static final int MAX_EXPLANATION = 500;
+    // A word-bank option is a word or a short term. Longer ones read as multiple choice with a gap
+    // in it. Asked for 1-3 words, gemma4 still wrote terms like "square root of the sample size"
+    // (6 words) that work fine in the blank, so the limit is a little looser than the prompt.
+    static final int MAX_BLANK_OPTION = 40;
+    static final int MAX_BLANK_WORDS = 6;
     static final int OPTIONS = StudyMaterial.OPTIONS;
     static final int MAX_QUESTIONS = StudyMaterial.MAX_QUESTIONS;
     static final int MIN_QUESTIONS = StudyMaterial.MIN_QUESTIONS;
+    static final String BLANK = StudyMaterial.BLANK;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     // "A) ", "b. ", "3: " at the start of an option
@@ -53,9 +68,36 @@ final class StudyParser {
     // For comparing options: case, spacing, a trailing full stop and wrapping quotes don't make
     // two options different, or make an answer not match its option.
     private static final Pattern OPTION_TRIM = Pattern.compile("^[\"']+|[\"'.!?,;:]+$");
+    // A blank as models write it: "___", "_____" or our own "____". Two underscores or more, so a
+    // snake_case name in a programming question isn't taken for one.
+    private static final Pattern BLANK_RUN = Pattern.compile("_{2,}");
+    // How a question starts. A true/false statement that starts like this was written as a question.
+    private static final Pattern QUESTION_START = Pattern.compile("(?i)^(?:what|which|who|whom|whose|when|where|why|"
+            + "how|is|are|was|were|do|does|did|can|could|will|would|should|true or false)\\b");
+    // A sentence ending inside the text: ". The", "! It", "? So". A statement must be one sentence
+    // so "True" or "False" is about one claim, not two. The word before the stop needs two lower
+    // case letters, so "U.S. Army" and "Dr. Smith" aren't taken for two sentences.
+    private static final Pattern SENTENCE_BREAK = Pattern.compile("[a-z]{2}[.!?]\\s+[A-Z]");
+    // Leading articles and anything but letters and digits, for the near-duplicate option check.
+    private static final Pattern ARTICLE = Pattern.compile("^(?:the|a|an) ");
+    private static final Pattern NOT_ALNUM = Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static final Pattern NEGATIVE = Pattern.compile("[-−](?=\\d)");
 
     /** Static helpers only. */
     private StudyParser() {
+    }
+
+    /**
+     * A question as parsed, before we pick which statement a true/false question shows. For the
+     * other kinds {@code falseStatement} is null and {@code question} is final already. For
+     * true/false, {@code question} holds the true statement, answered "True".
+     */
+    private record Draft(Question question, String falseStatement) {
+    }
+
+    /** {@link #parse(String, Random)} with an unseeded Random. For tests and tools that don't care which statement shows. */
+    static Optional<StudyMaterial> parse(String json) {
+        return parse(json, new Random());
     }
 
     /**
@@ -63,8 +105,13 @@ final class StudyParser {
      * on the same fact as an earlier one ({@link #sameFact}). Returns empty when the JSON is broken,
      * the summary is missing, or fewer than {@link #MIN_QUESTIONS} questions survived, so the
      * generator asks again.
+     *
+     * <p>Each true/false question shows either its true statement or its false one. The model
+     * can't be trusted to balance them itself (small models say "True" far more often), so
+     * {@code random} decides: half of a quiz's true/false questions are false, and with an odd
+     * count the spare one is a coin flip. With two or more, a quiz always has one of each.
      */
-    static Optional<StudyMaterial> parse(String json) {
+    static Optional<StudyMaterial> parse(String json, Random random) {
         JsonNode root;
         try {
             root = MAPPER.readTree(json == null ? "" : stripThinking(json));
@@ -78,20 +125,52 @@ final class StudyParser {
         if (summary == null || echoesInstructions(summary) || hasLink(summary)) {
             return Optional.empty();
         }
-        List<StudyMaterial.Question> questions = new ArrayList<>();
+        List<Draft> drafts = new ArrayList<>();
         for (JsonNode item : root.path("questions")) {
-            Optional<StudyMaterial.Question> question = question(item);
+            Optional<Draft> draft = question(item);
             // the same fact twice would score twice for one thing learned
-            if (question.isPresent() && questions.stream().noneMatch(q -> sameFact(q, question.get()))) {
-                questions.add(question.get());
+            if (draft.isPresent() && drafts.stream().noneMatch(d -> sameFact(d.question(), draft.get().question()))) {
+                drafts.add(draft.get());
             }
-            if (questions.size() == MAX_QUESTIONS) {
+            if (drafts.size() == MAX_QUESTIONS) {
                 break;
             }
         }
-        return questions.size() < MIN_QUESTIONS
-                ? Optional.empty()
-                : Optional.of(new StudyMaterial(summary, List.copyOf(questions)));
+        if (drafts.size() < MIN_QUESTIONS) {
+            return Optional.empty();
+        }
+        return Optional.of(new StudyMaterial(summary, finish(drafts, random)));
+    }
+
+    /** The drafts as saved questions, each true/false one showing the statement {@link #truths} picked. */
+    private static List<Question> finish(List<Draft> drafts, Random random) {
+        int trueFalse = (int) drafts.stream().filter(d -> d.falseStatement() != null).count();
+        Iterator<Boolean> shown = truths(trueFalse, random).iterator();
+        List<Question> questions = new ArrayList<>();
+        for (Draft draft : drafts) {
+            Question q = draft.question();
+            if (draft.falseStatement() == null || shown.next()) {
+                questions.add(q);
+            } else {
+                questions.add(new Question(draft.falseStatement(), StudyMaterial.TRUE_FALSE, 1, q.explanation(),
+                        Type.TRUE_FALSE));
+            }
+        }
+        return List.copyOf(questions);
+    }
+
+    /** Whether each of {@code count} true/false questions shows its true statement: half each way, in random order. */
+    static List<Boolean> truths(int count, Random random) {
+        List<Boolean> truths = new ArrayList<>();
+        for (int i = 0; i < count / 2; i++) {
+            truths.add(true);
+            truths.add(false);
+        }
+        if (count % 2 == 1) {
+            truths.add(random.nextBoolean());
+        }
+        Collections.shuffle(truths, random);
+        return truths;
     }
 
     /**
@@ -99,17 +178,23 @@ final class StudyParser {
      * is the other or has it inside as whole words ("A 2D plane" and "Extend it to a 2D plane").
      * Asked for 5, gemma4 sometimes asks one thing twice in other words (1 of 6 videos in our
      * check), and the answers give it away. A one-word answer only counts when it's the same, so
-     * "2" doesn't match "2x" or "12 - 2".
+     * "2" doesn't match "2x" or "12 - 2". A true/false question's "answer" is its statement, since
+     * "True" says nothing about the fact.
      */
-    static boolean sameFact(StudyMaterial.Question a, StudyMaterial.Question b) {
+    static boolean sameFact(Question a, Question b) {
         if (optionKey(a.question()).equals(optionKey(b.question()))) {
             return true;
         }
-        List<String> first = List.of(optionKey(a.options().get(a.answerIndex())).split("\\s+"));
-        List<String> second = List.of(optionKey(b.options().get(b.answerIndex())).split("\\s+"));
+        List<String> first = List.of(optionKey(answerText(a)).split("\\s+"));
+        List<String> second = List.of(optionKey(answerText(b)).split("\\s+"));
         List<String> shorter = first.size() <= second.size() ? first : second;
         List<String> longer = shorter == first ? second : first;
         return shorter.equals(longer) || (shorter.size() >= 2 && Collections.indexOfSubList(longer, shorter) >= 0);
+    }
+
+    /** The text a question's right answer stands for: its right option, or a true/false question's statement. */
+    private static String answerText(Question q) {
+        return q.type() == Type.TRUE_FALSE ? q.question() : q.options().get(q.answerIndex());
     }
 
     /**
@@ -119,8 +204,8 @@ final class StudyParser {
      * New questions on a fact the quiz already asks about are skipped. The summary and source stay.
      */
     static StudyMaterial toppedUp(StudyMaterial saved, StudyMaterial fresh) {
-        List<StudyMaterial.Question> questions = new ArrayList<>(saved.questions());
-        for (StudyMaterial.Question question : fresh.questions()) {
+        List<Question> questions = new ArrayList<>(saved.questions());
+        for (Question question : fresh.questions()) {
             if (questions.size() >= MAX_QUESTIONS) {
                 break;
             }
@@ -131,65 +216,194 @@ final class StudyParser {
         return new StudyMaterial(saved.summary(), List.copyOf(questions), saved.source());
     }
 
-    /** One question, or empty if any field is bad, two options match, or the answer isn't one of them. */
-    private static Optional<StudyMaterial.Question> question(JsonNode item) {
+    /**
+     * One question, or empty if any field is bad. A missing type is multiple choice, the only kind
+     * there was before types; an unknown one drops the question.
+     */
+    private static Optional<Draft> question(JsonNode item) {
+        Type type;
+        try {
+            JsonNode rawType = item.get("type");
+            type = Type.fromValue(rawType == null || rawType.isNull() ? null : rawType.asText());
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
         String question = text(item.get("question"), MAX_QUESTION);
         String explanation = withoutSourceLead(text(item.get("explanation"), MAX_EXPLANATION));
         String answer = text(item.get("answer"), MAX_OPTION);
         JsonNode rawOptions = item.get("options");
-        if (question == null || explanation == null || answer == null || hasLink(question) || hasLink(explanation)
-                || rawOptions == null || !rawOptions.isArray() || rawOptions.size() != OPTIONS) {
+        // A true/false question's own question field is a placeholder ("Which is true?"), so it
+        // may be missing; its statements are its options.
+        boolean needsQuestion = type != Type.TRUE_FALSE;
+        if ((needsQuestion && (question == null || hasLink(question))) || explanation == null || answer == null
+                || hasLink(explanation) || rawOptions == null || !rawOptions.isArray()
+                || rawOptions.size() != type.options()) {
             return Optional.empty();
         }
-        List<String> cleaned = new ArrayList<>();
+        List<String> options = new ArrayList<>();
         for (JsonNode rawOption : rawOptions) {
             String option = text(rawOption, MAX_OPTION);
             if (option == null || hasLink(option)) {
                 return Optional.empty();
             }
-            cleaned.add(option);
+            options.add(option);
         }
         // Gemma sometimes writes "A) Mutation" and repeats the list in the question. The page
         // shows its own buttons, so the labels only get in the way. Only stripped when every
         // option has one, so an option that really starts with "A. " is left alone.
-        if (cleaned.stream().allMatch(option -> OPTION_LABEL.matcher(option).find())) {
-            cleaned.replaceAll(option -> OPTION_LABEL.matcher(option).replaceFirst(""));
+        if (options.stream().allMatch(option -> OPTION_LABEL.matcher(option).find())) {
+            options.replaceAll(option -> OPTION_LABEL.matcher(option).replaceFirst("").strip());
             answer = OPTION_LABEL.matcher(answer).replaceFirst("");
-            question = LISTED_OPTIONS.matcher(question).replaceFirst("");
-        }
-        List<String> options = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        int answerIndex = -1;
-        for (String option : cleaned) {
-            // two options that read the same would make the question unanswerable
-            if (option.isEmpty() || !seen.add(optionKey(option))) {
-                return Optional.empty();
+            if (question != null) {
+                question = LISTED_OPTIONS.matcher(question).replaceFirst("");
             }
-            if (optionKey(option).equals(optionKey(answer))) {
-                answerIndex = options.size();
-            }
-            options.add(option);
         }
+        int answerIndex = answerIndex(options, answer);
         if (answerIndex < 0) {
             return Optional.empty();
         }
-        return Optional.of(new StudyMaterial.Question(question, List.copyOf(options), answerIndex, explanation));
+        return switch (type) {
+            case MULTIPLE_CHOICE -> multipleChoice(question, options, answerIndex, explanation);
+            case FILL_BLANK -> fillBlank(question, options, answerIndex, explanation);
+            case TRUE_FALSE -> trueFalse(options, answerIndex, explanation);
+        };
     }
 
     /**
-     * The same quiz with each question's options in a random order. Gemma puts the right answer
-     * third most of the time (19 of 24 in our benchmark), so without this, "always pick C" would
-     * score well. Done here instead of asking the model, which can't really pick at random.
+     * Where the answer is among the options, or -1 if it isn't one of them or two options are the
+     * same or nearly so ({@link #nearKey}): two options that read alike make a question unanswerable.
+     */
+    private static int answerIndex(List<String> options, String answer) {
+        Set<String> seen = new HashSet<>();
+        int answerIndex = -1;
+        for (int i = 0; i < options.size(); i++) {
+            String option = options.get(i);
+            if (option.isEmpty() || !seen.add(nearKey(option))) {
+                return -1;
+            }
+            if (optionKey(option).equals(optionKey(answer))) {
+                answerIndex = i;
+            }
+        }
+        return answerIndex;
+    }
+
+    /**
+     * A multiple-choice question, unless the stem already says the answer ("Which organelle, the
+     * mitochondria, makes energy?"). Only answers with 3 letters or more are checked, so a math
+     * question like "If 2x = 4, what is x?" with the answer "2" stays.
+     */
+    private static Optional<Draft> multipleChoice(String question, List<String> options, int answerIndex,
+                                                  String explanation) {
+        String answer = options.get(answerIndex);
+        if (answer.codePoints().filter(Character::isLetter).count() >= 3 && containsWords(question, answer)) {
+            return Optional.empty();
+        }
+        return Optional.of(new Draft(new Question(question, List.copyOf(options), answerIndex, explanation), null));
+    }
+
+    /**
+     * A fill-in-the-blank question: exactly one blank (written as {@link #BLANK} from here on), some
+     * words around it, short options, and an answer the rest of the sentence doesn't already say.
+     */
+    private static Optional<Draft> fillBlank(String question, List<String> options, int answerIndex,
+                                             String explanation) {
+        Matcher blanks = BLANK_RUN.matcher(question);
+        int count = 0;
+        while (blanks.find()) {
+            count++;
+        }
+        if (count != 1) {
+            return Optional.empty();
+        }
+        String sentence = BLANK_RUN.matcher(question).replaceFirst(BLANK);
+        String around = sentence.replace(BLANK, " ");
+        if (words(around).length < 3) {
+            return Optional.empty();
+        }
+        for (String option : options) {
+            // words as letters and digits, so "y = a(x - h)^2 + k" is 6 words, not 7 pieces
+            if (option.length() > MAX_BLANK_OPTION || words(option).length > MAX_BLANK_WORDS
+                    || option.contains("_")) {
+                return Optional.empty();
+            }
+        }
+        if (containsWords(around, options.get(answerIndex))) {
+            return Optional.empty();
+        }
+        return Optional.of(new Draft(new Question(sentence, List.copyOf(options), answerIndex, explanation,
+                Type.FILL_BLANK), null));
+    }
+
+    /**
+     * A true/false question from the model's two statements, the right one being the true one. Both
+     * must be single declarative sentences (not questions), so "True" or "False" answers one claim.
+     */
+    private static Optional<Draft> trueFalse(List<String> statements, int trueIndex, String explanation) {
+        for (String statement : statements) {
+            if (!isStatement(statement) || hasLink(statement) || statement.length() > MAX_QUESTION) {
+                return Optional.empty();
+            }
+        }
+        String trueStatement = statements.get(trueIndex);
+        String falseStatement = statements.get(1 - trueIndex);
+        return Optional.of(new Draft(new Question(trueStatement, StudyMaterial.TRUE_FALSE, 0, explanation,
+                Type.TRUE_FALSE), falseStatement));
+    }
+
+    /**
+     * True if the text reads as one declarative sentence: no question mark, not opening like a
+     * question, no second sentence, no blank, and at least 3 words.
+     */
+    static boolean isStatement(String text) {
+        return !text.contains("?") && !QUESTION_START.matcher(text).find() && !SENTENCE_BREAK.matcher(text).find()
+                && !BLANK_RUN.matcher(text).find() && words(text).length >= 3;
+    }
+
+    /** True if {@code phrase}'s words appear in {@code text} in a row, as whole words, ignoring case. */
+    static boolean containsWords(String text, String phrase) {
+        List<String> haystack = List.of(words(text));
+        List<String> needle = List.of(words(phrase));
+        return !needle.isEmpty() && Collections.indexOfSubList(haystack, needle) >= 0;
+    }
+
+    /**
+     * The form options are compared in to catch near-duplicates: lower case, letters and digits
+     * only, no leading "the"/"a"/"an" and no plural "s" on longer words. "The mitochondria" and
+     * "Mitochondria", or "Cell" and "cells.", come out the same.
+     */
+    static String nearKey(String option) {
+        // a minus sign before a number counts, so "-2" and "2" stay different options
+        // and an apostrophe joins its word, so "cell's" and "cells" match
+        String signed = NEGATIVE.matcher(option.toLowerCase(Locale.ROOT)).replaceAll(" minus ").replaceAll("['’]", "");
+        String spaced = NOT_ALNUM.matcher(signed).replaceAll(" ").strip();
+        String bare = ARTICLE.matcher(spaced).replaceFirst("");
+        StringBuilder key = new StringBuilder();
+        for (String word : bare.split(" ")) {
+            key.append(word.length() >= 4 && word.endsWith("s") ? word.substring(0, word.length() - 1) : word).append(' ');
+        }
+        return key.toString().strip();
+    }
+
+    /**
+     * The same quiz with the options of each multiple-choice and fill-in-the-blank question in a
+     * random order. Gemma puts the right answer third most of the time (19 of 24 in our benchmark),
+     * so without this, "always pick C" would score well. Done here instead of asking the model,
+     * which can't really pick at random. True/false keeps True first: a learner expects it there.
      */
     static StudyMaterial shuffled(StudyMaterial material, Random random) {
-        List<StudyMaterial.Question> questions = new ArrayList<>();
-        for (StudyMaterial.Question question : material.questions()) {
+        List<Question> questions = new ArrayList<>();
+        for (Question question : material.questions()) {
+            if (question.type() == Type.TRUE_FALSE) {
+                questions.add(question);
+                continue;
+            }
             List<String> options = new ArrayList<>(question.options());
             String answer = options.get(question.answerIndex());
             Collections.shuffle(options, random);
             // options are all different (checked in parse), so indexOf finds the right one
-            questions.add(new StudyMaterial.Question(question.question(), List.copyOf(options),
-                    options.indexOf(answer), question.explanation()));
+            questions.add(new Question(question.question(), List.copyOf(options), options.indexOf(answer),
+                    question.explanation(), question.type()));
         }
         return new StudyMaterial(material.summary(), List.copyOf(questions), material.source());
     }
@@ -227,7 +441,7 @@ final class StudyParser {
         if (hasLatex(material.summary())) {
             return true;
         }
-        for (StudyMaterial.Question question : material.questions()) {
+        for (Question question : material.questions()) {
             if (hasLatex(question.question()) || hasLatex(question.explanation())
                     || question.options().stream().anyMatch(StudyParser::hasLatex)) {
                 return true;

@@ -194,6 +194,29 @@ class MasteryApiTest {
     }
 
     @Test
+    void aTrueFalseQuestionOnlyTakesTrueOrFalse() {
+        signUpAndUnlock();
+        // every question becomes true/false, answer False
+        TestDatabase.exec("""
+                UPDATE video_study SET questions = (SELECT jsonb_agg(jsonb_build_object('type', 'true_false',
+                    'question', 'Plants need light.', 'options', jsonb_build_array('True', 'False'), 'answerIndex', 1,
+                    'explanation', 'They do.')) FROM generate_series(1, 3))""");
+        JsonNode checkpoint = start();
+        JsonNode first = checkpoint.get("questions").get(0);
+        assertEquals("true_false", first.get("type").asText());
+        assertEquals(2, first.get("options").size());
+        String path = answerPath(checkpoint.get("id").asLong());
+        int position = first.get("position").asInt();
+        assertEquals(400, server.send("POST", path, answerBody(position, 2)).statusCode());
+        assertEquals(400, server.send("POST", path, answerBody(position, 3)).statusCode());
+        // refused, not dropped: it can still be answered
+        HttpResponse<String> response = server.send("POST", path, answerBody(position, 1));
+        assertEquals(200, response.statusCode(), response.body());
+        assertTrue(server.json(response).get("correct").asBoolean());
+        assertFalse(server.json(response).get("dropped").asBoolean());
+    }
+
+    @Test
     void startingAgainResumes() {
         signUpAndUnlock();
         long id = start().get("id").asLong();

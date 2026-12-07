@@ -56,7 +56,12 @@ public class MasteryController {
     static final String DAILY_LIMIT = "You've started " + MasteryRules.STARTS_PER_DAY
             + " checkpoints in the last day. Try again tomorrow.";
 
-    /** The answer body: {"question": 0-4, "choice": 0-3}. JsonNode, so "1", 1.5 and null are refused. */
+    static final String NO_SUCH_OPTION = "That option doesn't exist.";
+
+    /**
+     * The answer body: {"question": 0-4, "choice": 0-3, or 0-1 on a true/false question}. JsonNode,
+     * so "1", 1.5 and null are refused.
+     */
     record AnswerRequest(JsonNode question, JsonNode choice) {
     }
 
@@ -160,6 +165,9 @@ public class MasteryController {
         }
         if (answered.refusal() == MasteryRepository.AnswerRefusal.ALREADY_ANSWERED) {
             throw ApiException.conflict(ALREADY_ANSWERED);
+        }
+        if (answered.refusal() == MasteryRepository.AnswerRefusal.NO_SUCH_OPTION) {
+            throw ApiException.badRequest(NO_SUCH_OPTION);
         }
         ctx.json(answer(answered));
     }
@@ -265,6 +273,7 @@ public class MasteryController {
             question.put("position", q.position());
             question.put("youtubeId", q.youtubeId());
             question.put("videoTitle", q.videoTitle());
+            question.put("type", q.type().value());
             question.put("question", q.question());
             question.put("options", q.options());
             question.put("answer", q.answer() == null ? null : answerBody(q.answer()));

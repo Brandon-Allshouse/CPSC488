@@ -51,6 +51,7 @@ import { TwoStepRequired, type TabState } from '@/components/admin/AdminParts';
 import { needsReview, type TopicStatusFilter } from '@/components/admin/adminLabels';
 import QuizReportsTab from '@/components/admin/QuizReportsTab';
 import FlashcardsTab from '@/components/admin/FlashcardsTab';
+import QuickChecksTab from '@/components/admin/QuickChecksTab';
 import ReadingsTab from '@/components/admin/ReadingsTab';
 import TopicsTab from '@/components/admin/TopicsTab';
 import UsersTab from '@/components/admin/UsersTab';
@@ -67,6 +68,7 @@ const TABS = [
   { key: 'quizzes', label: 'Reported quizzes' },
   { key: 'readings', label: 'Quick reads' },
   { key: 'flashcards', label: 'Flashcards' },
+  { key: 'quickChecks', label: 'Quick checks' },
   { key: 'activity', label: 'Activity' },
 ] as const;
 
@@ -586,6 +588,7 @@ export default function AdminPage(navigation: PageNavigation) {
         )}
         {/* Loads its own list, since it's only needed when opened. */}
         {tab === 'flashcards' && <FlashcardsTab onSessionExpired={onLogout} />}
+        {tab === 'quickChecks' && <QuickChecksTab onSessionExpired={onLogout} />}
         {tab === 'activity' && (
           <ActivityTab
             loaded={loaded}

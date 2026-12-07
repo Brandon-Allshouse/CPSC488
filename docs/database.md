@@ -41,13 +41,13 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, Quick read refresh, hide or unhide, flashcard rewrite, and picture hidden or allowed again | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
+| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, Quick read refresh, hide or unhide, flashcard or Quick check rewrite, and picture hidden or allowed again | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
 
 ### Watch history, playlists and the Study notebook
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `watch_history` | Videos each user pressed play on | One row per user and video; the repository keeps the newest 25 | `WatchHistoryRepository` |
+| `watch_history` | Videos each user pressed play on | One row per user and video; the repository keeps the newest 25 | `WatchHistoryRepository`; `VideoRepository` reads the viewer's own rows for "fresh first" (by the primary key `(user_id, youtube_id)`, no extra index) |
 | `playlists` | Playlists, including each user's Watch later | Name unique per user ignoring case; at most one Watch later each | `PlaylistRepository` |
 | `playlist_videos` | Videos in each playlist | | `PlaylistRepository` |
 | `saved_videos` | The Study notebook's videos | Separate from playlists | `SavedVideoRepository` |
@@ -57,8 +57,8 @@ written out in the schema file so every database gets the same ones.
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `questions` is a JSON array of 1-5. `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). `quiz_version` is the prompt that wrote it (`StudyPrompt.QUIZ_VERSION`, 2 for the 5-question prompt; null for the old 2-question one), and `topped_up_at` when an old quiz had questions added. The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
-| `quiz_attempts` | Signed-in users' first answers | `question_index` is the question's place in `video_study.questions` (0-4). `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
+| `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `questions` is a JSON array of 1-5, each with a `type` (see "Question types" below). `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). `quiz_version` is the prompt that wrote it (`StudyPrompt.QUIZ_VERSION`: 3 for the mixed-type prompt, 2 for the 5-question multiple-choice one, null for the old 2-question one), and `topped_up_at` when an old quiz had questions added. The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
+| `quiz_attempts` | Signed-in users' first answers | `question_index` is the question's place in `video_study.questions` (0-4). `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository`; `VideoRepository` reads the viewer's own rows for "fresh first" (through the unique key, which starts with `user_id`) |
 | `quiz_streaks` | Current streak per user | `last_day` is the last day counted, answered or frozen. `freezes_held` (0-2, `quiz_streaks_freezes_held_range`) are streak freezes: one is added when a new day takes `current_days` to a multiple of 7. A `last_day` before yesterday means the streak has ended, unless `last_day + freezes_held` reaches yesterday (the freezes will cover the gap) | `QuizAttemptRepository`, `StreakFreezes`, `LeaderboardRepository`, `GoalRepository` |
 | `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
 | `missed_question_schedule` | When a missed question comes back in the feed's Review cards, and the Review tab's "Due now" filter | One row per user and question once it's been retried wrong: `misses` (1-1000) and `due_at`, 1, 3 then 7 days after `updated_at` (a `CHECK` keeps the gap 1-7 days). No row means due 10 minutes after the miss. A right retry deletes it. Deleted with the user or the quiz | `MissedQuestionRepository`, `ReviewSchedule` |
@@ -82,9 +82,23 @@ prefetch limits); `StudyParser.toppedUp` adds the ones on new facts after the ol
 still exactly the ones it extended (so a quiz rewritten or banned meanwhile is left alone). Its
 `quiz_attempts`, points, `missed_question_clears`, `missed_question_schedule` and `quiz_reports` all stay and still mean the
 same questions; only questions 2-4 are new and can score. The summary, `source` and `created_at`
-stay; `quiz_version` becomes 2 so it's never topped up again, and `topped_up_at` counts it toward
+stay; `quiz_version` becomes the current version so it's never topped up again, and `topped_up_at` counts it toward
 the daily limit. The `CHECK`s on the question count (1-5) and on `question_index` in both tables
-(0-4) were replaced under "Changes to existing tables" in `R__schema.sql`.
+(0-4) were replaced under "Changes to existing tables" in `R__schema.sql`. The "still exactly the
+ones" comparison leaves out each question's `type`, since old rows have none (see below).
+
+**Question types.** Each question in `video_study.questions` is
+`{ question, options, answerIndex, explanation, type }`, where `type` is `multiple_choice` (4
+options), `true_false` (options always `["True", "False"]`, `answerIndex` 0 or 1) or `fill_blank`
+(a sentence with one `____` and 4 short options). Quizzes saved before 2026-12-07 have no `type`,
+which means multiple choice; they're read that way and never rewritten for it (`quiz_version` 2
+stays all multiple choice; version 3 has the mix). Every kind is answered by option index, so
+`quiz_attempts.choice` and `mastery_checkpoint_questions.choice` keep their 0-3 `CHECK`s, and the
+answer routes refuse a choice past the question's own options (2-3 on true/false) with a 400.
+`video_study_question_types` (section "Question types in video quizzes" in `R__schema.sql`) backs
+the parser up: an unknown `type`, a true/false question without exactly 2 options or any other
+without exactly 4 can't be saved. It's `NOT VALID`, so existing rows aren't re-checked at startup
+(they were all 4-option multiple choice); every insert and update is.
 
 **Leaderboard speed with hidden users.** The leaderboard query is one statement that sums
 `quiz_attempts` (reading only `quiz_attempts_scores_idx` for "this week") and then joins `users`.
@@ -129,6 +143,19 @@ When an admin rewrites a set, the set, its cards and everyone's saved copies go 
 CASCADE`), so a bad card never stays in someone's deck. The next request for that video or reading
 writes a new set.
 
+### Quick checks
+
+All three are in their own "Quick checks" section near the end of `R__schema.sql`.
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `quick_check_sets` | One AI-written set of 2-3 questions per Quick read, shared by everyone | Like `flashcard_sets`: `reading_id` is `NOT NULL UNIQUE` (foreign key to `topic_readings.id`, `ON DELETE CASCADE`), `title` is the reading's title when written, `model` which model wrote it. `prompt_version` (at least 1) is the `QuickCheckPrompt.VERSION` that wrote it: a set counts only while its title equals the reading's and its version is the current one, otherwise it's left out of the feed and `QuickCheckWriter` writes it again. `quick_check_sets_created_at_idx` serves the daily limit and the admin list | `QuickCheckRepository` |
+| `quick_checks` | The questions of a set, in order | `position` 0-2; `question` 1-300, `option_0` to `option_3` 1-200 and `explanation` 1-500 characters, no control characters (the same limits `QuickCheckParser` checks); `answer_index` 0-3; `quick_checks_options_differ` refuses two options that are the same apart from case. Options are stored already shuffled. `quick_checks_one_per_position` is also the index for `set_id`. Deleted with the set | `QuickCheckRepository` |
+| `quick_check_answers` | Each signed-in user's answer to a question | Primary key `(user_id, check_id)`, so one row per user and question. `choice` (0-3), `correct` and `answered_at` are the **first** answer and never change; answering again only moves `last_answered_at` (a `CHECK` keeps it at or after `answered_at`), which keeps the question out of that user's feed for 30 days. Practice only: never read for points or the leaderboard. A right first answer counts once toward the daily goal (`LearningActions`, through the partial index `quick_check_answers_goal_idx` on `(user_id, answered_at) WHERE correct`). Deleted with the user or the question (`quick_check_answers_check_id_idx` serves that cascade) | `QuickCheckRepository`, `LearningActions` |
+
+When an admin rewrites a set, the set, its questions and everyone's answers go (`ON DELETE
+CASCADE`); the writer makes a new set on a later run.
+
 ### Topic mastery
 
 | Table | What it holds | Notes | Used by |
@@ -154,7 +181,8 @@ The rest of today's learning actions are counted from tables that already keep a
 right first answers in `quiz_attempts`, `missed_question_clears.cleared_at` and right
 `mastery_checkpoint_questions` (found through `mastery_checkpoints_user_started_idx`: a checkpoint
 lasts at most an hour, so one answered today started no earlier than 23:00 the day before). A
-flashcard review only moves its card's box, so it needed its own count.
+flashcard review only moves its card's box, so it needed its own count. Right first Quick check
+answers are counted from `quick_check_answers.answered_at`.
 
 ### Learning progress
 

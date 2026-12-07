@@ -3,6 +3,7 @@ package edu.cpsc488.brainfeed.review;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.db.Database;
 import edu.cpsc488.brainfeed.study.StudyMaterial;
 
@@ -33,8 +34,8 @@ public class MissedQuestionRepository {
     static final int LIMIT = 200;
     /** The most due questions one request can ask for (a few feed pages' worth). */
     public static final int MAX_DUE = 20;
-    // Every saved question has exactly this many options (StudyParser makes sure).
-    private static final int OPTIONS = StudyMaterial.OPTIONS;
+    /** The 400 for a choice past the question's last option. */
+    public static final String NO_SUCH_OPTION = "That option doesn't exist.";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -63,9 +64,11 @@ public class MissedQuestionRepository {
      * One missed question. Never has the answer or explanation: those only come back from a retry.
      * {@code dueAt} is when it's due for review (the same rule as {@link #due}), and {@code due}
      * says whether that's now, worked out by the database's clock so the browser's can't change it.
+     * {@code type} tells the page how to show it (multiple choice, true/false, fill in the blank).
      */
-    public record Question(String youtubeId, String videoTitle, String creator, int questionIndex, String question,
-                           List<String> options, int yourChoice, Instant missedAt, Instant dueAt, boolean due) {
+    public record Question(String youtubeId, String videoTitle, String creator, int questionIndex,
+                           StudyMaterial.Type type, String question, List<String> options, int yourChoice,
+                           Instant missedAt, Instant dueAt, boolean due) {
     }
 
     /** One row of the list query, before it's grouped by topic. */
@@ -73,7 +76,8 @@ public class MissedQuestionRepository {
     }
 
     /** A question as stored in video_study, with its answer. Checkpoints (mastery/) read them the same way. */
-    public record StoredQuestion(String question, List<String> options, int answerIndex, String explanation) {
+    public record StoredQuestion(StudyMaterial.Type type, String question, List<String> options, int answerIndex,
+                                 String explanation) {
     }
 
     /**
@@ -87,8 +91,9 @@ public class MissedQuestionRepository {
      * A missed question that's due for review now. Like {@link Question}, never has the answer.
      * {@code misses} counts wrong retries so far (0 if it hasn't been retried).
      */
-    public record DueQuestion(String youtubeId, String videoTitle, String creator, int questionIndex, String question,
-                              List<String> options, int yourChoice, Instant missedAt, int misses) {
+    public record DueQuestion(String youtubeId, String videoTitle, String creator, int questionIndex,
+                              StudyMaterial.Type type, String question, List<String> options, int yourChoice,
+                              Instant missedAt, int misses) {
     }
 
     private final DataSource dataSource;
@@ -135,7 +140,7 @@ public class MissedQuestionRepository {
                         continue;
                     }
                     Question question = new Question(rs.getString("youtube_id"), rs.getString("title"), rs.getString("channel_title"),
-                            rs.getInt("question_index"), stored.get().question(), stored.get().options(),
+                            rs.getInt("question_index"), stored.get().type(), stored.get().question(), stored.get().options(),
                             rs.getInt("choice"), rs.getObject("answered_at", OffsetDateTime.class).toInstant(),
                             rs.getObject("due_at", OffsetDateTime.class).toInstant(), rs.getBoolean("due"));
                     rows.add(new Row(rs.getInt("topic_id"), rs.getString("topic"), rs.getString("subject"), question));
@@ -155,6 +160,9 @@ public class MissedQuestionRepository {
      * <p>A correct retry inserts the clear with ON CONFLICT DO NOTHING. When several arrive at once,
      * the primary key lets exactly one insert; the others find nothing inserted and get empty too,
      * the same as if they'd come a moment later.
+     *
+     * @throws ApiException 400 when the question has no such option (2 or 3 on a true/false
+     *         question): that's a bad request, not a wrong answer, so nothing is pushed back.
      */
     public Optional<Retry> retry(long userId, String youtubeId, int questionIndex, int choice) {
         return Database.inTransaction(dataSource, conn -> {
@@ -163,6 +171,9 @@ public class MissedQuestionRepository {
                 return Optional.empty();
             }
             StoredQuestion question = stored.get();
+            if (choice >= question.options().size()) {
+                throw ApiException.badRequest(NO_SUCH_OPTION);
+            }
             boolean correct = choice == question.answerIndex();
             Instant dueAt = null;
             if (correct) {
@@ -221,7 +232,7 @@ public class MissedQuestionRepository {
                         continue;
                     }
                     due.add(new DueQuestion(rs.getString("youtube_id"), rs.getString("title"), rs.getString("channel_title"),
-                            rs.getInt("question_index"), stored.get().question(), stored.get().options(),
+                            rs.getInt("question_index"), stored.get().type(), stored.get().question(), stored.get().options(),
                             rs.getInt("choice"), rs.getObject("answered_at", OffsetDateTime.class).toInstant(),
                             rs.getInt("misses")));
                 }
@@ -335,8 +346,9 @@ public class MissedQuestionRepository {
 
     /**
      * Reads one stored question. StudyParser checked it before it was saved, but it's still LLM
-     * output, so anything unexpected (missing, wrong types, not 4 options) is empty and that row is
-     * skipped rather than turning into a 500.
+     * output, so anything unexpected (missing, wrong JSON types, an unknown question type, the wrong
+     * number of options for its type) is empty and that row is skipped rather than turning into a 500.
+     * No "type" means multiple choice, like every quiz saved before types existed.
      */
     public static Optional<StoredQuestion> parse(String json) {
         if (json == null) {
@@ -351,14 +363,24 @@ public class MissedQuestionRepository {
         if (node == null || !node.isObject()) {
             return Optional.empty();
         }
+        JsonNode rawType = node.get("type");
+        StudyMaterial.Type type;
+        try {
+            if (rawType != null && !rawType.isNull() && !rawType.isTextual()) {
+                return Optional.empty();
+            }
+            type = StudyMaterial.Type.fromValue(rawType == null || rawType.isNull() ? null : rawType.textValue());
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
         JsonNode question = node.get("question");
         JsonNode options = node.get("options");
         JsonNode answer = node.get("answerIndex");
         JsonNode explanation = node.get("explanation");
         if (question == null || !question.isTextual()
-                || options == null || !options.isArray() || options.size() != OPTIONS
+                || options == null || !options.isArray() || options.size() != type.options()
                 || answer == null || !answer.isIntegralNumber() || !answer.canConvertToInt()
-                || answer.intValue() < 0 || answer.intValue() >= OPTIONS
+                || answer.intValue() < 0 || answer.intValue() >= type.options()
                 || explanation == null || !explanation.isTextual()) {
             return Optional.empty();
         }
@@ -369,7 +391,7 @@ public class MissedQuestionRepository {
             }
             texts.add(option.textValue());
         }
-        return Optional.of(new StoredQuestion(question.textValue(), List.copyOf(texts), answer.intValue(),
+        return Optional.of(new StoredQuestion(type, question.textValue(), List.copyOf(texts), answer.intValue(),
                 explanation.textValue()));
     }
 

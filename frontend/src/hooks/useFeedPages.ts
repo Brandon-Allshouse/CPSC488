@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { User } from '../api/auth';
-import { fetchFeed, type FeedVideo } from '../api/feed';
+import { fetchFeed, type FeedVideo, type VideoLength } from '../api/feed';
 import { loadGuestVotes } from '@/lib/guestVotes';
 
 // How long to keep checking for videos for brand-new topics: every 3 seconds, for up to a minute.
@@ -21,13 +21,15 @@ interface Options {
   listRef: RefObject<HTMLDivElement | null>;
   /** False while another screen is showing; the marker is redrawn when the feed comes back. */
   visible: boolean;
+  /** The length filter. Changing it starts the feed again from the top. */
+  length?: VideoLength;
 }
 
 /**
  * The feed's pages: loads one page at a time as the user nears the bottom, keeps checking while
  * the backend is still finding videos for new topics, and starts the order again after a vote.
  */
-export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visible }: Options) {
+export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visible, length = 'any' }: Options) {
   const [videos, setVideos] = useState<FeedVideo[]>([]);
   const [nextPage, setNextPage] = useState<number | null>(0);
   const [loading, setLoading] = useState(false);
@@ -53,6 +55,12 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
   const asOf = useRef<number | null>(null);
   const findingChecks = useRef(0);
   const findingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Goes up when the length filter changes, which starts a different feed. A page still loading
+  // for the old filter is then thrown away when it arrives. `restarts` redraws the scroll marker's
+  // observer, so the first page of the new feed loads even if the list was already at its end.
+  const lengthRef = useRef(length);
+  const generation = useRef(0);
+  const [restarts, setRestarts] = useState(0);
 
   // Don't keep checking after the user leaves the feed. The flag also covers a check whose answer
   // was still on its way, which would otherwise start a new timer after this cleanup ran.
@@ -78,12 +86,13 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
     setLoading(true);
     setError(null);
     const version = votesVersion.current;
+    const started = generation.current;
     try {
       // Read fresh each time, so a vote made a moment ago already counts for the next page.
       const result = await (user
-        ? fetchFeed(topicIds, seed, page, undefined, asOf.current)
-        : fetchFeed(topicIds, seed, page, loadGuestVotes()));
-      if (!mounted.current) return;
+        ? fetchFeed(topicIds, seed, page, undefined, asOf.current, lengthRef.current)
+        : fetchFeed(topicIds, seed, page, loadGuestVotes(), null, lengthRef.current));
+      if (!mounted.current || started !== generation.current) return;
       if (page === 0 && result.videos.length === 0 && result.fetching && findingChecks.current < MAX_FINDING_CHECKS) {
         // Nothing yet, but YouTube is being searched right now. Ask again in a few seconds.
         findingChecks.current++;
@@ -104,14 +113,34 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
       });
       setNextPage(next);
     } catch (err) {
+      if (started !== generation.current) return;
       failedRef.current = true;
       setFinding(false);
       setError(err instanceof Error ? err.message : 'Could not load videos.');
     } finally {
       loadingRef.current = false;
       setLoading(false);
+      // The filter changed while this page loaded: let the new feed's first page start now.
+      if (started !== generation.current) setRestarts((n) => n + 1);
     }
   }
+
+  // A new length filter is a different feed: start again from page 0 with a fresh asOf.
+  useEffect(() => {
+    if (lengthRef.current === length) return;
+    lengthRef.current = length;
+    generation.current++;
+    clearTimeout(findingTimer.current);
+    findingChecks.current = 0;
+    failedRef.current = false;
+    asOf.current = null;
+    nextPageRef.current = 0;
+    setVideos([]);
+    setError(null);
+    setFinding(false);
+    setNextPage(0);
+    setRestarts((n) => n + 1);
+  }, [length]);
 
   // See votesVersion. If a page is loading right now, it restarts the order itself when it's done.
   function restartPaging() {
@@ -150,8 +179,9 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
     return () => observer.disconnect();
     // loadPage is left out: it only reads refs and values that can't change while this page is
     // mounted (new topics or a new user remount it). visible is listed because leaving the feed
-    // removes the marker and coming back draws a new one to watch.
-  }, [nextPage, error, visible]);
+    // removes the marker and coming back draws a new one to watch, and restarts because a new
+    // length filter has to load page 0 even when nextPage was 0 already.
+  }, [nextPage, error, visible, restarts]);
 
   return { videos, nextPage, loading, error, finding, restartPaging, retry, addToTop };
 }

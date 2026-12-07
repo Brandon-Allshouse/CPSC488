@@ -46,7 +46,10 @@ public class MissedQuestionController {
     // One message for every reason, so nobody can tell someone else's miss from a missing one.
     static final String NOT_IN_LIST = "That question isn't in your review list.";
 
-    /** The retry body: {"question": 0-4, "choice": 0-3}. Read as JSON nodes so "1", 1.5 and null are refused. */
+    /**
+     * The retry body: {"question": 0-4, "choice": 0-3, or 0-1 on a true/false question (the
+     * repository refuses 2-3 there with a 400)}. Read as JSON nodes so "1", 1.5 and null are refused.
+     */
     record AnswerRequest(JsonNode question, JsonNode choice) {
     }
 

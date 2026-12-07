@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Flame, ListChecks, Loader2, RotateCcw, Sparkles, Trophy, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Flame, ListChecks, Loader2, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { messageFromServer } from '../api/client';
 import { answerVideoQuestion, fetchVideoStudy, type AnswerResult, type StudyQuestion, type VideoStudy } from '../api/study';
+import { questionType } from '@/lib/questionTypes';
 import { cn } from '@/lib/utils';
+import { AnswerOptions, QuestionText } from './QuizQuestion';
 import ReportQuiz from './ReportQuiz';
 
 // How often to ask whether the summary is done, and when to stop asking. One usually takes about
@@ -301,6 +303,7 @@ function Quiz({
   const result = state.kind === 'done' ? state.result : undefined;
   const choice = state.kind === 'open' ? undefined : state.choice;
   const last = qi === questions.length - 1;
+  const type = questionType(q);
 
   return (
     <section className="study-quiz flex flex-col gap-3" aria-label="Quiz">
@@ -314,39 +317,26 @@ function Quiz({
           className="float-left mb-1 flex w-full flex-col gap-0.5 outline-none"
         >
           <span className="text-xs font-normal text-muted-foreground">{`Question ${qi + 1} of ${questions.length}`}</span>{' '}
-          <span className="font-medium">{q.question}</span>
+          <QuestionText
+            type={type}
+            question={q.question}
+            chosen={result && choice !== undefined ? q.options[choice] : undefined}
+            answer={result ? q.options[result.answerIndex] : undefined}
+            className="font-medium"
+          />
         </legend>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
-          {q.options.map((option, oi) => {
-            const isAnswer = result !== undefined && oi === result.answerIndex;
-            const isChoice = oi === choice;
-            return (
-              <button
-                key={oi}
-                type="button"
-                className={cn(
-                  'study-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                  isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
-                  result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
-                  result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
-                )}
-                aria-pressed={isChoice}
-                // also off while checking, so a double click can't send two answers
-                disabled={state.kind !== 'open'}
-                onClick={() => void pick(qi, oi)}
-              >
-                {state.kind === 'checking' && isChoice && (
-                  <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />
-                )}
-                {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
-                {result && isChoice && !isAnswer && (
-                  <XCircle aria-label="Your answer" className="mt-0.5 size-4 shrink-0 text-destructive" />
-                )}
-                <span>{option}</span>
-              </button>
-            );
-          })}
-        </div>
+        <AnswerOptions
+          type={type}
+          options={q.options}
+          choice={choice}
+          answerIndex={result?.answerIndex}
+          checking={state.kind === 'checking'}
+          // also off while checking, so a double click can't send two answers
+          disabled={state.kind !== 'open'}
+          onPick={(oi) => void pick(qi, oi)}
+          optionClass="study-option"
+          gridClass="grid gap-2 sm:grid-cols-2 xl:grid-cols-1"
+        />
         {state.kind === 'open' && state.error && (
           <p className="study-answer-error text-destructive" role="alert">
             {state.error}

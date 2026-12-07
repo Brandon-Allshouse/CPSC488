@@ -226,12 +226,16 @@ public class StudyRepository {
      * {@code old}'s: a quiz rewritten, banned or topped up meanwhile is left alone. The summary,
      * source, model and created_at stay, and topped_up_at counts it toward the daily limit.
      * Returns whether it was saved.
+     *
+     * <p>The comparison leaves out each question's "type": older quizzes were saved without one,
+     * but {@code old} is written back with "multiple_choice" filled in.
      */
     boolean topUp(String youtubeId, StudyMaterial old, StudyMaterial toppedUp) {
         String sql = """
                 UPDATE video_study SET questions = CAST(? AS jsonb), quiz_version = ?, topped_up_at = now()
-                WHERE youtube_id = ? AND quiz_version IS NULL AND questions = CAST(? AS jsonb)
-                """;
+                WHERE youtube_id = ? AND quiz_version IS NULL
+                  AND %1$s = %2$s
+                """.formatted(untyped("questions"), untyped("CAST(? AS jsonb)"));
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, MAPPER.writeValueAsString(toppedUp.questions()));
@@ -242,6 +246,12 @@ public class StudyRepository {
         } catch (SQLException | JsonProcessingException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /** SQL for a questions array with "type" taken out of every question, in the same order. */
+    private static String untyped(String questions) {
+        return "(SELECT coalesce(jsonb_agg(q - 'type' ORDER BY n), '[]'::jsonb) FROM jsonb_array_elements("
+                + questions + ") WITH ORDINALITY AS e(q, n))";
     }
 
     /**

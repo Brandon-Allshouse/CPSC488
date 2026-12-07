@@ -16,6 +16,7 @@ export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   rewrite_flashcards: 'Rewrote flashcards',
   hide_picture: 'Hid picture',
   allow_picture: 'Allowed picture again',
+  rewrite_quick_checks: 'Rewrote Quick checks',
 };
 
 // Who can see a typed topic (the AI-added topics table's "Seen by" column).
@@ -65,6 +66,7 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   admin_rewrite_flashcards: 'Rewrite flashcards',
   admin_hide_picture: 'Hide picture',
   admin_allow_picture: 'Allow picture again',
+  admin_rewrite_quick_checks: 'Rewrite Quick checks',
   admin_picture_rate_limited: 'Too many picture changes',
   login_password: 'Password OK, code next',
   account_delete: 'Delete account',
@@ -83,6 +85,7 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   topic_added: 'AI topic added',
   quiz_report: 'Quiz reported',
   quiz_answer_rate_limited: 'Too many quiz answers',
+  quick_check_answers_rate_limited: 'Too many Quick check answers',
   quiz_report_rate_limited: 'Too many quiz reports',
   missed_question_retry_rate_limited: 'Too many retries',
   leaderboard_rate_limited: 'Too many leaderboard requests',

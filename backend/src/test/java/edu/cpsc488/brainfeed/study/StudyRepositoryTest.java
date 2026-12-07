@@ -112,6 +112,51 @@ class StudyRepositoryTest {
                 "INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', '', '[{}]', 'm')"));
     }
 
+    @Test
+    void savesAndReadsBackEveryQuestionType() {
+        StudyMaterial mixed = new StudyMaterial("Plants use sunlight.", List.of(
+                MATERIAL.questions().get(0),
+                new StudyMaterial.Question("Plants use sand.", StudyMaterial.TRUE_FALSE, 1, "They use light.",
+                        StudyMaterial.Type.TRUE_FALSE),
+                new StudyMaterial.Question("Plants make sugar by ____.", List.of("photosynthesis", "osmosis", "digestion",
+                        "erosion"), 0, "Light to sugar.", StudyMaterial.Type.FILL_BLANK)));
+        repository.save("video000001", mixed, "gemma4:e4b");
+        assertEquals(mixed, repository.find("video000001").orElseThrow());
+        assertEquals("true_false", TestDatabase.text("SELECT questions -> 1 ->> 'type' FROM video_study"));
+        assertEquals("multiple_choice", TestDatabase.text("SELECT questions -> 0 ->> 'type' FROM video_study"));
+    }
+
+    @Test
+    void questionsSavedWithoutATypeAreMultipleChoice() {
+        addOldQuiz();
+        assertEquals(StudyMaterial.Type.MULTIPLE_CHOICE, repository.find("video000001").orElseThrow().questions().get(0).type());
+    }
+
+    @Test
+    void theDatabaseRefusesBadQuestionTypes() {
+        String insert = "INSERT INTO video_study (youtube_id, summary, questions, model) VALUES ('video000001', 's', CAST(? AS jsonb), 'm')";
+        for (String bad : List.of(
+                "[{\"type\":\"essay\",\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"E\"}]",
+                "[{\"type\":5,\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"E\"}]",
+                "[{\"type\":\"true_false\",\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"E\"}]",
+                "[{\"type\":\"fill_blank\",\"question\":\"Q\",\"options\":[\"True\",\"False\"],\"answerIndex\":0,\"explanation\":\"E\"}]",
+                "[{\"question\":\"Q\",\"options\":[\"a\",\"b\",\"c\"],\"answerIndex\":0,\"explanation\":\"E\"}]")) {
+            assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, bad), bad);
+        }
+        TestDatabase.exec(insert, "[{\"type\":\"true_false\",\"question\":\"Q\",\"options\":[\"True\",\"False\"],"
+                + "\"answerIndex\":1,\"explanation\":\"E\"}]");
+    }
+
+    @Test
+    void toppingUpAnUntypedQuizStillMatchesItAndSavesTypes() {
+        addOldQuiz();
+        StudyMaterial old = repository.findOutdated("video000001").orElseThrow();
+        StudyMaterial topped = new StudyMaterial(old.summary(), List.of(old.questions().get(0),
+                new StudyMaterial.Question("Plants use sand.", StudyMaterial.TRUE_FALSE, 1, "Light.", StudyMaterial.Type.TRUE_FALSE)));
+        assertTrue(repository.topUp("video000001", old, topped));
+        assertEquals("true_false", TestDatabase.text("SELECT questions -> 1 ->> 'type' FROM video_study"));
+    }
+
     // A row as the 2-question prompt saved it: no quiz_version.
     private static void addOldQuiz() {
         TestDatabase.exec("""

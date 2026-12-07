@@ -74,6 +74,24 @@ class StudyPromptTest {
     }
 
     @Test
+    void theSchemaAsksForThreeMultipleChoiceThenTrueFalseThenFillInTheBlank() {
+        var questions = StudyPrompt.SCHEMA.get("properties").get("questions");
+        assertEquals(5, questions.get("maxItems").asInt());
+        List<String> kinds = new java.util.ArrayList<>();
+        for (var item : questions.get("prefixItems")) {
+            String ref = item.get("$ref").asText();
+            var def = StudyPrompt.SCHEMA.get("$defs").get(ref.substring(ref.lastIndexOf('/') + 1));
+            String type = def.get("properties").get("type").get("enum").get(0).asText();
+            // each kind's option count is fixed, and matches what the parser and database expect
+            assertEquals(StudyMaterial.Type.fromValue(type).options(), def.get("properties").get("options").get("minItems").asInt());
+            assertEquals(StudyMaterial.Type.fromValue(type).options(), def.get("properties").get("options").get("maxItems").asInt());
+            kinds.add(type);
+        }
+        assertEquals(List.of("multiple_choice", "multiple_choice", "multiple_choice", "true_false", "fill_blank"), kinds);
+        assertTrue(StudyPrompt.SYSTEM.contains("____"));
+    }
+
+    @Test
     void summariesGetATighterReplyCapThanTheDefault() {
         assertTrue(StudyPrompt.MAX_REPLY_TOKENS >= 1000);
         assertTrue(StudyPrompt.MAX_REPLY_TOKENS < 2048);
@@ -143,14 +161,17 @@ class StudyPromptTest {
     @Test
     void schemaAsksForTheAnswerLast() {
         // the order is what keeps small models from picking an answer before writing the options
-        List<String> fields = List.copyOf(iterable(StudyPrompt.SCHEMA.path("properties").path("questions")
-                .path("items").path("properties").fieldNames()));
-        assertEquals(List.of("question", "options", "explanation", "answer"), fields);
+        // (and the type first, so it's settled before the question is written)
+        for (String kind : List.of("multiple_choice", "true_false", "fill_blank")) {
+            List<String> fields = List.copyOf(iterable(StudyPrompt.SCHEMA.path("$defs").path(kind)
+                    .path("properties").fieldNames()));
+            assertEquals(List.of("type", "question", "options", "explanation", "answer"), fields, kind);
+        }
     }
 
     @Test
     void asksForFiveQuestionsOnDifferentFacts() {
-        assertTrue(StudyPrompt.SYSTEM.contains("exactly 5 multiple-choice questions, each on a different fact"));
+        assertTrue(StudyPrompt.SYSTEM.contains("questions: exactly 5, each on a different fact"));
         var questions = StudyPrompt.SCHEMA.path("properties").path("questions");
         assertEquals(StudyMaterial.MAX_QUESTIONS, questions.path("minItems").asInt());
         assertEquals(StudyMaterial.MAX_QUESTIONS, questions.path("maxItems").asInt());

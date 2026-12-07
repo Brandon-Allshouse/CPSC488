@@ -19,6 +19,7 @@ const VERBS = {
   hide: ['hiding the Quick read for', 'Confirm hide'],
   hidePicture: ['hiding the picture on', 'Confirm hide'],
   rewriteCards: ['rewriting the flashcards for', 'Confirm rewrite'],
+  rewriteQuickChecks: ['rewriting the Quick check questions for', 'Confirm rewrite'],
 } as const;
 
 // Asks for the reason before a ban goes through, so a stray click can't ban anyone and the
