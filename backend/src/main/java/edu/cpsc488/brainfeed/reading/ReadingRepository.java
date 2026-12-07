@@ -14,7 +14,7 @@ import java.util.Optional;
 
 /**
  * Reads and writes the {@code topic_readings} table: Quick reads, one per topic and source
- * (Wikipedia, Wikibooks, Wikiversity, arXiv; see {@link Source}).
+ * (Wikipedia, Wikibooks, Wikiversity, arXiv, OpenAlex; see {@link Source}).
  */
 public class ReadingRepository {
 
@@ -46,11 +46,28 @@ public class ReadingRepository {
     /**
      * What the feed shows. id is the row's own id (topic_readings.id), which stays the same across
      * refreshes. url is always built from the source's fixed site and a checked id (Source.link).
-     * title and extract are untrusted plain text.
+     * title, extract and authors are untrusted plain text. image is the wiki page's picture from
+     * Wikimedia Commons with its credit, or null. authors and year are set for OpenAlex works
+     * (null otherwise), whose license is the work's own.
      */
     public record Reading(long id, int topicId, String topicName, String source, String sourceName, String title,
-                          String extract, String url, String license, String licenseUrl) {
+                          String extract, String url, String license, String licenseUrl, WikiImage image,
+                          String authors, Integer year) {
     }
+
+    /**
+     * True when an admin hid the row's picture file (blocked_commons_files). {@link #image} reads it,
+     * so a picture saved before the block, or while it was being made, still isn't shown. Every
+     * query that calls {@link #image} selects it (r is topic_readings).
+     */
+    public static final String IMAGE_BLOCKED =
+            "EXISTS (SELECT 1 FROM blocked_commons_files b WHERE b.file_name = r.image_file) AS image_blocked";
+
+    // The columns toReading needs, in every query that builds a Reading (r is topic_readings).
+    static final String READING_COLUMNS = """
+            r.id, r.topic_id, r.source, r.page_id, r.item_key, r.title, r.extract, r.item_license, r.authors,
+            r.published_year, r.image_url, r.image_width, r.image_height, r.image_license, r.image_artist, r.image_file,
+            """ + IMAGE_BLOCKED;
 
     private final DataSource dataSource;
 
@@ -120,20 +137,30 @@ public class ReadingRepository {
     /**
      * Stores what a source found for a topic (or, with null, that nothing fits), and clears an
      * admin's refresh request. The row is updated in place, so its id and an admin's hide stay.
+     * A picture whose Commons file an admin hid is left off; the read itself is still saved.
      */
     void save(int topicId, Source source, ReadingSource.Found found) {
         // The SELECT ... WHERE EXISTS skips a topic that was deleted while we were asking the
         // source (the AI review or an admin removing it), instead of failing on the foreign key.
         String sql = """
-                INSERT INTO topic_readings (topic_id, source, page_id, item_key, title, extract, fetched_at, picker_version)
-                SELECT ?, ?, ?, ?, ?, ?, now(), ? WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?)
+                INSERT INTO topic_readings (topic_id, source, page_id, item_key, title, extract, fetched_at, picker_version,
+                                            item_license, authors, published_year, image_url, image_width, image_height,
+                                            image_license, image_artist, image_file)
+                SELECT ?, ?, ?, ?, ?, ?, now(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?)
                 ON CONFLICT (topic_id, source) DO UPDATE
                 SET page_id = EXCLUDED.page_id, item_key = EXCLUDED.item_key, title = EXCLUDED.title,
                     extract = EXCLUDED.extract, fetched_at = EXCLUDED.fetched_at, refresh_requested = false,
-                    picker_version = EXCLUDED.picker_version
+                    picker_version = EXCLUDED.picker_version, item_license = EXCLUDED.item_license,
+                    authors = EXCLUDED.authors, published_year = EXCLUDED.published_year,
+                    image_url = EXCLUDED.image_url, image_width = EXCLUDED.image_width,
+                    image_height = EXCLUDED.image_height, image_license = EXCLUDED.image_license,
+                    image_artist = EXCLUDED.image_artist, image_file = EXCLUDED.image_file
                 """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (found != null && found.image() != null && blocked(conn, found.image().file())) {
+                found = found.withImage(null);
+            }
             ps.setInt(1, topicId);
             ps.setString(2, source.id());
             if (found == null) {
@@ -152,10 +179,39 @@ public class ReadingRepository {
                 ps.setString(6, found.extract());
             }
             ps.setInt(7, source.pickerVersion());
-            ps.setInt(8, topicId);
+            ps.setString(8, found == null ? null : found.license());
+            ps.setString(9, found == null ? null : found.authors());
+            if (found == null || found.year() == null) {
+                ps.setNull(10, Types.SMALLINT);
+            } else {
+                ps.setInt(10, found.year());
+            }
+            WikiImage image = found == null ? null : found.image();
+            ps.setString(11, image == null ? null : image.url());
+            if (image == null) {
+                ps.setNull(12, Types.SMALLINT);
+                ps.setNull(13, Types.SMALLINT);
+            } else {
+                ps.setInt(12, image.width());
+                ps.setInt(13, image.height());
+            }
+            ps.setString(14, image == null ? null : image.license());
+            ps.setString(15, image == null ? null : image.artist());
+            ps.setString(16, image == null ? null : image.file());
+            ps.setInt(17, topicId);
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** True when an admin hid this Commons file (blocked_commons_files). */
+    private static boolean blocked(Connection conn, String file) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM blocked_commons_files WHERE file_name = ?")) {
+            ps.setString(1, file);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 
@@ -192,13 +248,12 @@ public class ReadingRepository {
      */
     public List<Reading> forTopics(Collection<Integer> topicIds, long seed, int limit) {
         String sql = """
-                SELECT id, topic_id, topic_name, source, page_id, item_key, title, extract FROM (
+                SELECT r.* FROM (
                     SELECT *, row_number() OVER (PARTITION BY source
                                                  ORDER BY hashtextextended(id::text, ?) DESC, id) AS turn
                     FROM (
                         SELECT DISTINCT ON (r.source, r.page_id, r.item_key)
-                               r.id, r.topic_id, t.name AS topic_name, r.source, r.page_id, r.item_key,
-                               r.title, r.extract
+                               %s, t.name AS topic_name
                         FROM topic_readings r
                         JOIN topics t ON t.id = r.topic_id
                         WHERE %s
@@ -206,10 +261,10 @@ public class ReadingRepository {
                                        WHERE t2.id = ANY (?) OR t2.parent_id = ANY (?) OR p.parent_id = ANY (?))
                         ORDER BY r.source, r.page_id, r.item_key, r.topic_id
                     ) AS distinct_readings
-                ) AS readings
+                ) AS r
                 ORDER BY turn, hashtextextended(source, ?), id
                 LIMIT ?
-                """.formatted(SHOWN);
+                """.formatted(READING_COLUMNS, SHOWN);
         List<Reading> readings = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -238,10 +293,10 @@ public class ReadingRepository {
      */
     public Optional<Reading> byId(long id) {
         String sql = """
-                SELECT r.id, r.topic_id, t.name AS topic_name, r.source, r.page_id, r.item_key, r.title, r.extract
+                SELECT %s, t.name AS topic_name
                 FROM topic_readings r JOIN topics t ON t.id = r.topic_id
                 WHERE r.id = ? AND %s
-                """.formatted(SHOWN);
+                """.formatted(READING_COLUMNS, SHOWN);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, id);
@@ -253,8 +308,8 @@ public class ReadingRepository {
         }
     }
 
-    // A row as a Reading, or empty if its source or id isn't one we can link (a row the CHECKs
-    // let through but the code can't vouch for isn't shown).
+    // A row as a Reading, or empty if its source, id or license isn't one we can vouch for (a row
+    // the CHECKs let through but the code can't vouch for isn't shown).
     private static Optional<Reading> toReading(ResultSet rs) throws SQLException {
         Optional<Source> found = Source.fromId(rs.getString("source"));
         if (found.isEmpty()) {
@@ -263,11 +318,28 @@ public class ReadingRepository {
         Source source = found.get();
         long pageId = rs.getLong("page_id");
         String url = source.link(rs.wasNull() ? null : pageId, rs.getString("item_key"));
-        if (url == null) {
+        Optional<Source.License> license = source.licenseFor(rs.getString("item_license"));
+        if (url == null || license.isEmpty()) {
             return Optional.empty();
         }
+        int year = rs.getInt("published_year");
+        Integer published = rs.wasNull() ? null : year;
         return Optional.of(new Reading(rs.getLong("id"), rs.getInt("topic_id"), rs.getString("topic_name"),
                 source.id(), source.displayName(), rs.getString("title"), rs.getString("extract"), url,
-                source.license().label(), source.license().url()));
+                license.get().label(), license.get().url(), image(rs), rs.getString("authors"), published));
+    }
+
+    /**
+     * The row's picture, checked again on the way out (WikiImage.of), or null if it has none, it
+     * doesn't pass, or an admin hid its file. Reads the image_* columns of {@link #READING_COLUMNS}
+     * and {@link #IMAGE_BLOCKED}.
+     */
+    public static WikiImage image(ResultSet rs) throws SQLException {
+        String url = rs.getString("image_url");
+        if (url == null || rs.getBoolean("image_blocked")) {
+            return null;
+        }
+        return WikiImage.of(url, rs.getInt("image_width"), rs.getInt("image_height"), rs.getString("image_license"),
+                rs.getString("image_artist"), rs.getString("image_file"));
     }
 }

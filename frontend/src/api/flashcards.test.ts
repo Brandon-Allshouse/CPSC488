@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notifyLearningAction } from '../lib/learningActions';
 import { ApiError, request } from './client';
 import {
   addToDeck,
@@ -58,6 +59,36 @@ describe('flashcards API', () => {
     expect(result.signedIn).toBe(false);
   });
 
+  it('keeps cards from OpenAlex works and takes a bad picture off a card', async () => {
+    const image = {
+      url: 'https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg',
+      width: 748,
+      height: 501,
+      license: 'CC BY-SA 3.0',
+      artist: null,
+      file: 'Chloroplast-new.jpg',
+      filePage: 'https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg',
+    };
+    vi.mocked(request).mockResolvedValue({
+      signedIn: true,
+      cards: [
+        { ...feedCard(1), image },
+        { ...feedCard(2), image: { ...image, url: 'https://evil.example/x.jpg' } },
+        {
+          ...feedCard(3),
+          source: 'openalex',
+          url: 'https://openalex.org/works/W3005917828',
+          license: 'CC BY',
+          licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+        },
+      ],
+    });
+    const result = await fetchFeedFlashcards([3], 1);
+    expect(result.cards.map((card) => card.id)).toEqual([1, 2, 3]);
+    expect(result.cards[0].image).toEqual(image);
+    expect(result.cards[1].image).toBeNull();
+  });
+
   it('loads the deck from the signed-in user route', async () => {
     await fetchDeck();
     expect(request).toHaveBeenCalledWith('/api/me/flashcards');
@@ -92,5 +123,19 @@ describe('flashcards API', () => {
   it('passes errors like a full deck through unchanged', async () => {
     vi.mocked(request).mockRejectedValue(new ApiError(409, 'Your flashcards are full.'));
     await expect(addToDeck([1])).rejects.toEqual(new ApiError(409, 'Your flashcards are full.'));
+  });
+});
+
+// The daily goal ring reloads after each learning action (lib/learningActions).
+vi.mock('../lib/learningActions', () => ({ notifyLearningAction: vi.fn() }));
+
+describe('daily goal nudge', () => {
+  it('tells the daily goal after a review the server accepted, not after one that failed', async () => {
+    vi.mocked(request).mockResolvedValue({});
+    await reviewCard(7, 'got_it');
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
+    vi.mocked(request).mockRejectedValue(new Error('offline'));
+    await expect(reviewCard(7, 'got_it')).rejects.toThrow('offline');
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
   });
 });

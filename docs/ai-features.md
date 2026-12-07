@@ -289,7 +289,7 @@ the picked topics. They're written from the Quick reads, not from videos.
 ### What it reads
 
 One stored Quick read (`topic_readings`, one row per topic and source: Wikipedia, Wikibooks,
-Wikiversity or arXiv) that the feed would show (something found, neither the reading nor its
+Wikiversity, arXiv or OpenAlex) that the feed would show (something found, neither the reading nor its
 topic hidden, listed topic). The prompt gets the source's name ("From: Wikibooks"), the title,
 topic and text, nothing source-specific beyond that.
 

@@ -160,11 +160,17 @@ final class SourceHttp {
         }
     }
 
+    /** {@link #httpTransport(String, String)} without an API key, for the keyless sources. */
+    static Transport httpTransport(String userAgent) {
+        return httpTransport(userAgent, null);
+    }
+
     /**
      * The real HTTP transport: allow-listed hosts only, no redirects, gzip asked for, and a
-     * watchdog for stalled bodies.
+     * watchdog for stalled bodies. With an {@code apiKey} (OpenAlex's, see OpenAlexClient) it's
+     * sent as "Authorization: Bearer", never in the URL, so it can't end up in a log line.
      */
-    static Transport httpTransport(String userAgent) {
+    static Transport httpTransport(String userAgent, String apiKey) {
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -174,14 +180,16 @@ final class SourceHttp {
                 // Never logs the URL: it would be the thing we refused to fetch.
                 throw new IOException("Refused a request to a host that isn't a Quick read source");
             }
-            HttpRequest request = HttpRequest.newBuilder(uri)
+            HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                     .timeout(HEADERS_TIMEOUT)
                     .header("Accept", "application/json, application/atom+xml")
                     // Wikimedia asks for it; Java's client doesn't unzip by itself (see readBody)
                     .header("Accept-Encoding", "gzip")
-                    .header("User-Agent", userAgent)
-                    .GET()
-                    .build();
+                    .header("User-Agent", userAgent);
+            if (apiKey != null) {
+                builder.header("Authorization", "Bearer " + apiKey);
+            }
+            HttpRequest request = builder.GET().build();
             HttpResponse<InputStream> response;
             try {
                 response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());

@@ -9,6 +9,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -145,7 +146,8 @@ public class DeckRepository {
     /**
      * Records "Got it" or "Still learning" for one of the user's cards at {@code now}. Empty if
      * the card isn't in their deck. A card that isn't due yet is left alone (NOT_DUE), so
-     * reviewing early, or the same answer sent twice, can't push it up the boxes.
+     * reviewing early, or the same answer sent twice, can't push it up the boxes. A review that
+     * goes through also counts toward the daily goal, in the same transaction.
      */
     public Optional<Reviewed> review(long userId, long cardId, boolean gotIt, Instant now) {
         return Database.inTransaction(dataSource, conn -> {
@@ -178,8 +180,31 @@ public class DeckRepository {
                 ps.setLong(5, cardId);
                 ps.executeUpdate();
             }
+            countReview(conn, userId, LocalDate.ofInstant(now, ZoneOffset.UTC));
             return Optional.of(new Reviewed(ReviewStatus.REVIEWED, next.box(), next.dueAt()));
         });
+    }
+
+    /**
+     * Adds one to the user's flashcard reviews for this UTC day ({@code flashcard_review_days}),
+     * which the daily goal counts (goal/LearningActions). The upsert is atomic, so reviews of two
+     * cards at once both count. Only today's row is ever read, so older ones are deleted here.
+     */
+    private static void countReview(Connection conn, long userId, LocalDate day) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                INSERT INTO flashcard_review_days (user_id, day, reviews) VALUES (?, ?, 1)
+                ON CONFLICT (user_id, day) DO UPDATE SET reviews = flashcard_review_days.reviews + 1
+                """)) {
+            ps.setLong(1, userId);
+            ps.setObject(2, day);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM flashcard_review_days WHERE user_id = ? AND day < ?")) {
+            ps.setLong(1, userId);
+            ps.setObject(2, day);
+            ps.executeUpdate();
+        }
     }
 
     /** Takes a card out of the user's deck. False if it wasn't there. */

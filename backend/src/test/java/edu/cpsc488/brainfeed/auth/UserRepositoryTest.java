@@ -106,6 +106,8 @@ class UserRepositoryTest {
             TestDatabase.exec("INSERT INTO saved_videos (user_id, youtube_id) VALUES (?, 'video000001')", id);
             TestDatabase.exec("INSERT INTO playlists (user_id, name) VALUES (?, 'Study')", id);
             TestDatabase.exec("INSERT INTO quiz_streaks (user_id, current_days, last_day) VALUES (?, 1, current_date)", id);
+            TestDatabase.exec("INSERT INTO streak_freezes_used (user_id, day) VALUES (?, current_date - 1)", id);
+            TestDatabase.exec("INSERT INTO flashcard_review_days (user_id, day, reviews) VALUES (?, current_date, 3)", id);
             TestDatabase.exec("INSERT INTO user_mfa (user_id, secret_encrypted, enabled_at) VALUES (?, ?, now())",
                     id, new byte[49]);
             TestDatabase.exec("INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES (?, ?)", id, "c".repeat(64));
@@ -118,7 +120,8 @@ class UserRepositoryTest {
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM users WHERE id = ?", user));
         // nothing of theirs is left, and the other user keeps everything
         for (String table : new String[]{"sessions", "user_interests", "user_video_feedback", "watch_history",
-                "saved_videos", "playlists", "quiz_streaks", "user_mfa", "mfa_recovery_codes", "mfa_pending_logins"}) {
+                "saved_videos", "playlists", "quiz_streaks", "streak_freezes_used", "flashcard_review_days", "user_mfa",
+                "mfa_recovery_codes", "mfa_pending_logins"}) {
             assertEquals(0, TestDatabase.number("SELECT count(*) FROM " + table + " WHERE user_id = ?", user), table);
             assertEquals(1, TestDatabase.number("SELECT count(*) FROM " + table + " WHERE user_id = ?", other), table);
         }

@@ -90,6 +90,8 @@ public class FlashcardController {
             item.put("licenseUrl", card.licenseUrl());
             item.put("title", card.title());
             item.put("url", card.url());
+            // the reading's picture with its credit, or null
+            item.put("image", card.image());
             item.put("saved", saved.contains(card.id()));
             return item;
         }).toList();

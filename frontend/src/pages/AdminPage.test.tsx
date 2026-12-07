@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  allowPicture,
   approveAiTopic,
   banUser,
   banVideo,
@@ -11,8 +12,10 @@ import {
   fetchAdminStats,
   fetchAiTopics,
   fetchBannedVideos,
+  fetchBlockedPictures,
   fetchReportedQuizzes,
   fetchSecurityLog,
+  hidePicture,
   hideReading,
   refreshReading,
   removeAiTopic,
@@ -57,6 +60,9 @@ vi.mock('../api/admin', async (importOriginal) => ({
   refreshReading: vi.fn(),
   hideReading: vi.fn(),
   unhideReading: vi.fn(),
+  fetchBlockedPictures: vi.fn(),
+  hidePicture: vi.fn(),
+  allowPicture: vi.fn(),
 }));
 
 vi.mock('../api/mfa', () => ({ fetchMfaStatus: vi.fn() }));
@@ -143,7 +149,7 @@ async function openSecurityLog() {
 }
 
 // Every admin request the page can make when it opens.
-const ADMIN_LOADS = [fetchAdminStats, searchUsers, searchVideos, fetchBannedVideos, fetchAdminActions, fetchAiTopics, fetchSecurityLog, fetchReportedQuizzes, searchReadings];
+const ADMIN_LOADS = [fetchAdminStats, searchUsers, searchVideos, fetchBannedVideos, fetchAdminActions, fetchAiTopics, fetchSecurityLog, fetchReportedQuizzes, searchReadings, fetchBlockedPictures];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -213,6 +219,9 @@ beforeEach(() => {
   vi.mocked(refreshReading).mockResolvedValue(undefined);
   vi.mocked(hideReading).mockResolvedValue(undefined);
   vi.mocked(unhideReading).mockResolvedValue(undefined);
+  vi.mocked(fetchBlockedPictures).mockResolvedValue([]);
+  vi.mocked(hidePicture).mockResolvedValue(undefined);
+  vi.mocked(allowPicture).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -946,6 +955,8 @@ describe('AdminPage', () => {
       vi.mocked(fetchAdminActions).mockResolvedValue([
         { id: 2, admin: 'testadmin', action: 'hide_reading', target: 'Space (#6)', reason: 'Vandalized', ip: null, createdAt: '2026-11-30T00:00:00Z' },
         { id: 3, admin: 'testadmin', action: 'rewrite_quiz', target: 'video000001', reason: 'Wrong', ip: null, createdAt: '2026-11-30T00:00:00Z' },
+        { id: 4, admin: 'testadmin', action: 'hide_picture', target: 'File:Leaf.jpg', reason: 'Vandalized', ip: null, createdAt: '2026-11-30T00:00:00Z' },
+        { id: 5, admin: 'testadmin', action: 'allow_picture', target: 'File:Leaf.jpg', reason: null, ip: null, createdAt: '2026-11-30T00:00:00Z' },
       ]);
       renderPage();
       await openTab('Activity');
@@ -953,6 +964,89 @@ describe('AdminPage', () => {
       const log = within(await findSection('Recent admin actions')).getByRole('table');
       expect(await within(log).findByText('Hid Quick read')).toBeTruthy();
       expect(within(log).getByText('Rewrote quiz')).toBeTruthy();
+      expect(within(log).getByText('Hid picture')).toBeTruthy();
+      expect(within(log).getByText('Allowed picture again')).toBeTruthy();
+    });
+
+    const picture = {
+      url: 'https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg',
+      width: 748,
+      height: 501,
+      license: 'CC BY-SA 3.0',
+      artist: '<b>Test Artist</b>',
+      file: 'Chloroplast-new.jpg',
+      filePage: 'https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg',
+    };
+
+    function readingWithPicture() {
+      vi.mocked(searchReadings).mockResolvedValue([
+        {
+          topicId: 25, topic: 'Algebra 2', subject: 'Math', source: 'wikipedia', sourceName: 'Wikipedia', readingId: 2, title: 'Algebra',
+          extract: 'Algebra is a branch of math.', url: 'https://en.wikipedia.org/?curid=2', fetchedAt: '2026-11-01T00:00:00Z',
+          hidden: false, topicHidden: false, refreshRequested: false, image: picture,
+        },
+      ]);
+    }
+
+    it('shows a reading\'s picture with its credit, as plain text', async () => {
+      readingWithPicture();
+      renderPage();
+      await openTab('Quick reads');
+      const image = await within(await findReadingsTable()).findByRole('img', { name: 'Picture on Algebra 2 from Wikipedia' });
+      expect(image.getAttribute('src')).toBe(picture.url);
+      expect(image.getAttribute('referrerpolicy')).toBe('no-referrer');
+      const table = within(readingsTable()).getByRole('table');
+      expect(table.textContent).toContain('<b>Test Artist</b>');
+      expect(table.querySelector('b')).toBeNull();
+    });
+
+    it('asks for a reason before hiding a picture', async () => {
+      readingWithPicture();
+      renderPage();
+      await openTab('Quick reads');
+      fireEvent.click(await screen.findByRole('button', { name: 'Hide the picture on Algebra 2 from Wikipedia' }));
+      const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm hide' });
+      expect(confirm.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('Reason for hiding the picture on Algebra 2 from Wikipedia'), { target: { value: 'Vandalized' } });
+      fireEvent.click(confirm);
+      await vi.waitFor(() => expect(hidePicture).toHaveBeenCalledWith(25, 'wikipedia', 'Vandalized'));
+      expect((await screen.findByRole('status')).textContent).toBe(
+        "Hid the picture on the Wikipedia Quick read for Algebra 2. Refreshes won't bring it back.",
+      );
+      // the hidden list is loaded again with everything else
+      expect(fetchBlockedPictures).toHaveBeenCalledTimes(2);
+    });
+
+    it('offers no Hide picture on a reading without one', async () => {
+      renderPage();
+      await openTab('Quick reads');
+      await screen.findByRole('button', { name: 'Hide the Quick read for Algebra 2 from Wikipedia' });
+      expect(screen.queryByRole('button', { name: /Hide the picture on/ })).toBeNull();
+    });
+
+    it('lists hidden pictures and allows one again', async () => {
+      vi.mocked(fetchBlockedPictures).mockResolvedValue([
+        {
+          id: 7, file: '<img src=x>.jpg', filePage: 'https://commons.wikimedia.org/wiki/File:%3Cimg_src%3Dx%3E.jpg', hiddenFrom: 'Math - Wikipedia',
+          reason: 'Vandalized', blockedBy: null, blockedAt: '2026-12-01T00:00:00Z',
+        },
+      ]);
+      renderPage();
+      await openTab('Quick reads');
+      fireEvent.click(await screen.findByRole('button', { name: 'Hidden pictures (1)' }));
+      const table = within(readingsTable()).getByRole('table');
+      expect(within(table).getByText('Math - Wikipedia')).toBeTruthy();
+      expect(within(table).getByText('Deleted account')).toBeTruthy();
+      // a file name from Commons is text, and the picture itself isn't loaded again
+      expect(table.querySelector('img')).toBeNull();
+      const link = within(table).getByRole('link', { name: /<img src=x>\.jpg/ });
+      expect(link.getAttribute('href')).toBe('https://commons.wikimedia.org/wiki/File:%3Cimg_src%3Dx%3E.jpg');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      fireEvent.click(screen.getByRole('button', { name: 'Allow <img src=x>.jpg again' }));
+      await vi.waitFor(() => expect(allowPicture).toHaveBeenCalledWith(7));
+      expect((await screen.findByRole('status')).textContent).toBe(
+        "<img src=x>.jpg is allowed again. Quick reads get it back the next time they're looked up.",
+      );
     });
   });
 });

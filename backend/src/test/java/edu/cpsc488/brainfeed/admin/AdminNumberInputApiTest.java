@@ -75,7 +75,17 @@ class AdminNumberInputApiTest {
             assertPlain400(server.send("POST", "/api/admin/readings/" + id + "/refresh", null), "Invalid topic id.", id);
             assertPlain400(server.send("PUT", "/api/admin/readings/" + id + "/hidden", REASON), "Invalid topic id.", id);
             assertPlain400(server.send("DELETE", "/api/admin/readings/" + id + "/hidden", null), "Invalid topic id.", id);
+            assertPlain400(server.send("PUT", "/api/admin/readings/" + id + "/picture-hidden?source=wikipedia", REASON),
+                    "Invalid topic id.", id);
         }
+    }
+
+    @Test
+    void hiddenPictureIdsThatArentNumbersAreA400() {
+        for (String bad : NOT_IDS) {
+            assertPlain400(server.send("DELETE", "/api/admin/blocked-pictures/" + bad, null), "Invalid picture id.", bad);
+        }
+        assertEquals(404, server.send("DELETE", "/api/admin/blocked-pictures/999999", null).statusCode());
     }
 
     @Test

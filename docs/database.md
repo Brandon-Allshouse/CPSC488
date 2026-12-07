@@ -12,7 +12,7 @@ way as below. The comments in that file explain each constraint; this is the ove
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only and cleared after 90 days (see "IP addresses"). `show_on_leaderboard` (default true) is "Show me on the leaderboard" | `UserRepository`, `AdminRepository`, `LeaderboardRepository`, `IpRetention` |
+| `users` | Accounts | Email lowercase and unique, username unique ignoring case, `password_hash` must be Argon2id (`users_password_is_argon2id`), admins can't be banned, a ban needs a reason. `signup_ip` and `last_login_ip` are admin-only and cleared after 90 days (see "IP addresses"). `show_on_leaderboard` (default true) is "Show me on the leaderboard". `daily_goal` is 3, 5, 10 or 20 (`users_daily_goal_allowed`, default 5) | `UserRepository`, `AdminRepository`, `LeaderboardRepository`, `GoalRepository`, `IpRetention` |
 | `sessions` | Login sessions | Only the SHA-256 hash of the cookie token (`sessions_token_is_sha256`). Valid while `expires_at` is in the future and `last_seen_at` is within the idle timeout. All of a user's rows are deleted on a ban, a password change and when two-step verification is turned on (for the last two, the browser that asked gets a new one) | `SessionRepository`; `AdminRepository`, `UserRepository` and `MfaRepository` delete them |
 
 ### Topics and interests
@@ -41,7 +41,7 @@ written out in the schema file so every database gets the same ones.
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
 | `banned_videos` | Video blacklist | Deliberately not a foreign key, so it can block videos we haven't fetched and stops `FeedRefresher` saving them again | `AdminRepository`, `VideoRepository` |
-| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, Quick read refresh, hide or unhide, and flashcard rewrite | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
+| `admin_actions` | Every ban, unban, topic removal, quiz rewrite or report dismissal, Quick read refresh, hide or unhide, flashcard rewrite, and picture hidden or allowed again | The allowed actions are `admin_actions_action_check`, kept up to date under "Changes to existing tables". Kept when the admin's account is deleted (`admin_id` set to null, and when they delete it themselves the IP is blanked and `admin_deleted` set). AI review removals have no admin, no IP and `admin_deleted` false. `ip` is cleared after 90 days | `AdminRepository`, `AiTopicRepository`, `UserRepository`, `IpRetention` |
 
 ### Watch history, playlists and the Study notebook
 
@@ -59,13 +59,15 @@ written out in the schema file so every database gets the same ones.
 |---|---|---|---|
 | `video_study` | The AI summary and quiz for a video | One per video, shared by everyone. `questions` is a JSON array of 1-5. `model` says which model wrote it, `source` whether it read the `transcript` or only the `description` (null on older quizzes). `quiz_version` is the prompt that wrote it (`StudyPrompt.QUIZ_VERSION`, 2 for the 5-question prompt; null for the old 2-question one), and `topped_up_at` when an old quiz had questions added. The transcript itself isn't stored. Deleted with the video | `StudyRepository` |
 | `quiz_attempts` | Signed-in users' first answers | `question_index` is the question's place in `video_study.questions` (0-4). `quiz_attempts_one_per_question` makes only the first answer count. If the quiz is deleted, `youtube_id` becomes null and the points stay | `QuizAttemptRepository`, `LeaderboardRepository` |
-| `quiz_streaks` | Current streak per user | A `last_day` before yesterday means the streak has ended | `QuizAttemptRepository`, `LeaderboardRepository` |
+| `quiz_streaks` | Current streak per user | `last_day` is the last day counted, answered or frozen. `freezes_held` (0-2, `quiz_streaks_freezes_held_range`) are streak freezes: one is added when a new day takes `current_days` to a multiple of 7. A `last_day` before yesterday means the streak has ended, unless `last_day + freezes_held` reaches yesterday (the freezes will cover the gap) | `QuizAttemptRepository`, `StreakFreezes`, `LeaderboardRepository`, `GoalRepository` |
 | `missed_question_clears` | Missed questions a user has since answered right (for the Review tab) | The missed list itself is read from `quiz_attempts`; this only hides cleared ones. Deleted with the user or the quiz | `MissedQuestionRepository` |
+| `missed_question_schedule` | When a missed question comes back in the feed's Review cards, and the Review tab's "Due now" filter | One row per user and question once it's been retried wrong: `misses` (1-1000) and `due_at`, 1, 3 then 7 days after `updated_at` (a `CHECK` keeps the gap 1-7 days). No row means due 10 minutes after the miss. A right retry deletes it. Deleted with the user or the quiz | `MissedQuestionRepository`, `ReviewSchedule` |
 | `quiz_reports` | Users' reports that a summary or quiz is wrong | One per user and video (primary key), so reporting again replaces it. `reason` is one of four values, `details` is optional one-line text up to 200 characters. Foreign key to `video_study`, so a rewritten or banned quiz takes its reports with it; deleted with the user | `QuizReportRepository`, `AdminRepository` |
 
 **What deleting a quiz does.** Banning a video or rewriting its quiz from the admin page deletes the
-`video_study` row, and so does `LatexCleanup` at startup for any saved quiz with LaTeX in it. Its `quiz_reports` and `missed_question_clears` are deleted with it (`ON DELETE
-CASCADE`). Its `quiz_attempts` stay, with their points, but `youtube_id` becomes null (`ON DELETE
+`video_study` row, and so does `LatexCleanup` at startup for any saved quiz with LaTeX in it. Its `quiz_reports`,
+`missed_question_clears` and `missed_question_schedule` rows, and any open checkpoint's `mastery_checkpoint_questions`,
+are deleted with it (`ON DELETE CASCADE`). Its `quiz_attempts` stay, with their points, but `youtube_id` becomes null (`ON DELETE
 SET NULL`): the leaderboard still counts them, they leave "Review what you missed" (which joins
 `video_study`), and since nulls never clash in `quiz_attempts_one_per_question`, the new quiz can be
 answered and scored again.
@@ -78,7 +80,7 @@ it is while the model writes 5 new questions in the background (`StudyGenerator`
 prefetch limits); `StudyParser.toppedUp` adds the ones on new facts after the old ones, and
 `StudyRepository.topUp` saves them with one `UPDATE` that only matches if the stored questions are
 still exactly the ones it extended (so a quiz rewritten or banned meanwhile is left alone). Its
-`quiz_attempts`, points, `missed_question_clears` and `quiz_reports` all stay and still mean the
+`quiz_attempts`, points, `missed_question_clears`, `missed_question_schedule` and `quiz_reports` all stay and still mean the
 same questions; only questions 2-4 are new and can score. The summary, `source` and `created_at`
 stay; `quiz_version` becomes 2 so it's never topped up again, and `topped_up_at` counts it toward
 the daily limit. The `CHECK`s on the question count (1-5) and on `question_index` in both tables
@@ -103,7 +105,9 @@ AI topics themselves live in `topics` (`source = 'ai'`).
 
 | Table | What it holds | Notes | Used by |
 |---|---|---|---|
-| `topic_readings` | Each topic's Quick read from each source: the opening of a Wikipedia article, a Wikibooks or Wikiversity page, or an arXiv abstract | Primary key `(topic_id, source)`: one row per looked-up topic and source. `source` is `wikipedia`, `wikibooks`, `wikiversity` or `arxiv` (`topic_readings_source_valid`, the same list as `reading/Source.java`; rows from before sources existed are `wikipedia`). `id` is the reading's own id (identity, unique), for other tables to point at one reading; refreshes update the row in place, so it stays. Found means `title`, `extract` and the id its source links by are set: `page_id` for the wikis, `item_key` (an arXiv id like `2301.01234`, only `A-Z a-z 0-9 . / -`) for arXiv; not found means all are null (retried after 30 days), `topic_readings_found_or_not`. No URL is stored: the link is built from the id. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. `refresh_requested` is an admin's "Refresh": `ReadingRefresher` takes those first and clears it when it saves. `hidden` is an admin's "Hide" for this one reading. `picker_version` is which version of its source's rules picked the row (`Source.pickerVersion`, NULL counts as 1); a row from an older version is looked up again at once. Deleted with the topic | `ReadingRepository`, `AdminRepository` |
+| `topic_readings` | Each topic's Quick read from each source: the opening of a Wikipedia article, a Wikibooks or Wikiversity page, an arXiv abstract or an OpenAlex work's abstract, plus a wiki page's lead picture | Primary key `(topic_id, source)`: one row per looked-up topic and source. `source` is `wikipedia`, `wikibooks`, `wikiversity`, `arxiv` or `openalex` (`topic_readings_source_valid`, the same list as `reading/Source.java`; rows from before sources existed are `wikipedia`). `id` is the reading's own id (identity, unique), for other tables to point at one reading; refreshes update the row in place, so it stays. Found means `title`, `extract` and the id its source links by are set: `page_id` for the wikis, `item_key` (an arXiv id like `2301.01234` or an OpenAlex work id like `W4250109367`, only `A-Z a-z 0-9 . / -`) for arXiv and OpenAlex; not found means all are null (retried after 30 days), `topic_readings_found_or_not`. An OpenAlex row also has `item_license` (`cc-by`, `cc-by-sa`, `cc0` or `public-domain`, OpenAlex's names), `authors` (plain text, up to 200 characters) and usually `published_year`; only OpenAlex rows have them (the same `CHECK`). The picture columns `image_url`, `image_width`, `image_height`, `image_license`, `image_artist` (may be null) and `image_file` are all set or all null (`topic_readings_image_complete`), only on found wiki rows; `image_url` must be an `https://upload.wikimedia.org/wikipedia/commons/...` address in the exact shape `reading/WikiImage.URL` allows, `image_file` has no `/`, `:`, `#`, `|`, brackets or control characters, and the sizes are 1 to 4000. Wiki rows saved before pictures (Wikipedia picker version 1, Wikibooks and Wikiversity 2) are due again, so they get their picture at the refresher's usual pace. No URL is stored: the link is built from the id. `CHECK`s cap the lengths and allow no control characters except paragraph breaks. `refresh_requested` is an admin's "Refresh": `ReadingRefresher` takes those first and clears it when it saves. `hidden` is an admin's "Hide" for this one reading. `picker_version` is which version of its source's rules picked the row (`Source.pickerVersion`, NULL counts as 1); a row from an older version is looked up again at once. Deleted with the topic | `ReadingRepository`, `AdminRepository` |
+
+| `blocked_commons_files` | Commons picture files an admin hid ("Hide picture" on the admin page) | Primary key `file_name`, with the same `CHECK` as `topic_readings.image_file`; `id` (identity, unique) is what "Allow picture again" sends, so a file name never goes in a URL. `hidden_from` is the reading it was hidden on (`Photosynthesis - Wikipedia`, 1-120 characters, one line), `reason` 1-200 characters, `blocked_by` is set to null when that admin's account is deleted. Hiding clears the picture columns on every `topic_readings` row with that file; `ReadingRepository.save` leaves a blocked file off when a refresh finds it again, and every query that reads a picture checks this table too (`ReadingRepository.IMAGE_BLOCKED`), so a picture saved in the moment before the block still isn't shown | `AdminRepository`, `ReadingRepository`, `FlashcardRepository` |
 
 An admin can also hide every source's read for a topic: `topics.reading_hidden`. That flag is on
 the topic because the topic's Wikipedia row is deleted when its `wikipedia_title` changes, and it
@@ -125,6 +129,33 @@ When an admin rewrites a set, the set, its cards and everyone's saved copies go 
 CASCADE`), so a bad card never stays in someone's deck. The next request for that video or reading
 writes a new set.
 
+### Topic mastery
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `topic_mastery` | Each user's stored level per topic | Primary key `(user_id, topic_id)`. Only written when a checkpoint finishes: `level` 1-5, `level_reached_at` (right answers count toward the next checkpoint from here) and `last_failed_at` (starts the 1 hour wait). Level 1 without a checkpoint isn't stored; it's read from `quiz_attempts`. Deleted with the user or the topic; `topic_mastery_topic_id_idx` serves the topic cascade | `MasteryRepository` |
+| `mastery_checkpoints` | Each checkpoint or placement started | `kind` is `level` (from `from_level` 1-4 to the next) or `placement` (a test-out from 0 or 1 straight to level 2; added with `ADD COLUMN IF NOT EXISTS`, older rows are `level`), checked together with `from_level` by `mastery_checkpoints_from_level_check`. The day between placements in a topic is counted from these rows. `started_at`, `expires_at` (30 minutes later; a `CHECK` caps it at an hour), `finished_at` and `result` (`passed`, `failed`, `expired`, `void`), set together. `mastery_checkpoints_one_open` is a partial unique index: one open checkpoint per user. `mastery_checkpoints_user_started_idx` serves the 10-a-day count and the user foreign key. Deleted with the user or the topic | `MasteryRepository` |
+| `mastery_checkpoint_questions` | The 5 questions of a checkpoint and the answers given | Primary key `(checkpoint_id, position)`. Points into a quiz by `youtube_id` and `question_index`, like `quiz_attempts`; the answer key stays in `video_study` and is read when grading. `choice`, `correct` and `answered_at` are set together. Foreign key to `video_study` with `ON DELETE CASCADE`, so a rewritten or banned quiz takes its questions out of open checkpoints, which are then graded on the rest | `MasteryRepository` |
+
+Checkpoint answers never touch `quiz_attempts`, so they can't change points or the leaderboard.
+The feed reads these tables and `quiz_attempts` as of the moment a visit started to bring a few
+videos forward ("Mastery in the feed" in api.md); that needs no table of its own, since answers and
+passes keep their times. The existing indexes cover it (`quiz_attempts_one_per_question` starts
+with `user_id`).
+
+### Daily goal and streak freezes
+
+| Table | What it holds | Notes | Used by |
+|---|---|---|---|
+| `flashcard_review_days` | How many flashcards each user reviewed on a UTC day, for the daily goal | Primary key `(user_id, day)`; `reviews` at least 1. Added to with an upsert in the same transaction as the review (`DeckRepository.review`), so parallel reviews each count. Only today's row is read, so the next review deletes older ones. Deleted with the user | `DeckRepository`, `LearningActions` |
+| `streak_freezes_used` | The UTC days a streak freeze was spent on | Primary key `(user_id, day)`, so a day can't be frozen twice. Written by `StreakFreezes.apply` under the user's row lock. The goal shows the last 30 days. Deleted with the user | `StreakFreezes`, `GoalRepository` |
+
+The rest of today's learning actions are counted from tables that already keep a time per user:
+right first answers in `quiz_attempts`, `missed_question_clears.cleared_at` and right
+`mastery_checkpoint_questions` (found through `mastery_checkpoints_user_started_idx`: a checkpoint
+lasts at most an hour, so one answered today started no earlier than 23:00 the day before). A
+flashcard review only moves its card's box, so it needed its own count.
+
 ### Learning progress
 
 | Table | What it holds | Notes | Used by |
@@ -143,8 +174,8 @@ Turning two-step verification off deletes the user's rows in all three tables. C
 password keeps it on.
 
 Everything that belongs to a user has `ON DELETE CASCADE` on `user_id`, so deleting an account
-removes its data. The four places that only record who did something (`topics.created_by`,
-`banned_videos.banned_by`, `banned_topic_names.banned_by`, `admin_actions.admin_id`) are set to
+removes its data. The five places that only record who did something (`topics.created_by`,
+`banned_videos.banned_by`, `banned_topic_names.banned_by`, `blocked_commons_files.blocked_by`, `admin_actions.admin_id`) are set to
 null instead, so the bans and the audit log stay. `SchemaTest` fails if a new reference to `users`
 does neither. Users delete their own account with `DELETE /api/me/account` (`UserRepository.delete`),
 which also blanks what the audit log kept about them: a ban or unban of that user gets the target

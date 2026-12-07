@@ -5,8 +5,12 @@ import edu.cpsc488.brainfeed.db.TestDatabase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -421,5 +425,137 @@ class VideoRepositoryTest {
         FeedVotes both = FeedVotes.ofGuest(Set.of("good0000001"), Set.of("good0000001"));
         assertTrue(both.guestLiked().isEmpty());
         assertFalse(feedIds(both, 500).contains("good0000001"));
+    }
+
+    // ---- Mastery boosts ("Mastery in the feed" in docs/api.md)
+
+    static final Instant AS_OF = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+    // 60 plain Calculus videos and 5 Algebra 2 ones to bring forward, all under Math.
+    private void boostFixture() {
+        TestDatabase.exec("INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at) "
+                + "SELECT 'calc' || lpad(g::text, 7, '0'), ?, 'Calculus', 'Calc Channel', now() FROM generate_series(1, 60) g",
+                TestDatabase.topicId("Calculus"));
+        TestDatabase.exec("INSERT INTO videos (youtube_id, topic_id, title, channel_title, published_at) "
+                + "SELECT 'alge' || lpad(g::text, 7, '0'), ?, 'Algebra', 'Algebra Channel', now() FROM generate_series(1, 5) g",
+                algebra);
+    }
+
+    private static List<String> inOrder(List<Video> page) {
+        return page.stream().map(Video::youtubeId).toList();
+    }
+
+    private List<Video> boosted(List<FeedBoost> boosts, long seed, int offset, int limit) {
+        return videos.page(List.of(math), FeedVotes.ofUser(user), boosts, AS_OF, seed, offset, limit);
+    }
+
+    private FeedBoost towardAlgebra(boolean unansweredOnly) {
+        return new FeedBoost(algebra, "Toward level 2", unansweredOnly, unansweredOnly ? 2 : 1);
+    }
+
+    @Test
+    void noBoostsIsTheSameAsTheFeedWithVotes() {
+        boostFixture();
+        videos.saveFeedback(user, "calc0000001", "disliked");
+        assertEquals(inOrder(videos.page(List.of(math), FeedVotes.ofUser(user), 5, 0, 100)), inOrder(boosted(List.of(), 5, 0, 100)));
+        // and a guest never gets boosts, even if some are passed
+        assertEquals(inOrder(videos.page(List.of(math), FeedVotes.NONE, 5, 0, 100)),
+                inOrder(videos.page(List.of(math), FeedVotes.NONE, List.of(towardAlgebra(false)), AS_OF, 5, 0, 100)));
+    }
+
+    @Test
+    void aBoostedTopicComesUpSoonerButOnlyAboutOneCardInFourIsPulled() {
+        boostFixture();
+        for (long seed = 1; seed <= 10; seed++) {
+            List<Video> feed = boosted(List.of(towardAlgebra(false)), seed, 0, 100);
+            assertEquals(65, feed.size());
+            int lastAlgebra = 0;
+            int pulled = 0;
+            for (int i = 0; i < feed.size(); i++) {
+                Video video = feed.get(i);
+                if (video.topicId() == algebra) {
+                    lastAlgebra = i;
+                }
+                if (video.boost() != null) {
+                    pulled++;
+                    assertEquals(algebra, video.topicId());
+                    assertEquals("Toward level 2", video.boost());
+                }
+            }
+            // the n-th Algebra video is at most about 5n + 3 cards in, so all five are in the first 25
+            assertTrue(lastAlgebra < 25, "seed " + seed + ": last Algebra video at " + lastAlgebra);
+            assertTrue(pulled <= 5);
+            // in every run of 8 cards at most 2 were pulled up
+            for (int start = 0; start + 8 <= feed.size(); start++) {
+                long inWindow = feed.subList(start, start + 8).stream().filter(v -> v.boost() != null).count();
+                assertTrue(inWindow <= 2, "seed " + seed + " from " + start);
+            }
+        }
+    }
+
+    @Test
+    void pagesWithBoostsDontOverlapOrSkip() {
+        boostFixture();
+        List<FeedBoost> boosts = List.of(towardAlgebra(false));
+        List<String> all = inOrder(boosted(boosts, 42, 0, 100));
+        List<String> paged = new ArrayList<>();
+        for (int offset = 0; offset < 70; offset += 10) {
+            boosted(boosts, 42, offset, 10).forEach(v -> paged.add(v.youtubeId()));
+        }
+        assertEquals(all, paged);
+        assertEquals(65, Set.copyOf(paged).size());
+    }
+
+    // A one-question quiz under the video and a first answer to it by {@code userId} at the given time.
+    private void answered(long userId, String youtubeId, Instant at) {
+        TestDatabase.exec("INSERT INTO video_study (youtube_id, summary, questions, model) VALUES (?, 'Text.', CAST(? AS jsonb), 'test')",
+                youtubeId, "[{\"question\":\"Q?\",\"options\":[\"a\",\"b\",\"c\",\"d\"],\"answerIndex\":0,\"explanation\":\"E.\"}]");
+        TestDatabase.exec("INSERT INTO quiz_attempts (user_id, youtube_id, question_index, choice, correct, points, answered_at) "
+                + "VALUES (?, ?, 0, 0, true, 10, ?)", userId, youtubeId, at.atOffset(ZoneOffset.UTC));
+    }
+
+    // Every video that was pulled up over 20 seeds.
+    private Set<String> pulledOverSeeds(FeedBoost boost) {
+        Set<String> pulled = new HashSet<>();
+        for (long seed = 1; seed <= 20; seed++) {
+            boosted(List.of(boost), seed, 0, 100).stream().filter(v -> v.boost() != null)
+                    .forEach(v -> pulled.add(v.youtubeId()));
+        }
+        return pulled;
+    }
+
+    @Test
+    void anUnansweredOnlyBoostSkipsVideosAnsweredBeforeAsOf() {
+        boostFixture();
+        answered(user, "alge0000001", AS_OF.minusSeconds(3600));
+        // answered after the feed started: it still counts as unanswered, so the pages don't move
+        answered(user, "alge0000002", AS_OF.plusSeconds(60));
+        Set<String> pulled = pulledOverSeeds(towardAlgebra(true));
+        assertFalse(pulled.contains("alge0000001"));
+        assertTrue(pulled.contains("alge0000002"));
+    }
+
+    @Test
+    void anotherUsersAnswersDontStopABoost() {
+        boostFixture();
+        answered(other, "alge0000001", AS_OF.minusSeconds(7200));
+        assertTrue(pulledOverSeeds(towardAlgebra(true)).contains("alge0000001"));
+    }
+
+    @Test
+    void aDislikedVideoStaysOutEvenWhenItsTopicIsBoosted() {
+        boostFixture();
+        videos.saveFeedback(user, "alge0000003", "disliked");
+        List<String> feed = inOrder(boosted(List.of(towardAlgebra(false)), 3, 0, 100));
+        assertEquals(64, feed.size());
+        assertFalse(feed.contains("alge0000003"));
+    }
+
+    @Test
+    void aBoostOnlyReachesTopicsInTheFeed() {
+        boostFixture();
+        // Space isn't part of a Math feed, so its boost changes nothing
+        assertEquals(inOrder(boosted(List.of(), 9, 0, 100)),
+                inOrder(boosted(List.of(new FeedBoost(space, "Practice: Space", false, 1)), 9, 0, 100)));
     }
 }

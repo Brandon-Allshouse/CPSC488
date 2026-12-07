@@ -176,6 +176,60 @@ class DeckRepositoryTest {
         assertEquals(6, TestDatabase.number("SELECT count(*) FROM flashcards"));
     }
 
+    private long reviewsOn(long userId, String day) {
+        return TestDatabase.number("SELECT coalesce(sum(reviews), 0) FROM flashcard_review_days WHERE user_id = ? AND day = CAST(? AS date)",
+                userId, day);
+    }
+
+    @Test
+    void reviewsCountTowardTheDailyGoalButEarlyOnesDont() {
+        decks.add(user, cards, NOW);
+        decks.review(user, cards.get(0), true, NOW);
+        decks.review(user, cards.get(1), false, NOW);
+        // not due again until tomorrow, so this one changes nothing and isn't counted
+        assertEquals(DeckRepository.ReviewStatus.NOT_DUE, decks.review(user, cards.get(0), true, NOW).orElseThrow().status());
+        assertEquals(2, reviewsOn(user, "2026-12-04"));
+        assertEquals(0, reviewsOn(otherUser, "2026-12-04"));
+    }
+
+    @Test
+    void reviewsAreCountedByUtcDayAndOldDaysAreDropped() {
+        decks.add(user, cards, NOW);
+        decks.review(user, cards.get(0), true, Instant.parse("2026-12-04T23:59:59Z"));
+        decks.review(user, cards.get(1), true, Instant.parse("2026-12-05T00:00:00Z"));
+        assertEquals(0, reviewsOn(user, "2026-12-04"));
+        assertEquals(1, reviewsOn(user, "2026-12-05"));
+        assertEquals(1, TestDatabase.number("SELECT count(*) FROM flashcard_review_days WHERE user_id = ?", user));
+    }
+
+    @Test
+    void parallelReviewsOfDifferentCardsAllCountAndOneCardCountsOnce() throws Exception {
+        decks.add(user, cards, NOW);
+        ExecutorService pool = Executors.newFixedThreadPool(12);
+        try {
+            List<Future<?>> reviews = new ArrayList<>();
+            for (long card : cards) {
+                // each card twice at once: only one of the two finds it due
+                reviews.add(pool.submit(() -> decks.review(user, card, true, NOW)));
+                reviews.add(pool.submit(() -> decks.review(user, card, true, NOW)));
+            }
+            for (Future<?> review : reviews) {
+                review.get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+        assertEquals(cards.size(), reviewsOn(user, "2026-12-04"));
+    }
+
+    @Test
+    void deletingTheAccountDeletesItsReviewCounts() {
+        decks.add(user, cards, NOW);
+        decks.review(user, cards.get(0), true, NOW);
+        TestDatabase.exec("DELETE FROM users WHERE id = ?", user);
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM flashcard_review_days"));
+    }
+
     private static void fillDeck(long userId, int count) {
         FlashcardRepositoryTest.fillDeck(userId, count);
     }

@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.admin;
 
 import edu.cpsc488.brainfeed.ApiException;
 import edu.cpsc488.brainfeed.RequestBodies;
+import edu.cpsc488.brainfeed.RequestLimit;
 import edu.cpsc488.brainfeed.auth.AuthController;
 import edu.cpsc488.brainfeed.auth.SecurityLog;
 import edu.cpsc488.brainfeed.auth.SecurityLogFile;
@@ -52,6 +53,11 @@ public class AdminController {
     static final String BAD_READING_SOURCE = "Source must be all, wikipedia, wikibooks, wikiversity or arxiv.";
     static final String BAD_ACTION = "Unknown action.";
     static final String BAD_TOPIC = "Topic must be a topic id (a whole number from 1 up).";
+    static final String PICK_A_SOURCE = "Say which source's picture to hide (?source=wikipedia, wikibooks or wikiversity).";
+    // Hiding a picture or allowing it again is a click per picture, so this only stops a script
+    // (or a stolen admin session) from churning the block list. Counted per admin and per IP.
+    static final int PICTURE_CHANGES_PER_ADMIN_PER_MINUTE = 30;
+    static final int PICTURE_CHANGES_PER_IP_PER_MINUTE = 60;
     // ?action=all is the same as leaving it out, so the page's "All actions" choice can send it.
     private static final String ALL = "all";
 
@@ -71,6 +77,8 @@ public class AdminController {
 
     private final AdminRepository admins;
     private final AuthController auth;
+    private final RequestLimit pictureLimit = RequestLimit.perIpAndUser("admin_picture_rate_limited",
+            PICTURE_CHANGES_PER_IP_PER_MINUTE, PICTURE_CHANGES_PER_ADMIN_PER_MINUTE, FeedController.SLOW_DOWN_CHANGES);
     // The security log file (logins, failed logins, bans...); null when there isn't one, e.g. in tests.
     private final SecurityLogFile securityLog;
 
@@ -109,6 +117,9 @@ public class AdminController {
         routes.post("/api/admin/readings/{topicId}/refresh", this::handleRefreshReading);
         routes.put("/api/admin/readings/{topicId}/hidden", this::handleHideReading);
         routes.delete("/api/admin/readings/{topicId}/hidden", this::handleUnhideReading);
+        routes.put("/api/admin/readings/{topicId}/picture-hidden", this::handleHidePicture);
+        routes.get("/api/admin/blocked-pictures", this::handleBlockedPictures);
+        routes.delete("/api/admin/blocked-pictures/{id}", this::handleAllowPicture);
     }
 
     /** The before-handler: runs {@link #checkAccess} and keeps the admin for the route. */
@@ -370,6 +381,50 @@ public class AdminController {
             throw ApiException.notFound("That Quick read isn't hidden.");
         }
         SecurityLog.success("admin_unhide_reading", ctx, admin.id(), "target=" + topicId + sourceLog(source));
+        ctx.status(204);
+    }
+
+    /**
+     * PUT /api/admin/readings/{topicId}/picture-hidden?source=wikipedia with { reason }: takes the
+     * Commons picture off that reading (and any other showing the same file) and blocks the file
+     * name, so refreshes can't bring it back. The source is required: a picture belongs to one
+     * source's reading. 404 when that reading has no picture.
+     */
+    private void handleHidePicture(Context ctx) {
+        User admin = admin(ctx);
+        pictureLimit.checkUser(ctx, pictureLimit.checkIp(ctx), admin.id());
+        int topicId = parseTopicId(ctx.pathParam("topicId"));
+        Source source = parseSource(ctx.queryParam("source"));
+        if (source == null) {
+            throw ApiException.badRequest(PICK_A_SOURCE);
+        }
+        String reason = checkReason(RequestBodies.parse(ctx, BanRequest.class).reason());
+        if (!admins.hidePicture(admin.id(), ctx.ip(), topicId, source, reason)) {
+            throw ApiException.notFound("That Quick read has no picture.");
+        }
+        // the file name came from Commons, so only our own ids go in the security log
+        SecurityLog.success("admin_hide_picture", ctx, admin.id(), "target=" + topicId + sourceLog(source));
+        ctx.status(204);
+    }
+
+    /** GET /api/admin/blocked-pictures: the hidden Commons files, newest first (at most 200). */
+    private void handleBlockedPictures(Context ctx) {
+        admin(ctx);
+        ctx.json(Map.of("pictures", admins.blockedPictures(LIST_LIMIT)));
+    }
+
+    /**
+     * DELETE /api/admin/blocked-pictures/{id}: lets that Commons file be shown again. Readings get
+     * it back on their next lookup. 404 if it isn't blocked.
+     */
+    private void handleAllowPicture(Context ctx) {
+        User admin = admin(ctx);
+        pictureLimit.checkUser(ctx, pictureLimit.checkIp(ctx), admin.id());
+        long id = parseId(ctx.pathParam("id"), Long.MAX_VALUE, "Invalid picture id.");
+        if (!admins.allowPicture(admin.id(), ctx.ip(), id)) {
+            throw ApiException.notFound("That picture isn't hidden.");
+        }
+        SecurityLog.success("admin_allow_picture", ctx, admin.id(), "target=" + id);
         ctx.status(204);
     }
 

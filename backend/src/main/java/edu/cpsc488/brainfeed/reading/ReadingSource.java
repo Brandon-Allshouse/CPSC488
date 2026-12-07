@@ -43,20 +43,35 @@ public interface ReadingSource {
     }
 
     /**
-     * What a source found. Wiki pages are known by their numeric page id, arXiv papers by their id
-     * (2301.01234); exactly one is set. Either way the link is built from it (Source.link), so no
-     * URL from a reply is ever stored.
+     * What a source found. Wiki pages are known by their numeric page id, arXiv papers and
+     * OpenAlex works by their own id (2301.01234, W4250109367); exactly one is set. Either way the
+     * link is built from it (Source.link), so no link from a reply is ever stored.
+     *
+     * <p>{@code image} is a wiki page's checked lead picture from Wikimedia Commons, or null.
+     * {@code authors}, {@code year} and {@code license} are only set for OpenAlex works, whose
+     * license differs from work to work and asks us to credit the authors.
      */
-    record Found(long pageId, String key, String title, String extract) {
+    record Found(long pageId, String key, String title, String extract, WikiImage image, String authors,
+                 Integer year, String license) {
 
         /** A wiki page. */
         public static Found page(long pageId, String title, String extract) {
-            return new Found(pageId, null, title, extract);
+            return new Found(pageId, null, title, extract, null, null, null, null);
         }
 
         /** An arXiv paper. */
         public static Found paper(String key, String title, String extract) {
-            return new Found(0, key, title, extract);
+            return new Found(0, key, title, extract, null, null, null, null);
+        }
+
+        /** An OpenAlex work, with its authors (already cleaned), year (or null) and license code. */
+        public static Found work(String key, String title, String extract, String authors, Integer year, String license) {
+            return new Found(0, key, title, extract, null, authors, year, license);
+        }
+
+        /** The same read with this picture (or none). */
+        public Found withImage(WikiImage picture) {
+            return new Found(pageId, key, title, extract, picture, authors, year, license);
         }
     }
 }

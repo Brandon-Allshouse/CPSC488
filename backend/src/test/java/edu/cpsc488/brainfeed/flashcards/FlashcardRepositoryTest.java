@@ -12,6 +12,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -179,6 +180,38 @@ class FlashcardRepositoryTest {
         assertTrue(paper.url().startsWith("https://arxiv.org/abs/"));
         assertEquals(9, sets.forTopics(List.of(this.math, space), 1, 40, 0).size());
         assertTrue(sets.forTopics(List.of(TestDatabase.topicId("History")), 1, 40, 0).isEmpty());
+        assertNull(card.image());
+    }
+
+    @Test
+    void feedCardsCarryTheirReadingsPictureAndAnOpenAlexWorksOwnLicense() {
+        long article = readingWithCards(algebra, "wikipedia", 2);
+        TestDatabase.exec("""
+                UPDATE topic_readings SET image_url = 'https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg',
+                       image_width = 748, image_height = 501, image_license = 'CC BY-SA 3.0', image_artist = 'Test Artist',
+                       image_file = 'Chloroplast-new.jpg'
+                WHERE id = ?""", article);
+        FlashcardRepository.FeedCard card = sets.forTopics(List.of(math), 1, 40, 0).get(0);
+        assertEquals("https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg", card.image().url());
+        assertEquals(748, card.image().width());
+        assertEquals("Test Artist", card.image().artist());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg", card.image().filePage());
+        // an admin hid that file: the card goes without it
+        TestDatabase.exec("INSERT INTO blocked_commons_files (file_name, reason) VALUES ('Chloroplast-new.jpg', 'Vandalized')");
+        assertNull(sets.forTopics(List.of(math), 1, 40, 0).get(0).image());
+        TestDatabase.exec("DELETE FROM blocked_commons_files");
+
+        long work = TestDatabase.number("INSERT INTO topic_readings (topic_id, source, item_key, title, extract, item_license, authors) "
+                + "VALUES (?, 'openalex', 'W3005917828', 'Outer space', ?, 'public-domain', 'Ada Lovelace') RETURNING id", space, TEXT);
+        // the writer picks OpenAlex readings up like any other
+        assertEquals(List.of("OpenAlex"), sets.due(10).stream().map(FlashcardRepository.ReadingToWrite::sourceName).toList());
+        assertTrue(sets.save(work, "Outer space", cards(3), "m"));
+        FlashcardRepository.FeedCard fromWork = sets.forTopics(List.of(space), 1, 40, 0).get(0);
+        assertEquals("OpenAlex", fromWork.sourceName());
+        assertEquals("Public domain", fromWork.license());
+        assertEquals("https://creativecommons.org/publicdomain/mark/1.0/", fromWork.licenseUrl());
+        assertEquals("https://openalex.org/works/W3005917828", fromWork.url());
+        assertNull(fromWork.image());
     }
 
     @Test

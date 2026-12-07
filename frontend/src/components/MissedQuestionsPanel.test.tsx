@@ -10,24 +10,25 @@ const openVideo = vi.fn();
 const expire = vi.fn();
 const list: MissedQuestions = {
   total: 3,
+  due: 3,
   topics: [
     {
       topicId: 7, topic: 'Algebra 2', subject: 'Math',
       questions: [
-        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 0, question: 'What is the vertex form?', options: ['a(x-h)^2+k', 'ax+b', 'x^2', 'ab'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z' },
-        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 2, question: 'What does k shift?', options: ['Left', 'Up', 'Right', 'Nothing'], yourChoice: 0, missedAt: '2026-11-20T12:00:00Z' },
+        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 0, question: 'What is the vertex form?', options: ['a(x-h)^2+k', 'ax+b', 'x^2', 'ab'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z', dueAt: '2026-11-20T12:10:00Z', due: true },
+        { youtubeId: 'video000001', videoTitle: 'Quadratics in 60 seconds', creator: 'Test Channel', questionIndex: 2, question: 'What does k shift?', options: ['Left', 'Up', 'Right', 'Nothing'], yourChoice: 0, missedAt: '2026-11-20T12:00:00Z', dueAt: '2026-11-20T12:10:00Z', due: true },
       ],
     },
     {
       topicId: 9, topic: 'Study tips', subject: null,
       questions: [
-        { youtubeId: 'video000002', videoTitle: 'Spaced repetition', creator: 'Test Channel', questionIndex: 1, question: 'When should you review?', options: ['Never', 'Right before bed', 'After a gap', 'Only once'], yourChoice: 3, missedAt: '2026-11-21T12:00:00Z' },
+        { youtubeId: 'video000002', videoTitle: 'Spaced repetition', creator: 'Test Channel', questionIndex: 1, question: 'When should you review?', options: ['Never', 'Right before bed', 'After a gap', 'Only once'], yourChoice: 3, missedAt: '2026-11-21T12:00:00Z', dueAt: '2026-11-21T12:10:00Z', due: true },
       ],
     },
   ],
 };
-const right: RetryResult = { correct: true, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: true };
-const wrong: RetryResult = { correct: false, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: false };
+const right: RetryResult = { correct: true, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: true, dueAt: null };
+const wrong: RetryResult = { correct: false, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: false, dueAt: '2026-11-21T10:00:00Z' };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -96,6 +97,15 @@ it('keeps a question with the explanation after a wrong retry', async () => {
   expect(toReview()).toContain('3');
 });
 
+it('says when a wrong retry brings the question back to the feed', async () => {
+  // the same schedule as the feed's Review cards: a wrong retry here pushes it back too
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ ...wrong, dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /^x\^2/ }));
+  expect(await screen.findByText(/stays on your list and comes back in your feed tomorrow\./)).toBeTruthy();
+});
+
 it('sends only one retry when an option is double-clicked', async () => {
   let finish!: (result: RetryResult) => void;
   vi.mocked(retryMissedQuestion).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
@@ -152,7 +162,7 @@ it('sends you to sign in when the list load gets a 401', async () => {
 });
 
 it('shows a friendly empty state when nothing was missed', async () => {
-  vi.mocked(fetchMissedQuestions).mockResolvedValue({ total: 0, topics: [] });
+  vi.mocked(fetchMissedQuestions).mockResolvedValue({ total: 0, due: 0, topics: [] });
   show();
   expect(await screen.findByText("Nothing to review. Questions you miss in the feed's quizzes show up here.")).toBeTruthy();
   expect(toReview()).toContain('0');
@@ -180,11 +190,12 @@ it('renders LLM and YouTube text as plain text, never HTML', async () => {
   const sneaky = '<img src=x onerror="alert(1)">';
   vi.mocked(fetchMissedQuestions).mockResolvedValue({
     total: 1,
+    due: 1,
     topics: [{ topicId: 1, topic: sneaky, subject: sneaky, questions: [
-      { youtubeId: 'video000003', videoTitle: sneaky, creator: sneaky, questionIndex: 0, question: sneaky, options: [sneaky, 'b', 'c', 'd'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z' },
+      { youtubeId: 'video000003', videoTitle: sneaky, creator: sneaky, questionIndex: 0, question: sneaky, options: [sneaky, 'b', 'c', 'd'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z', dueAt: '2026-11-20T12:10:00Z', due: true },
     ] }],
   });
-  vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: false, answerIndex: 0, explanation: sneaky, cleared: false });
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: false, answerIndex: 0, explanation: sneaky, cleared: false, dueAt: '2026-11-21T10:00:00Z' });
   const { container } = show();
   expect((await screen.findAllByText(sneaky, { exact: false })).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('button', { name: /^c/ }));
@@ -204,4 +215,77 @@ it('retries the last question of a 5-question quiz by its own number', async () 
   fireEvent.click(within(question('When should you review?')).getByRole('button', { name: /After a gap/ }));
   expect(retryMissedQuestion).toHaveBeenCalledWith('video000002', 4, 2);
   expect(await screen.findByText('Cleared.')).toBeTruthy();
+});
+
+// The first question is due; the other two come back later (tomorrow, and in a few minutes).
+function partlyDue(): MissedQuestions {
+  const mixed = structuredClone(list);
+  mixed.due = 1;
+  mixed.topics[0].questions[1].due = false;
+  mixed.topics[0].questions[1].dueAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  mixed.topics[1].questions[0].due = false;
+  mixed.topics[1].questions[0].dueAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+  return mixed;
+}
+function filterButton(name: RegExp) { return screen.getByRole('button', { name }); }
+
+it('starts on the questions due now, with counts for both filters', async () => {
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(partlyDue());
+  show();
+  await screen.findByText('What is the vertex form?');
+  expect(filterButton(/^Due now \(1\)$/).getAttribute('aria-pressed')).toBe('true');
+  expect(filterButton(/^All \(3\)$/).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByText('What does k shift?')).toBeNull();
+  expect(screen.queryByText('When should you review?')).toBeNull();
+  // only the topic with something due is listed, with its due count
+  expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Algebra 2 · Math1']);
+});
+
+it('shows every question under All and says when the not-due ones come back', async () => {
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(partlyDue());
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(filterButton(/^All \(3\)$/));
+  expect(filterButton(/^All \(3\)$/).getAttribute('aria-pressed')).toBe('true');
+  expect(within(question('What does k shift?')).getByText(/Comes back/).textContent).toBe('Comes back tomorrow');
+  expect(within(question('When should you review?')).getByText(/Comes back/).textContent).toBe('Comes back in a few minutes');
+  expect(within(question('What is the vertex form?')).getByText('Due now')).toBeTruthy();
+});
+
+it('starts on All when nothing is due yet', async () => {
+  const later = partlyDue();
+  later.due = 0;
+  later.topics[0].questions[0].due = false;
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(later);
+  show();
+  await screen.findByText('What is the vertex form?');
+  expect(filterButton(/^All \(3\)$/).getAttribute('aria-pressed')).toBe('true');
+  // picking "Due now" says so, and offers the way back
+  fireEvent.click(filterButton(/^Due now \(0\)$/));
+  expect(screen.getByText(/Nothing is due right now/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 3' }));
+  expect(screen.getByText('What does k shift?')).toBeTruthy();
+});
+
+it('still lets you retry a question that is not due yet from All', async () => {
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(partlyDue());
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ ...right, answerIndex: 1 });
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(filterButton(/^All \(3\)$/));
+  fireEvent.click(within(question('What does k shift?')).getByRole('button', { name: /Up/ }));
+  expect(retryMissedQuestion).toHaveBeenCalledWith('video000001', 2, 1);
+  expect(await screen.findByText('Cleared.')).toBeTruthy();
+  expect(filterButton(/^All \(2\)$/)).toBeTruthy();
+});
+
+it('takes an answered question out of the due count but keeps it on screen', async () => {
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(partlyDue());
+  vi.mocked(retryMissedQuestion).mockResolvedValue(wrong);
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /^x\^2/ }));
+  expect(await screen.findByText('Not quite.')).toBeTruthy();
+  expect(filterButton(/^Due now \(0\)$/).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('What is the vertex form?')).toBeTruthy();
 });

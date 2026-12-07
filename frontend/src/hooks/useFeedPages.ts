@@ -48,6 +48,9 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
   // moves down), so the pages after it start again from page 0 with the same seed. Videos already
   // shown are skipped, and nothing that moved up past the loaded pages is missed.
   const votesVersion = useRef(0);
+  // The asOf the backend gave the first page (signed in only). Sent with every later page, so
+  // quizzes answered while scrolling don't move the mastery boosts in the pages still to come.
+  const asOf = useRef<number | null>(null);
   const findingChecks = useRef(0);
   const findingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -77,7 +80,9 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
     const version = votesVersion.current;
     try {
       // Read fresh each time, so a vote made a moment ago already counts for the next page.
-      const result = await (user ? fetchFeed(topicIds, seed, page) : fetchFeed(topicIds, seed, page, loadGuestVotes()));
+      const result = await (user
+        ? fetchFeed(topicIds, seed, page, undefined, asOf.current)
+        : fetchFeed(topicIds, seed, page, loadGuestVotes()));
       if (!mounted.current) return;
       if (page === 0 && result.videos.length === 0 && result.fetching && findingChecks.current < MAX_FINDING_CHECKS) {
         // Nothing yet, but YouTube is being searched right now. Ask again in a few seconds.
@@ -87,6 +92,8 @@ export function useFeedPages({ topicIds, seed, user, sentinelRef, listRef, visib
         return;
       }
       setFinding(false);
+      // The backend swaps in a fresh one once a day has passed, so always keep the latest.
+      asOf.current = result.asOf ?? null;
       // A vote while this page was loading: keep its videos, but start the order again after it.
       const next = version === votesVersion.current ? result.nextPage : 0;
       nextPageRef.current = next;

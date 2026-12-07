@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchGoal } from '../api/goal';
 import FeedSidebar from './FeedSidebar';
+
+// The daily goal ring loads its own numbers; DailyGoalProgress.test.tsx covers it.
+vi.mock('../api/goal', () => ({ fetchGoal: vi.fn(() => new Promise(() => {})) }));
 
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
@@ -96,6 +100,26 @@ describe('FeedSidebar', () => {
     expect(values).toEqual(['3', '4', '7']);
   });
 
+  it('puts the daily goal in the progress box, with a link to change it', async () => {
+    vi.mocked(fetchGoal).mockResolvedValue({
+      today: '2026-12-07', dailyGoal: 5, choices: [], doneToday: 4, met: false, streak: 2,
+      freezesHeld: 0, maxFreezes: 2, freezeEveryDays: 7, freezesUsed: [],
+    });
+    const onShowAccount = vi.fn();
+    render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowAccount={onShowAccount}
+      activity={{ watchedToday: '3', saved: 4, liked: 7 }} />);
+    const progress = screen.getByRole('region', { name: 'Your progress' });
+    expect(await within(progress).findByText('4 of 5 today')).toBeTruthy();
+    fireEvent.click(within(progress).getByRole('button', { name: 'Change goal' }));
+    expect(onShowAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells guests they can set a daily goal once logged in', () => {
+    render(<FeedSidebar user={null} topicNames={[]} {...handlers} />);
+    expect(screen.getByText(/set a daily goal/)).toBeTruthy();
+    expect(fetchGoal).not.toHaveBeenCalled();
+  });
+
   it('leaves the progress box out for guests', () => {
     render(<FeedSidebar user={null} topicNames={[]} {...handlers} activity={{ watchedToday: '0', saved: 0, liked: 0 }} />);
     expect(screen.queryByRole('region', { name: 'Your progress' })).toBeNull();
@@ -108,6 +132,15 @@ describe('FeedSidebar', () => {
     expect(onShowFlashcards).toHaveBeenCalledTimes(1);
     rerender(<FeedSidebar user={null} topicNames={[]} {...handlers} onShowFlashcards={onShowFlashcards} />);
     expect(screen.queryByRole('button', { name: 'Flashcards' })).toBeNull();
+  });
+
+  it('links to Mastery for signed-in users only', () => {
+    const onShowMastery = vi.fn();
+    const { rerender } = render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowMastery={onShowMastery} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mastery' }));
+    expect(onShowMastery).toHaveBeenCalledTimes(1);
+    rerender(<FeedSidebar user={null} topicNames={[]} {...handlers} onShowMastery={onShowMastery} />);
+    expect(screen.queryByRole('button', { name: 'Mastery' })).toBeNull();
   });
 
   it('links straight to the Study notebook', () => {

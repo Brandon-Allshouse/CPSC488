@@ -5,7 +5,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.reading.ReadingRepository;
 import edu.cpsc488.brainfeed.reading.Source;
+import edu.cpsc488.brainfeed.reading.WikiImage;
 import edu.cpsc488.brainfeed.study.StudyMaterial;
 import edu.cpsc488.brainfeed.topics.TopicReviewer;
 
@@ -455,11 +457,12 @@ public class AdminRepository {
      * when nothing fits; fetchedAt is null when that source hasn't looked the topic up yet.
      * hidden is true when readers can't see it, because this reading was hidden or because the
      * whole topic's Quick reads were (topicHidden). readingId is the row's id, null with no row.
-     * The text is from the source: plain text only.
+     * image is the reading's Commons picture with its credit (null when it has none), so admins
+     * see what "Hide picture" would hide. The text is from the source: plain text only.
      */
     public record AdminReading(int topicId, String topic, String subject, String source, String sourceName,
                                Long readingId, String title, String extract, String url, OffsetDateTime fetchedAt,
-                               boolean hidden, boolean topicHidden, boolean refreshRequested) {
+                               boolean hidden, boolean topicHidden, boolean refreshRequested, WikiImage image) {
     }
 
     /**
@@ -513,7 +516,8 @@ public class AdminRepository {
         String sql = """
                 SELECT t.id, t.name, p.name AS subject, s.source, r.id AS reading_id, r.page_id, r.item_key,
                        r.title, r.extract, r.fetched_at, t.reading_hidden, coalesce(r.hidden, false) AS row_hidden,
-                       coalesce(r.refresh_requested, false) AS refresh_requested
+                       coalesce(r.refresh_requested, false) AS refresh_requested, r.image_url, r.image_width,
+                       r.image_height, r.image_license, r.image_artist, r.image_file, %s
                 FROM topics t
                 CROSS JOIN %s AS s (source, place)
                 LEFT JOIN topics p ON p.id = t.parent_id
@@ -522,7 +526,7 @@ public class AdminRepository {
                   AND (CAST(? AS text) IS NULL OR s.source = ?)
                 ORDER BY t.reading_hidden OR coalesce(r.hidden, false) DESC, lower(t.name), t.id, s.place
                 LIMIT ?
-                """.formatted(SOURCE_ROWS, status.sql);
+                """.formatted(ReadingRepository.IMAGE_BLOCKED, SOURCE_ROWS, status.sql);
         String sourceId = source == null ? null : source.id();
         return query(sql, ps -> {
             ps.setString(1, pattern);
@@ -541,7 +545,7 @@ public class AdminRepository {
             return new AdminReading(rs.getInt("id"), rs.getString("name"), rs.getString("subject"), rowSource.id(),
                     rowSource.displayName(), id, rs.getString("title"), rs.getString("extract"), url,
                     rs.getObject("fetched_at", OffsetDateTime.class), topicHidden || rs.getBoolean("row_hidden"),
-                    topicHidden, rs.getBoolean("refresh_requested"));
+                    topicHidden, rs.getBoolean("refresh_requested"), ReadingRepository.image(rs));
         });
     }
 
@@ -628,6 +632,94 @@ public class AdminRepository {
         });
     }
 
+    /**
+     * A Commons file an admin hid from Quick reads. hiddenFrom is the reading it was hidden on
+     * ("Photosynthesis - Wikipedia"), blockedBy the admin's username (null once that account is
+     * deleted). The file name came from Commons: plain text only.
+     */
+    public record BlockedPicture(long id, String file, String filePage, String hiddenFrom, String reason,
+                                 String blockedBy, OffsetDateTime blockedAt) {
+    }
+
+    /**
+     * Hides the Commons picture on a topic's reading from {@code source}: blocks its file name
+     * (blocked_commons_files) and takes the picture off every reading that has that file, so it's
+     * gone everywhere at once and a refresh can't bring it back (ReadingRepository.save). The
+     * reading itself stays. Hiding a file that's already blocked just updates the reason. Returns
+     * false when that reading has no picture.
+     */
+    public boolean hidePicture(long adminId, String adminIp, int topicId, Source source, String reason) {
+        return inTransaction(conn -> {
+            // FOR UPDATE: a refresh saving this row at the same moment waits for the block, and
+            // then leaves the picture off
+            List<String> files = query(conn, """
+                    SELECT image_file FROM topic_readings
+                    WHERE topic_id = ? AND source = ? AND image_file IS NOT NULL
+                    FOR UPDATE
+                    """, ps -> {
+                ps.setInt(1, topicId);
+                ps.setString(2, source.id());
+            }, rs -> rs.getString(1));
+            if (files.isEmpty()) {
+                return false;
+            }
+            String file = files.getFirst();
+            update(conn, """
+                    INSERT INTO blocked_commons_files (file_name, hidden_from, reason, blocked_by)
+                    SELECT ?, left(name || ' - ' || ?, 120), ?, ? FROM topics WHERE id = ?
+                    ON CONFLICT (file_name) DO UPDATE SET reason = EXCLUDED.reason
+                    """, ps -> {
+                ps.setString(1, file);
+                ps.setString(2, source.displayName());
+                ps.setString(3, reason);
+                ps.setLong(4, adminId);
+                ps.setInt(5, topicId);
+            });
+            update(conn, """
+                    UPDATE topic_readings SET image_url = NULL, image_width = NULL, image_height = NULL,
+                        image_license = NULL, image_artist = NULL, image_file = NULL
+                    WHERE image_file = ?
+                    """, ps -> ps.setString(1, file));
+            logAction(conn, adminId, adminIp, "hide_picture", pictureTarget(file), reason);
+            return true;
+        });
+    }
+
+    /**
+     * Lets a hidden Commons file be shown again. Nothing is put back right away: a reading gets the
+     * picture again the next time it's looked up (Refresh does that within about 10 minutes).
+     * Returns false if there's no such block.
+     */
+    public boolean allowPicture(long adminId, String adminIp, long blockId) {
+        return inTransaction(conn -> {
+            List<String> files = query(conn, "DELETE FROM blocked_commons_files WHERE id = ? RETURNING file_name",
+                    ps -> ps.setLong(1, blockId), rs -> rs.getString(1));
+            if (files.isEmpty()) {
+                return false;
+            }
+            logAction(conn, adminId, adminIp, "allow_picture", pictureTarget(files.getFirst()), null);
+            return true;
+        });
+    }
+
+    // admin_actions.target holds at most 100 characters, and Commons names can be longer
+    static String pictureTarget(String file) {
+        String target = "File:" + file;
+        return target.length() <= 100 ? target : target.substring(0, 99) + "…";
+    }
+
+    /** The hidden Commons files, newest first. */
+    public List<BlockedPicture> blockedPictures(int limit) {
+        return query("""
+                SELECT b.id, b.file_name, b.hidden_from, b.reason, u.username, b.blocked_at
+                FROM blocked_commons_files b LEFT JOIN users u ON u.id = b.blocked_by
+                ORDER BY b.blocked_at DESC, b.id DESC
+                LIMIT ?
+                """, ps -> ps.setInt(1, limit), rs -> new BlockedPicture(rs.getLong("id"), rs.getString("file_name"),
+                WikiImage.filePage(rs.getString("file_name")), rs.getString("hidden_from"), rs.getString("reason"),
+                rs.getString("username"), rs.getObject("blocked_at", OffsetDateTime.class)));
+    }
+
     /** Shown as the admin for removals made by the background AI review (topics/TopicReviewer). */
     public static final String AI_REVIEW = "AI review";
 
@@ -643,7 +735,7 @@ public class AdminRepository {
      */
     public static final List<String> ACTIONS = List.of("ban_user", "unban_user", "ban_video", "unban_video",
             "remove_topic", "approve_topic", "rewrite_quiz", "dismiss_quiz_reports", "refresh_reading",
-            "hide_reading", "unhide_reading", "rewrite_flashcards");
+            "hide_reading", "unhide_reading", "rewrite_flashcards", "hide_picture", "allow_picture");
 
     /**
      * The newest admin actions, newest first, for the CSV export (which is never filtered).
@@ -782,6 +874,21 @@ public class AdminRepository {
             return rows;
         } catch (SQLException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** Runs a query (or a statement with RETURNING) on the caller's connection and maps every row. */
+    private static <T> List<T> query(Connection conn, String sql, Binder binder, RowMapper<T> mapper)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            binder.bind(ps);
+            List<T> rows = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    rows.add(mapper.map(rs));
+                }
+            }
+            return rows;
         }
     }
 

@@ -36,19 +36,24 @@ final class MediaWikiApi {
 
     /**
      * The parameters every query starts with: the opening section as plain text, whether a page
-     * is a disambiguation page (never worth showing), and maxlag, which Wikimedia asks automated
-     * clients to send so they back off when its database servers are lagging.
+     * is a disambiguation page (never worth showing), the name of its lead picture if that's a
+     * free file (pilicense=free; CommonsImages checks the license again), and maxlag, which
+     * Wikimedia asks automated clients to send so they back off when its database servers are
+     * lagging.
      */
     static Map<String, String> baseParams(int pages) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("action", "query");
         params.put("format", "json");
         params.put("formatversion", "2");
-        params.put("prop", "extracts|pageprops");
+        params.put("prop", "extracts|pageprops|pageimages");
         params.put("exintro", "1");
         params.put("explaintext", "1");
         params.put("exlimit", String.valueOf(pages));
         params.put("ppprop", "disambiguation");
+        params.put("piprop", "name");
+        params.put("pilicense", "free");
+        params.put("pilimit", String.valueOf(pages));
         params.put("maxlag", MAX_LAG_SECONDS);
         return params;
     }

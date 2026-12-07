@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp, CircleAlert, Inbox, Loader2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleAlert, Inbox, Keyboard, Loader2 } from 'lucide-react';
 import type { User } from '../api/auth';
 import type { SavedVideo, Topic } from '../api/feed';
 import { addToPlaylist, createPlaylist, deletePlaylist, removeFromPlaylist } from '../api/playlists';
@@ -9,17 +9,24 @@ import UpNext from '../components/UpNext';
 import VideoCard, { videoCardId } from '../components/VideoCard';
 import ReadingCard from '../components/ReadingCard';
 import FlashcardFeedCard, { flashcardCardId } from '../components/FlashcardFeedCard';
+import ReviewFeedCard, { reviewCardId } from '../components/ReviewFeedCard';
+import CheckpointFeedCard, { checkpointCardId } from '../components/CheckpointFeedCard';
+import ShortcutsDialog from '../components/ShortcutsDialog';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
 import { useStableCallback } from '@/lib/useStableCallback';
 import PageLoading from '../components/PageLoading';
-import { CARDS_PER_GROUP, groupFlashcards, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
+import { CARDS_PER_GROUP, groupFlashcards, insertCheckpoints, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
+import { runOnCard, shortcutFor } from '@/lib/feedShortcuts';
 import { scrollBehavior } from '@/lib/motion';
+import { insertReviewCards } from '@/lib/reviewCards';
 import { useFeedPages } from '@/hooks/useFeedPages';
 import { usePlaylists } from '@/hooks/usePlaylists';
 import { useFeedFlashcards } from '@/hooks/useFeedFlashcards';
+import { useFeedReview } from '@/hooks/useFeedReview';
 import { useReadings } from '@/hooks/useReadings';
+import { useReadyCheckpoints } from '@/hooks/useReadyCheckpoints';
 import { useSavedVideos } from '@/hooks/useSavedVideos';
 import { useTopics } from '@/hooks/useTopics';
 import { useVideoFeedback } from '@/hooks/useVideoFeedback';
@@ -40,6 +47,8 @@ const SEED_RANGE = 1_000_000_000;
 // A Quick read too long for the screen is scrolled by this share of its height per key press, so
 // a line or two from before stays in view.
 const READING_SCROLL_STEP = 0.8;
+// How long a keyboard shortcut's note ("Liked.", "Log in to save videos.") stays on screen.
+const SHORTCUT_NOTE_MS = 4000;
 
 interface Props {
   topicIds: number[];
@@ -87,8 +96,13 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const [focusNotebook, setFocusNotebook] = useState(false);
   // Set when Your videos was opened from a "Flashcards" link, so it opens on that tab.
   const [focusFlashcards, setFocusFlashcards] = useState(false);
+  // Set when Your videos was opened from a "Mastery" link, so it opens on that tab.
+  const [focusMastery, setFocusMastery] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  // The "?" list of keyboard shortcuts, and the short note a shortcut leaves (read out politely).
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutNote, setShortcutNote] = useState<string | null>(null);
 
   const topics = useTopics();
   const readings = useReadings(topicIds, seed);
@@ -110,7 +124,16 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const flashcards = useFeedFlashcards(topicIds, seed,
     Math.ceil(videos.length / VIDEOS_PER_READING) * CARDS_PER_GROUP, user?.id ?? null);
   const flashcardGroups = useMemo(() => groupFlashcards(flashcards.cards), [flashcards.cards]);
-  const items = useMemo(() => interleaveFeed(videos, readings, flashcardGroups), [videos, readings, flashcardGroups]);
+  // Missed quiz questions due for review, one Review card per 10 videos (signed in only).
+  const reviewSlots = useFeedReview(user?.id ?? null, videos.length);
+  // Signed-in users with a topic checkpoint unlocked get a "Checkpoint ready" card now and then.
+  const readyCheckpoints = useReadyCheckpoints(user?.id ?? null);
+  // Both helpers count videos, not items, so their order doesn't move either kind of card.
+  const items = useMemo(
+    () => insertCheckpoints(
+      insertReviewCards(interleaveFeed(videos, readings, flashcardGroups), reviewSlots), readyCheckpoints),
+    [videos, readings, flashcardGroups, reviewSlots, readyCheckpoints],
+  );
   // Readings and flashcards load on their own, so they can arrive after someone has scrolled past them, and a
   // video saved from "Your videos" can be added at the top. Either moves the cards below it down
   // one; keep the card that was on screen in view instead of letting the feed jump.
@@ -152,15 +175,21 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     if (list && card >= 0) list.scrollTo({ top: card * list.clientHeight, behavior: scrollBehavior() });
   }
 
+  // The card filling the feed right now. Each card is as tall as the list, so the scroll position
+  // says which one it is.
+  function cardInView(): Element | undefined {
+    const list = listRef.current;
+    if (!list || list.clientHeight <= 0) return undefined;
+    return list.querySelectorAll(':scope > .video-card')[Math.round(list.scrollTop / list.clientHeight)];
+  }
+
   // Each card is as tall as the list, so scrolling by the list's height moves exactly one card.
   // A Quick read whose text doesn't fit on a short screen, or a video's summary and quiz that
   // don't fit under it, is scrolled through first, or keyboard users could never reach the end.
   function scrollFeed(direction: -1 | 1) {
     const list = listRef.current;
     if (!list) return;
-    const card = list.clientHeight > 0
-      ? list.querySelectorAll(':scope > .video-card')[Math.round(list.scrollTop / list.clientHeight)]
-      : undefined;
+    const card = cardInView();
     const text = card?.querySelector<HTMLElement>('.reading-scroll, .video-panel-scroll');
     if (text) {
       const room = direction > 0 ? text.scrollHeight - text.clientHeight - text.scrollTop : text.scrollTop;
@@ -172,26 +201,33 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     list.scrollBy({ top: direction * list.clientHeight, behavior: scrollBehavior() });
   }
 
-  // Keyboard shortcuts while the feed is showing: ↓ or J for the next video, ↑ or K for the
-  // previous one. Ignored while typing in a field or when a modifier key is held.
+  // Keyboard shortcuts while the feed is showing (lib/feedShortcuts.ts, and "?" lists them): ↓ or
+  // J next card, ↑ or K previous, and L, D, S and Q on the video in view. Ignored while typing,
+  // with a modifier key held, or while a dialog or menu is open (the "?" list included).
+  const handleShortcut = useStableCallback((event: KeyboardEvent) => {
+    const shortcut = shortcutFor(event);
+    if (!shortcut) return;
+    event.preventDefault();
+    if (shortcut === 'next' || shortcut === 'previous') {
+      scrollFeed(shortcut === 'next' ? 1 : -1);
+    } else if (shortcut === 'help') {
+      setShortcutsOpen(true);
+    } else {
+      setShortcutNote(runOnCard(shortcut, cardInView(), user !== null));
+    }
+  });
   useEffect(() => {
     if (view !== 'feed') return;
-    function handleKeyDown(event: KeyboardEvent) {
-      const typing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]');
-      if (event.altKey || event.ctrlKey || event.metaKey || typing) {
-        return;
-      }
-      if (event.key === 'ArrowDown' || event.key === 'j') {
-        event.preventDefault();
-        scrollFeed(1);
-      } else if (event.key === 'ArrowUp' || event.key === 'k') {
-        event.preventDefault();
-        scrollFeed(-1);
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
   }, [view]);
+
+  // A shortcut's note goes away after a few seconds.
+  useEffect(() => {
+    if (!shortcutNote) return;
+    const timer = setTimeout(() => setShortcutNote(null), SHORTCUT_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [shortcutNote]);
 
   // Shows a video picked on "Your videos" in the feed. If it isn't in the pages loaded so far, it's
   // added at the top.
@@ -217,6 +253,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     const timer = setTimeout(() => setOpenedVideoId(null), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
   }, [openedVideoId]);
+
+  // Stable, since it's passed to every Review card.
+  const openReviewVideo = useStableCallback(openSavedVideo);
 
   // Stable, since it's passed to every VideoCard (for the quiz's "See the leaderboard").
   const showLeaderboard = useStableCallback(() => setView('leaderboard'));
@@ -254,9 +293,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     user,
     onBack: () => setView('feed'),
     onEditInterests,
-    onShowLikedVideos: () => { setFocusNotebook(false); setFocusFlashcards(false); setView('liked'); },
-    onShowNotebook: () => { setFocusNotebook(true); setFocusFlashcards(false); setView('liked'); },
-    onShowFlashcards: user ? () => { setFocusNotebook(false); setFocusFlashcards(true); setView('liked'); } : undefined,
+    onShowLikedVideos: () => { setFocusNotebook(false); setFocusFlashcards(false); setFocusMastery(false); setView('liked'); },
+    onShowNotebook: () => { setFocusNotebook(true); setFocusFlashcards(false); setFocusMastery(false); setView('liked'); },
+    onShowFlashcards: user ? () => { setFocusNotebook(false); setFocusFlashcards(true); setFocusMastery(false); setView('liked'); } : undefined,
+    onShowMastery: user ? () => { setFocusNotebook(false); setFocusFlashcards(false); setFocusMastery(true); setView('liked'); } : undefined,
     onShowLeaderboard: showLeaderboard,
     onShowHistory: () => setView('history'),
     onShowAdmin: () => setView('admin'),
@@ -271,6 +311,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           {...navigation}
           focusNotebook={focusNotebook}
           focusFlashcards={focusFlashcards}
+          focusMastery={focusMastery}
           onOpenVideo={openSavedVideo}
           onRemoveNotebookVideo={removeNotebookVideo}
           playlists={playlists}
@@ -299,6 +340,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         onShowLikedVideos={navigation.onShowLikedVideos}
         onShowNotebook={navigation.onShowNotebook}
         onShowFlashcards={navigation.onShowFlashcards}
+        onShowMastery={navigation.onShowMastery}
         onShowLeaderboard={navigation.onShowLeaderboard}
         onShowHistory={navigation.onShowHistory}
         onShowAdmin={navigation.onShowAdmin}
@@ -315,6 +357,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onShowLikedVideos={navigation.onShowLikedVideos}
           onShowNotebook={navigation.onShowNotebook}
           onShowFlashcards={navigation.onShowFlashcards}
+          onShowMastery={navigation.onShowMastery}
           onShowHistory={navigation.onShowHistory}
           onShowLeaderboard={navigation.onShowLeaderboard}
           onShowAdmin={navigation.onShowAdmin}
@@ -335,7 +378,26 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
             <Button variant="outline" size="icon" className="rounded-full bg-card/80 shadow-md backdrop-blur" aria-label="Scroll down" title="Next video (↓ or J)" onClick={() => scrollFeed(1)}>
               <ChevronDown aria-hidden="true" />
             </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="feed-shortcuts-hint mt-2 rounded-full text-muted-foreground"
+              aria-label="Keyboard shortcuts (?)"
+              title="Keyboard shortcuts (?)"
+              onClick={() => setShortcutsOpen(true)}
+            >
+              <Keyboard aria-hidden="true" />
+            </Button>
           </nav>
+          <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+          {/* Always in the page, so screen readers hear each new note. */}
+          <p aria-live="polite" aria-atomic="true" className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2">
+            {shortcutNote && (
+              <span className="feed-shortcut-note block rounded-full border bg-popover px-4 py-2 text-sm text-popover-foreground shadow-lg">
+                {shortcutNote}
+              </span>
+            )}
+          </p>
 
           <div ref={listRef} id="feed-list" className="feed-list h-full overflow-y-auto" onScroll={handleFeedScroll}>
             {feedbackError && (
@@ -352,6 +414,12 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
               }
               if (item.kind === 'flashcards') {
                 return <FlashcardFeedCard key={flashcardCardId(item.cards)} cards={item.cards} signedIn={flashcards.signedIn} />;
+              }
+              if (item.kind === 'review') {
+                return <ReviewFeedCard key={reviewCardId(item.question)} question={item.question} onOpenVideo={openReviewVideo} />;
+              }
+              if (item.kind === 'checkpoint') {
+                return <CheckpointFeedCard key={checkpointCardId(item.topic)} topic={item.topic} />;
               }
               const video = item.video;
               return (

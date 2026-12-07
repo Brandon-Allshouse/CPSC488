@@ -17,6 +17,7 @@ const VERBS = {
   rewrite: ['rewriting the quiz for', 'Confirm rewrite'],
   dismiss: ['dismissing the reports on', 'Confirm dismiss'],
   hide: ['hiding the Quick read for', 'Confirm hide'],
+  hidePicture: ['hiding the picture on', 'Confirm hide'],
   rewriteCards: ['rewriting the flashcards for', 'Confirm rewrite'],
 } as const;
 

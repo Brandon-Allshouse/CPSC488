@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { CircleAlert, CircleCheck, Flag, Loader2, ShieldAlert, ShieldOff, Sparkles } from 'lucide-react';
 import {
+  allowPicture,
   approveAiTopic,
   banUser,
   banVideo,
@@ -10,8 +11,10 @@ import {
   fetchAdminStats,
   fetchAiTopics,
   fetchBannedVideos,
+  fetchBlockedPictures,
   fetchReportedQuizzes,
   fetchSecurityLog,
+  hidePicture,
   hideReading,
   isTwoStepRequired,
   refreshReading,
@@ -32,6 +35,7 @@ import {
   type AdminVideo,
   type AiTopic,
   type BannedVideo,
+  type BlockedPicture,
   type ReadingSourceFilter,
   type ReadingStatusFilter,
   type ReportedQuiz,
@@ -110,6 +114,7 @@ export default function AdminPage(navigation: PageNavigation) {
   const [readingStatus, setReadingStatus] = useState<ReadingStatusFilter>('all');
   const [readingSource, setReadingSource] = useState<ReadingSourceFilter>('all');
   const [readings, setReadings] = useState<AdminReading[]>([]);
+  const [blockedPictures, setBlockedPictures] = useState<BlockedPicture[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   // Which row's "Ban" button was pressed, e.g. "user:5" or "video:dQw4w9WgXcQ".
   const [pendingBan, setPendingBan] = useState<string | null>(null);
@@ -160,16 +165,18 @@ export default function AdminPage(navigation: PageNavigation) {
 
   // The parts of the page every ban or unban changes.
   async function refreshSummary() {
-    const [newStats, newBanned, newTopics, newEvents, newReports] = await Promise.all([
+    const [newStats, newBanned, newTopics, newEvents, newReports, newPictures] = await Promise.all([
       fetchAdminStats(),
       fetchBannedVideos(),
       fetchAiTopics(),
       fetchSecurityLog(),
       fetchReportedQuizzes(),
+      fetchBlockedPictures(),
       reloadActions(),
     ]);
     setStats(newStats);
     setBannedVideos(newBanned);
+    setBlockedPictures(newPictures);
     setAiTopics(newTopics);
     setSecurityEvents(newEvents);
     setReportedQuizzes(newReports);
@@ -557,6 +564,21 @@ export default function AdminPage(navigation: PageNavigation) {
                 reading.topicHidden
                   ? `The Quick reads for ${reading.topic} are shown again.`
                   : `The ${reading.sourceName} Quick read for ${reading.topic} is shown again.`,
+                () => reloadReadings(),
+              )
+            }
+            blockedPictures={blockedPictures}
+            onHidePicture={(reading, reason) =>
+              runAction(
+                () => hidePicture(reading.topicId, reading.source, reason),
+                `Hid the picture on the ${reading.sourceName} Quick read for ${reading.topic}. Refreshes won't bring it back.`,
+                () => reloadReadings(),
+              )
+            }
+            onAllowPicture={(picture) =>
+              runAction(
+                () => allowPicture(picture.id),
+                `${picture.file} is allowed again. Quick reads get it back the next time they're looked up.`,
                 () => reloadReadings(),
               )
             }

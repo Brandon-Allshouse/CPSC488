@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Link2, Play, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Check, ExternalLink, Link2, Play, Target, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { FeedVideo, VideoFeedback } from '../api/feed';
 import type { Playlist } from '../api/playlists';
 import { timeAgo, videoLength } from '@/lib/format';
@@ -64,6 +64,8 @@ function FeedbackButton({ kind, label, tooltipId, pressed, disabled, onClick }: 
       aria-label={label}
       aria-describedby={tooltipId}
       aria-pressed={pressed}
+      // The feed's L and D shortcuts press this button (lib/feedShortcuts.ts).
+      data-shortcut={kind === 'liked' ? 'like' : 'dislike'}
       disabled={disabled}
       onClick={onClick}
     >
@@ -286,6 +288,14 @@ function VideoCard({
             <span className="truncate">{video.channelTitle}</span>
           </span>
           {topicName && <span className="rounded-full border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{topicName}</span>}
+          {/* Why the feed brought this video forward, from the viewer's topic mastery. It can hold a
+              typed topic name, so plain JSX text only. */}
+          {video.boost && (
+            <span className="video-boost inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary-soft px-2.5 py-0.5 text-xs font-medium text-primary">
+              <Target aria-hidden="true" className="size-3" />
+              {video.boost}
+            </span>
+          )}
           {published && <span className="text-xs">{published}</span>}
           {length && <span className="text-xs tabular-nums"><span className="sr-only">Length </span>{length}</span>}
           <span className="video-links ml-auto flex items-center gap-1">

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import ReadingCard from './ReadingCard';
-import type { Reading } from '../api/readings';
+import type { Reading, ReadingImage } from '../api/readings';
 
 afterEach(cleanup);
 
@@ -17,6 +17,16 @@ const reading: Reading = {
   url: 'https://en.wikipedia.org/?curid=5176',
   license: 'CC BY-SA 4.0',
   licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+};
+
+const picture: ReadingImage = {
+  url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/55/Photosynthesis_en.svg/960px-Photosynthesis_en.svg.png',
+  width: 640,
+  height: 640,
+  license: 'CC BY-SA 4.0',
+  artist: 'At09kg',
+  file: 'Photosynthesis en.svg',
+  filePage: 'https://commons.wikimedia.org/wiki/File:Photosynthesis_en.svg',
 };
 
 describe('ReadingCard', () => {
@@ -74,6 +84,63 @@ describe('ReadingCard', () => {
     expect(screen.getByText(/Thank you to arXiv for use of its open access interoperability/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'CC0 1.0' }).getAttribute('href')).toBe('https://creativecommons.org/publicdomain/zero/1.0/');
     expect(screen.getByRole('link', { name: /on arXiv/ }).textContent).toBe('Read the paper');
+  });
+
+  it('shows the page picture with the reading title as its alt text and its credit', () => {
+    render(<ReadingCard reading={{ ...reading, image: picture }} />);
+    const img = screen.getByRole('img', { name: 'Calculus' });
+    expect(img.getAttribute('src')).toBe(picture.url);
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(screen.getByText(/Picture: At09kg, CC BY-SA 4\.0/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Wikimedia Commons/ }).getAttribute('href')).toBe(picture.filePage);
+  });
+
+  it('hides a picture that fails to load and keeps the text', () => {
+    render(<ReadingCard reading={{ ...reading, image: picture }} />);
+    fireEvent.error(screen.getByRole('img'));
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(/Wikimedia Commons/)).toBeNull();
+    expect(screen.getByText('Calculus is the study of continuous change.')).toBeTruthy();
+  });
+
+  it('shows no picture when there is none', () => {
+    const { container } = render(<ReadingCard reading={{ ...reading, image: null }} />);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('figure')).toBeNull();
+  });
+
+  it('credits an OpenAlex work by its authors, year and own license', () => {
+    render(
+      <ReadingCard
+        reading={{
+          ...reading,
+          source: 'openalex',
+          sourceName: 'OpenAlex',
+          title: 'A wish list for photosynthesis research',
+          url: 'https://openalex.org/works/W3005917828',
+          license: 'CC BY',
+          licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+          authors: 'Xin-Guang Zhu, Donald R. Ort and others',
+          year: 2020,
+        }}
+      />,
+    );
+    expect(screen.getByText(/Abstract by Xin-Guang Zhu, Donald R\. Ort and others \(2020\), shortened/)).toBeTruthy();
+    expect(screen.getByText(/Found through OpenAlex/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'CC BY' }).getAttribute('href')).toBe('https://creativecommons.org/licenses/by/4.0/');
+    const work = screen.getByRole('link', { name: /on OpenAlex/ });
+    expect(work.getAttribute('href')).toBe('https://openalex.org/works/W3005917828');
+    expect(work.textContent).toBe('See the work');
+  });
+
+  it('leaves the year out of an OpenAlex credit when it is unknown', () => {
+    render(
+      <ReadingCard
+        reading={{ ...reading, source: 'openalex', sourceName: 'OpenAlex', authors: 'Ada Lovelace', year: null, url: 'https://openalex.org/works/W1' }}
+      />,
+    );
+    expect(screen.getByText(/Abstract by Ada Lovelace, shortened/)).toBeTruthy();
   });
 
   it('uses the reading id for the card id, so two sources of one topic never clash', () => {

@@ -28,6 +28,11 @@ import java.util.regex.Pattern;
  */
 public class WikipediaClient implements ReadingSource {
 
+    /**
+     * The version of how a page is picked (Source.pickerVersion). 2 added the lead picture, so
+     * raising it gave every stored article its picture within a few runs, at the usual pace.
+     */
+    static final int PICKER_VERSION = 2;
     static final String API_URL = MediaWikiApi.apiUrl(Source.WIKIPEDIA);
     static final int SEARCH_RESULTS = 5;
     // Time between two requests to any Wikimedia wiki. Wikimedia's limits (mediawiki.org
@@ -76,11 +81,21 @@ public class WikipediaClient implements ReadingSource {
         }
         boolean subTopic = subjectName != null && !subjectName.isBlank();
         if (subTopic) {
-            Optional<Found> found = bestSearchMatch(get(searchUri(topicName + " " + subjectName)), topicName);
-            return found.isPresent() ? found : exactTitle(get(titleUri(topicName)), topicName);
+            JsonNode search = get(searchUri(topicName + " " + subjectName));
+            Optional<Found> found = bestSearchMatch(search, topicName);
+            if (found.isPresent()) {
+                return withImage(search, found);
+            }
+            JsonNode exact = get(titleUri(topicName));
+            return withImage(exact, exactTitle(exact, topicName));
         }
-        Optional<Found> found = exactTitle(get(titleUri(topicName)), topicName);
-        return found.isPresent() ? found : bestSearchMatch(get(searchUri(topicName)), topicName);
+        JsonNode exact = get(titleUri(topicName));
+        Optional<Found> found = exactTitle(exact, topicName);
+        if (found.isPresent()) {
+            return withImage(exact, found);
+        }
+        JsonNode search = get(searchUri(topicName));
+        return withImage(search, bestSearchMatch(search, topicName));
     }
 
     /**
@@ -92,7 +107,13 @@ public class WikipediaClient implements ReadingSource {
         if (title == null || title.isBlank()) {
             return Optional.empty();
         }
-        return exactTitle(get(titleUri(title)), title);
+        JsonNode exact = get(titleUri(title));
+        return withImage(exact, exactTitle(exact, title));
+    }
+
+    /** The found article with its lead picture, if it has a free one (see CommonsImages). */
+    private Optional<Found> withImage(JsonNode reply, Optional<Found> found) throws IOException, InterruptedException {
+        return CommonsImages.addImage(transport, Source.WIKIPEDIA, reply, found);
     }
 
     /** Sends a request and checks the reply (see MediaWikiApi.get). */

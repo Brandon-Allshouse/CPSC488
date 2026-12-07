@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Layers, Loader2, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, Layers, Loader2, RotateCcw, XCircle } from 'lucide-react';
 import { ApiError, HttpStatus, isSessionExpired } from '../api/client';
 import type { SavedVideo } from '../api/feed';
 import { fetchMissedQuestions, retryMissedQuestion, type MissedQuestion, type MissedQuestions, type RetryResult } from '../api/missedQuestions';
@@ -8,6 +8,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { comesBack, comesBackLabel } from '@/lib/reviewCards';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -17,6 +18,10 @@ interface Props {
 
 // A retry the user just made and what the backend said, so the result shows under the question.
 type Attempt = { choice: number; result: RetryResult };
+
+// Which questions the list shows: the ones due for review now (the same ones the feed's Review
+// cards ask), or every one still on the list.
+type Filter = 'due' | 'all';
 
 // A question's key: its video plus its number in that video's quiz.
 function keyOf(question: MissedQuestion) {
@@ -34,6 +39,8 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
   const [answerError, setAnswerError] = useState<{ key: string; message: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  // null until the first list arrives, which picks "Due now" if anything is due.
+  const [filter, setFilter] = useState<Filter | null>(null);
   const pending = useRef(false);
   const mounted = useRef(false);
   const cards = useRef(new Map<string, HTMLElement>());
@@ -56,6 +63,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
         setData(loaded);
         // A fresh list means wrong retries can be tried again.
         setAttempts({});
+        setFilter((current) => current ?? (loaded.due > 0 ? 'due' : 'all'));
       })
       .catch((failure: unknown) => {
         if (cancelled) return;
@@ -82,7 +90,8 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
         .filter((topic) => topic.questions.length > 0);
       const removed = current.topics.reduce((sum, topic) => sum + topic.questions.length, 0)
         - topics.reduce((sum, topic) => sum + topic.questions.length, 0);
-      return { total: Math.max(0, current.total - removed), topics };
+      const due = topics.reduce((sum, topic) => sum + topic.questions.filter((question) => question.due).length, 0);
+      return { total: Math.max(0, current.total - removed), due, topics };
     });
     setAttempts((current) => {
       const rest = { ...current };
@@ -92,9 +101,9 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
   }
 
   // "Next" after a cleared question: removes it and moves focus to the question after it (or before
-  // it, if it was the last).
+  // it, if it was the last) in the list as it's shown.
   function next(key: string) {
-    const order = data?.topics.flatMap((topic) => topic.questions.map(keyOf)) ?? [];
+    const order = shownTopics.flatMap((topic) => topic.questions.map(keyOf));
     const at = order.indexOf(key);
     setFocusKey(order[at + 1] ?? order[at - 1] ?? 'top');
     remove(key);
@@ -147,6 +156,14 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
   // Counts a right retry as done straight away, even before "Next" takes it off the screen.
   const clearedOnScreen = Object.values(attempts).filter((attempt) => attempt.result.cleared).length;
   const remaining = data ? Math.max(0, data.total - clearedOnScreen) : 0;
+  // A question answered here, right or wrong, isn't due anymore: a wrong retry pushes it back.
+  // It stays on screen with its result until the list is loaded again.
+  const dueNow = (data?.topics ?? []).reduce(
+    (sum, topic) => sum + topic.questions.filter((question) => question.due && !attempts[keyOf(question)]).length, 0);
+  const shown: Filter = filter ?? 'all';
+  const shownTopics = (data?.topics ?? [])
+    .map((topic) => ({ ...topic, questions: shown === 'due' ? topic.questions.filter((question) => question.due) : topic.questions }))
+    .filter((topic) => topic.questions.length > 0);
 
   // One question card: its video link, the options (marked once answered) and the result.
   function renderQuestion(question: MissedQuestion) {
@@ -174,7 +191,18 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
             {question.videoTitle}
           </button>
           <p id={titleId} className="font-medium break-words">{question.question}</p>
-          <p className="text-xs text-muted-foreground">Missed on <time dateTime={question.missedAt}>{new Date(question.missedAt).toLocaleDateString()}</time></p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>Missed on <time dateTime={question.missedAt}>{new Date(question.missedAt).toLocaleDateString()}</time></span>
+            {/* In "All", say which ones are due; a not-due one says when it comes back. */}
+            {!result && (question.due
+              ? shown === 'all' && <Badge variant="secondary">Due now</Badge>
+              : comesBackLabel(question.dueAt) && (
+                <span className="inline-flex items-center gap-1">
+                  <Clock aria-hidden="true" className="size-3" />
+                  Comes back <time dateTime={question.dueAt}>{comesBackLabel(question.dueAt)}</time>
+                </span>
+              ))}
+          </p>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid gap-2 sm:grid-cols-2">
@@ -187,7 +215,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
                   key={index}
                   type="button"
                   className={cn(
-                    'missed-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
+                    'missed-option flex flex-wrap cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
                     isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
                     result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
                     result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
@@ -200,7 +228,7 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
                   {checking && isChoice && <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />}
                   {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
                   {result && isChoice && !isAnswer && <XCircle aria-label="Your retry" className="mt-0.5 size-4 shrink-0 text-destructive" />}
-                  <span className="min-w-0 flex-1 break-words">{option}</span>
+                  <span className="min-w-[7rem] flex-1 break-words">{option}</span>
                   {isFirst && <Badge variant="outline" className="shrink-0">Your first answer</Badge>}
                 </button>
               );
@@ -214,7 +242,9 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
                   {result.cleared ? 'Cleared. ' : result.correct ? 'Correct. ' : 'Not quite. '}
                 </strong>
                 {result.explanation}
-                {!result.correct && ' This one stays on your list, so you can try it again later.'}
+                {!result.correct && (comesBack(result.dueAt)
+                  ? ` This one stays on your list and comes back in your feed ${comesBack(result.dueAt)}.`
+                  : ' This one stays on your list, so you can try it again later.')}
               </p>
             )}
           </div>
@@ -246,15 +276,37 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Review totals">
             <StatTile icon={<RotateCcw />} label="To review" value={remaining} hint={remaining === 1 ? 'question' : 'questions'} />
+            <StatTile icon={<Clock />} label="Due now" value={dueNow} />
             <StatTile icon={<Layers />} label="Topics" value={data.topics.length} />
             {clearedOnScreen > 0 && <StatTile icon={<CheckCircle2 />} label="Cleared" value={clearedOnScreen} hint="press Next to move on" />}
           </div>
+          {data.topics.length > 0 && (
+            <div role="group" aria-label="Show questions" className="flex flex-wrap gap-1">
+              {([['due', `Due now (${dueNow})`], ['all', `All (${remaining})`]] as [Filter, string][]).map(([key, text]) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={shown === key ? 'secondary' : 'ghost'}
+                  aria-pressed={shown === key}
+                  className={cn('rounded-full', shown === key && 'bg-primary-soft text-primary ring-1 ring-primary hover:bg-primary-soft')}
+                  onClick={() => setFilter(key)}
+                >
+                  {text}
+                </Button>
+              ))}
+            </div>
+          )}
           {data.topics.length === 0 ? (
             <p className="rounded-xl border p-6 text-sm text-muted-foreground">
               Nothing to review. Questions you miss in the feed's quizzes show up here.
             </p>
+          ) : shownTopics.length === 0 ? (
+            <div className="space-y-3 rounded-xl border p-6 text-sm text-muted-foreground">
+              <p>Nothing is due right now. The rest come back on their own, in the feed and here.</p>
+              <Button variant="outline" size="sm" onClick={() => setFilter('all')}>Show all {remaining}</Button>
+            </div>
           ) : (
-            data.topics.map((topic) => {
+            shownTopics.map((topic) => {
               const headingId = `missed-topic-${topic.topicId}`;
               return (
                 <section key={topic.topicId} aria-labelledby={headingId} className="space-y-3">

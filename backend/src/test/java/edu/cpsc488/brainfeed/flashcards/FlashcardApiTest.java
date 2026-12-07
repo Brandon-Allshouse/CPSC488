@@ -118,6 +118,8 @@ class FlashcardApiTest {
         assertEquals("Outer space", card.get("title").asText());
         assertTrue(card.get("url").asText().startsWith("https://en.wikibooks.org/?curid="));
         assertFalse(card.get("saved").asBoolean());
+        // its reading has no picture: sent as null
+        assertTrue(card.get("image").isNull());
         // nothing about any user is in it
         assertFalse(card.has("userId") || body.has("user"));
     }

@@ -39,7 +39,9 @@ public class LeaderboardRepository {
      *
      * @param rank    null when the user has no points in the period (so isn't ranked)
      * @param correct correct first answers in the period
-     * @param streak  current streak in days, 0 if it ended before yesterday
+     * @param streak  current streak in days, 0 if it ended before yesterday. A streak whose missed
+     *                days are all covered by freezes it holds isn't 0: they'll be spent on its next
+     *                answer (StreakFreezes), so the board shows what the user will see.
      */
     public record Entry(Integer rank, String username, long points, long correct, int streak) {
     }
@@ -67,7 +69,7 @@ public class LeaderboardRepository {
             )
             SELECT id, username, points, correct, streak, rank, position FROM (
                 SELECT u.id, u.username, s.points, s.correct,
-                       CASE WHEN st.last_day >= ? THEN st.current_days ELSE 0 END AS streak,
+                       CASE WHEN st.last_day + st.freezes_held >= ? THEN st.current_days ELSE 0 END AS streak,
                        rank() OVER (ORDER BY s.points DESC) AS rank,
                        row_number() OVER (ORDER BY s.points DESC, lower(u.username)) AS position
                 FROM scores s
@@ -173,7 +175,7 @@ public class LeaderboardRepository {
                 SELECT u.username,
                        (SELECT count(*) FROM quiz_attempts a
                         WHERE a.user_id = u.id AND a.correct AND a.answered_at >= ?) AS correct,
-                       (SELECT CASE WHEN st.last_day >= ? THEN st.current_days ELSE 0 END
+                       (SELECT CASE WHEN st.last_day + st.freezes_held >= ? THEN st.current_days ELSE 0 END
                         FROM quiz_streaks st WHERE st.user_id = u.id) AS streak
                 FROM users u WHERE u.id = ? AND u.banned_at IS NULL
                 """;

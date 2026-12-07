@@ -22,11 +22,15 @@ import edu.cpsc488.brainfeed.flashcards.DeckRepository;
 import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
+import edu.cpsc488.brainfeed.goal.GoalController;
+import edu.cpsc488.brainfeed.goal.GoalRepository;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
 import edu.cpsc488.brainfeed.learning.LearningProgressController;
 import edu.cpsc488.brainfeed.learning.LearningProgressRepository;
 import edu.cpsc488.brainfeed.learning.LearningProgressService;
+import edu.cpsc488.brainfeed.mastery.MasteryController;
+import edu.cpsc488.brainfeed.mastery.MasteryRepository;
 import edu.cpsc488.brainfeed.progress.LeaderboardController;
 import edu.cpsc488.brainfeed.progress.LeaderboardRepository;
 import edu.cpsc488.brainfeed.review.MissedQuestionController;
@@ -83,6 +87,7 @@ class AccessControlTest {
             new String[]{"POST", "/api/me/learning-progress/video000001/review", null},
             new String[]{"GET", "/api/me/missed-questions", null},
             new String[]{"POST", "/api/me/missed-questions/video000001/answers", "{\"question\":0,\"choice\":1}"},
+            new String[]{"GET", "/api/me/review/due", null},
             new String[]{"PUT", "/api/me/quiz-reports/video000001", "{\"reason\":\"other\"}"},
             new String[]{"GET", "/api/me/leaderboard-visibility", null},
             new String[]{"PUT", "/api/me/leaderboard-visibility", "{\"showOnLeaderboard\":false}"},
@@ -99,6 +104,12 @@ class AccessControlTest {
             new String[]{"POST", "/api/me/flashcards", "{\"cardIds\":[1]}"},
             new String[]{"POST", "/api/me/flashcards/1/review", "{\"result\":\"got_it\"}"},
             new String[]{"DELETE", "/api/me/flashcards/1", null},
+            new String[]{"GET", "/api/me/mastery", null},
+            new String[]{"POST", "/api/me/mastery/topics/1/checkpoint", null},
+            new String[]{"POST", "/api/me/mastery/topics/1/placement", null},
+            new String[]{"POST", "/api/me/mastery/checkpoints/1/answers", "{\"question\":0,\"choice\":1}"},
+            new String[]{"GET", "/api/me/goal", null},
+            new String[]{"PUT", "/api/me/goal", "{\"dailyGoal\":10}"},
             new String[]{"GET", "/api/auth/me", null});
 
     static final List<String[]> ADMIN_ROUTES = List.of(
@@ -128,6 +139,9 @@ class AccessControlTest {
             new String[]{"POST", "/api/admin/readings/1/refresh", null},
             new String[]{"PUT", "/api/admin/readings/1/hidden", "{\"reason\":\"x\"}"},
             new String[]{"DELETE", "/api/admin/readings/1/hidden", null},
+            new String[]{"PUT", "/api/admin/readings/1/picture-hidden?source=wikipedia", "{\"reason\":\"x\"}"},
+            new String[]{"GET", "/api/admin/blocked-pictures", null},
+            new String[]{"DELETE", "/api/admin/blocked-pictures/1", null},
             new String[]{"GET", "/api/admin/flashcards", null},
             new String[]{"GET", "/api/admin/flashcards?q=space", null},
             new String[]{"POST", "/api/admin/flashcards/1/rewrite", "{\"reason\":\"x\"}"});
@@ -160,6 +174,8 @@ class AccessControlTest {
             AiTopicRepository aiTopics = new AiTopicRepository(data);
             new LeaderboardController(new LeaderboardRepository(data), auth).register(routes);
             new MissedQuestionController(new MissedQuestionRepository(data), auth).register(routes);
+            new MasteryController(new MasteryRepository(data), auth).register(routes);
+            new GoalController(new GoalRepository(data), auth).register(routes);
             FlashcardRepository flashcardSets = new FlashcardRepository(data);
             DeckRepository decks = new DeckRepository(data);
             new FlashcardController(flashcardSets, decks, auth).register(routes);

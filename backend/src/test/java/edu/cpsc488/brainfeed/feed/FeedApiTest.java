@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // The feed, interests and feedback endpoints over real HTTP, so bad input is checked to be a 400
 // (never a 500) all the way through, not just in the helper methods.
@@ -166,5 +167,36 @@ class FeedApiTest {
         assertEquals(400, refused.statusCode());
         assertFalse(refused.body().contains("SQL"));
         assertEquals(400, server.get(feed + "&liked=" + tooMany).statusCode());
+    }
+
+    @Test
+    void aSignedInFeedSaysWhenItsBoostsAreFromAndAGuestsDoesnt() {
+        long before = System.currentTimeMillis();
+        HttpResponse<String> first = server.get("/api/feed?topics=" + math + "&seed=7&page=0");
+        assertEquals(200, first.statusCode());
+        long asOf = server.json(first).get("asOf").asLong();
+        assertTrue(asOf >= before && asOf <= System.currentTimeMillis());
+        // a video that wasn't brought forward says so with null
+        assertTrue(server.json(first).get("videos").get(0).get("boost").isNull());
+        // sent back, it's kept
+        HttpResponse<String> next = server.get("/api/feed?topics=" + math + "&seed=7&page=0&asOf=" + asOf);
+        assertEquals(asOf, server.json(next).get("asOf").asLong());
+
+        server.clearCookies();
+        HttpResponse<String> guest = server.get("/api/feed?topics=" + math + "&seed=7&page=0&asOf=" + asOf);
+        assertEquals(200, guest.statusCode());
+        assertTrue(server.json(guest).get("asOf").isNull());
+    }
+
+    @Test
+    void aBadAsOfIs400AndAnOldOneIsReplaced() {
+        String feed = "/api/feed?topics=" + math + "&seed=7&page=0";
+        HttpResponse<String> bad = server.get(feed + "&asOf=yesterday");
+        assertEquals(400, bad.statusCode());
+        assertEquals("asOf must be a whole number.", server.json(bad).get("error").asText());
+        assertEquals(400, server.get(feed + "&asOf=1.5").statusCode());
+        HttpResponse<String> old = server.get(feed + "&asOf=1000");
+        assertEquals(200, old.statusCode());
+        assertTrue(server.json(old).get("asOf").asLong() > 1000);
     }
 }

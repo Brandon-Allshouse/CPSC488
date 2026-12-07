@@ -21,24 +21,34 @@ public final class ReadingSources {
 
     /**
      * The sources to use, in {@link Source} order. The three wikis share one transport paced
-     * {@link WikipediaClient#MIN_GAP} apart, since Wikimedia counts them together; arXiv gets its
-     * own, paced {@link ArxivClient#MIN_GAP} apart.
+     * {@link WikipediaClient#MIN_GAP} apart, since Wikimedia counts them together; arXiv and
+     * OpenAlex each get their own, paced {@link ArxivClient#MIN_GAP} and
+     * {@link OpenAlexClient#MIN_GAP} apart.
      *
-     * @param enabled comma-separated source ids ("wikipedia,arxiv"), or blank for all. Names that
-     *                aren't sources are logged and ignored; they can never add a host.
-     * @param contact WIKIPEDIA_CONTACT, for the User-Agent (see SourceHttp.userAgent)
+     * @param enabled    comma-separated source ids ("wikipedia,arxiv"), or blank for all. Names
+     *                   that aren't sources are logged and ignored; they can never add a host.
+     * @param contact    WIKIPEDIA_CONTACT, for the User-Agent (see SourceHttp.userAgent)
+     * @param openAlexKey OPENALEX_API_KEY, or blank to use OpenAlex without one (a smaller daily
+     *                   budget; see OpenAlexClient). Only ever sent to OpenAlex.
      */
-    public static List<ReadingSource> build(String enabled, String contact) {
+    public static List<ReadingSource> build(String enabled, String contact, String openAlexKey) {
         Set<Source> wanted = enabledSources(enabled);
         String userAgent = SourceHttp.userAgent(contact);
         SourceHttp.Transport wikimedia = SourceHttp.paced(SourceHttp.httpTransport(userAgent), WikipediaClient.MIN_GAP);
         SourceHttp.Transport arxiv = SourceHttp.paced(SourceHttp.httpTransport(userAgent), ArxivClient.MIN_GAP);
+        String key = OpenAlexClient.validKey(openAlexKey);
+        if (openAlexKey != null && !openAlexKey.isBlank() && key == null) {
+            // never quoted: it's a secret, even when it's a broken one
+            log.warn("OPENALEX_API_KEY doesn't look like an OpenAlex key; OpenAlex is used without one");
+        }
+        SourceHttp.Transport openAlex = SourceHttp.paced(SourceHttp.httpTransport(userAgent, key), OpenAlexClient.MIN_GAP);
         List<ReadingSource> sources = new ArrayList<>();
         for (Source source : wanted) {
             sources.add(switch (source) {
                 case WIKIPEDIA -> new WikipediaClient(wikimedia);
                 case WIKIBOOKS, WIKIVERSITY -> new LearningWikiClient(source, wikimedia);
                 case ARXIV -> new ArxivClient(arxiv);
+                case OPENALEX -> new OpenAlexClient(openAlex, key != null);
             });
         }
         return sources;

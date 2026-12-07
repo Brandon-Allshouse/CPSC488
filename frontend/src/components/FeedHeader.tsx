@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { BookOpen, ChevronDown, Heart, History, Layers, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy, UserRound } from 'lucide-react';
+import { BookOpen, ChevronDown, GraduationCap, Heart, History, Layers, LogIn, LogOut, NotebookPen, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { cn } from '@/lib/utils';
@@ -14,6 +14,8 @@ interface Props {
   onShowNotebook?: () => void;
   // My flashcards; signed-in users only.
   onShowFlashcards?: () => void;
+  // Topic levels and checkpoints; signed-in users only.
+  onShowMastery?: () => void;
   onShowLeaderboard: () => void;
   onShowHistory?: () => void;
   // Only admins see this menu item. The backend still checks on every admin request.
@@ -55,6 +57,7 @@ export default function FeedHeader({
   onShowLikedVideos,
   onShowNotebook,
   onShowFlashcards,
+  onShowMastery,
   onShowLeaderboard,
   onShowHistory,
   onShowAdmin,
@@ -151,6 +154,11 @@ export default function FeedHeader({
             {user && onShowFlashcards && (
               <MenuItem icon={<Layers />} onSelect={select(onShowFlashcards)}>
                 Flashcards
+              </MenuItem>
+            )}
+            {user && onShowMastery && (
+              <MenuItem icon={<GraduationCap />} onSelect={select(onShowMastery)}>
+                Mastery
               </MenuItem>
             )}
             {onShowHistory && (

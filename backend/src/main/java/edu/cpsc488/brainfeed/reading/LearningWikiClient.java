@@ -48,9 +48,10 @@ public class LearningWikiClient implements ReadingSource {
 
     /**
      * The version of the rules above (Source.pickerVersion). Raise it whenever they change, so
-     * rows the old rules picked are looked up again at once. 1 was the first, looser picker.
+     * rows the old rules picked are looked up again at once. 1 was the first, looser picker; 3
+     * added the page's lead picture (see CommonsImages).
      */
-    static final int PICKER_VERSION = 2;
+    static final int PICKER_VERSION = 3;
     // Book and course pages often have empty or contents-only openings, so look at a few more
     // results than Wikipedia's 5. Still one request.
     static final int SEARCH_RESULTS = 8;
@@ -103,7 +104,7 @@ public class LearningWikiClient implements ReadingSource {
             return Optional.empty();
         }
         JsonNode body = MediaWikiApi.get(transport, searchUri(searchQuery(topic)), source.displayName());
-        return pick(body, topic);
+        return CommonsImages.addImage(transport, source, body, pick(body, topic));
     }
 
     /**

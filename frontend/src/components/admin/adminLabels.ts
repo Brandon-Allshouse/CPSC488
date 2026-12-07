@@ -14,6 +14,8 @@ export const ACTION_LABELS: Record<AdminAction['action'], string> = {
   hide_reading: 'Hid Quick read',
   unhide_reading: 'Unhid Quick read',
   rewrite_flashcards: 'Rewrote flashcards',
+  hide_picture: 'Hid picture',
+  allow_picture: 'Allowed picture again',
 };
 
 // Who can see a typed topic (the AI-added topics table's "Seen by" column).
@@ -31,6 +33,7 @@ export const MILD_ACTIONS: AdminAction['action'][] = [
   'dismiss_quiz_reports',
   'refresh_reading',
   'unhide_reading',
+  'allow_picture',
 ];
 
 export const REPORT_REASON_LABELS: [keyof ReportedQuiz['reasons'], string][] = [
@@ -60,6 +63,9 @@ export const SECURITY_EVENT_LABELS: Record<string, string> = {
   admin_hide_reading: 'Hide Quick read',
   admin_unhide_reading: 'Unhide Quick read',
   admin_rewrite_flashcards: 'Rewrite flashcards',
+  admin_hide_picture: 'Hide picture',
+  admin_allow_picture: 'Allow picture again',
+  admin_picture_rate_limited: 'Too many picture changes',
   login_password: 'Password OK, code next',
   account_delete: 'Delete account',
   account_deleted: 'Account deleted',
@@ -104,6 +110,7 @@ export const READING_SOURCE_FILTERS: [ReadingSourceFilter, string][] = [
   ['wikibooks', 'Wikibooks'],
   ['wikiversity', 'Wikiversity'],
   ['arxiv', 'arXiv'],
+  ['openalex', 'OpenAlex'],
 ];
 
 /** review = waiting or held, the ones an admin may need to act on. */

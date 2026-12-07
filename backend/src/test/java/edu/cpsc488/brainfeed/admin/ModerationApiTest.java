@@ -11,6 +11,7 @@ import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import edu.cpsc488.brainfeed.reading.ReadingController;
 import edu.cpsc488.brainfeed.reading.ReadingRepository;
+import edu.cpsc488.brainfeed.reading.Source;
 import edu.cpsc488.brainfeed.study.QuizReportController;
 import edu.cpsc488.brainfeed.study.QuizReportRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
@@ -195,7 +196,7 @@ class ModerationApiTest {
         for (String bad : new String[]{"visible", "HIDDEN", "active"}) {
             assertError(server.get("/api/admin/readings?status=" + bad), AdminController.BAD_READING_STATUS);
         }
-        assertEquals(4, names(server.get("/api/admin/readings?q=Space"), "readings", "source").size());
+        assertEquals(Source.values().length, names(server.get("/api/admin/readings?q=Space"), "readings", "source").size());
         assertEquals(List.of("arxiv"), names(server.get("/api/admin/readings?q=Space&source=arxiv"), "readings", "source"));
         for (String bad : new String[]{"WIKIPEDIA", "example.com", "wikipedia%27--"}) {
             assertError(server.get("/api/admin/readings?source=" + bad), AdminController.BAD_READING_SOURCE);
@@ -257,6 +258,66 @@ class ModerationApiTest {
     private void assertError(HttpResponse<String> response, String message) {
         assertEquals(400, response.statusCode(), response.body());
         assertEquals(message, server.json(response).get("error").asText());
+    }
+
+    @Test
+    void hidingAPictureKeepsTheReadingAndBlocksTheFileUntilAllowedAgain() {
+        ModerationRepositoryTest.readingWithPicture(math, "wikipedia", 1, "Chloroplast-new.jpg");
+        String feed = "/api/readings?topics=" + math;
+        assertEquals(ModerationRepositoryTest.PICTURE_URL,
+                server.json(server.get(feed)).get("readings").get(0).get("image").get("url").asText());
+        // admins see the picture and its credit before hiding it
+        JsonNode row = server.json(server.get("/api/admin/readings?q=Math&source=wikipedia")).get("readings").get(0);
+        assertEquals("Test Artist", row.get("image").get("artist").asText());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg", row.get("image").get("filePage").asText());
+
+        String hide = "/api/admin/readings/" + math + "/picture-hidden";
+        // a picture belongs to one source's reading, so the source is required
+        assertError(server.send("PUT", hide, "{\"reason\":\"Vandalized\"}"), AdminController.PICK_A_SOURCE);
+        assertError(server.send("PUT", hide + "?source=all", "{\"reason\":\"Vandalized\"}"), AdminController.PICK_A_SOURCE);
+        assertError(server.send("PUT", hide + "?source=evil", "{\"reason\":\"Vandalized\"}"), AdminController.BAD_READING_SOURCE);
+        assertEquals(400, server.send("PUT", hide + "?source=wikipedia", "{\"reason\":\" \"}").statusCode());
+        assertEquals(400, server.send("PUT", hide + "?source=wikipedia", "{\"reason\":\"two\\nlines\"}").statusCode());
+        assertEquals(400, server.send("PUT", hide + "?source=wikipedia", "{\"reason\":\"x\",\"file\":\"Other.jpg\"}").statusCode());
+        assertEquals(400, server.send("PUT", "/api/admin/readings/abc/picture-hidden?source=wikipedia", REASON).statusCode());
+        assertEquals(404, server.send("PUT", hide + "?source=wikibooks", REASON).statusCode());
+        assertEquals(404, server.send("PUT", "/api/admin/readings/999999/picture-hidden?source=wikipedia", REASON).statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM blocked_commons_files"));
+
+        assertEquals(204, server.send("PUT", hide + "?source=wikipedia", "{\"reason\":\"Vandalized\"}").statusCode());
+        JsonNode reading = server.json(server.get(feed)).get("readings").get(0);
+        assertEquals("Chloroplast", reading.get("title").asText());
+        assertTrue(reading.get("image").isNull());
+        assertTrue(server.json(server.get("/api/admin/readings?q=Math&source=wikipedia")).get("readings").get(0).get("image").isNull());
+
+        JsonNode blocked = server.json(server.get("/api/admin/blocked-pictures")).get("pictures");
+        assertEquals(1, blocked.size());
+        assertEquals("Chloroplast-new.jpg", blocked.get(0).get("file").asText());
+        assertEquals("Math - Wikipedia", blocked.get(0).get("hiddenFrom").asText());
+        assertEquals("Vandalized", blocked.get(0).get("reason").asText());
+        assertEquals("testadmin", blocked.get(0).get("blockedBy").asText());
+        assertEquals("hide_picture", server.json(server.get("/api/admin/actions")).get("actions").get(0).get("action").asText());
+
+        long id = blocked.get(0).get("id").asLong();
+        for (String bad : new String[]{"abc", "0", "-1", "1.5", "99999999999999999999"}) {
+            assertEquals(400, server.send("DELETE", "/api/admin/blocked-pictures/" + bad, null).statusCode(), bad);
+        }
+        assertEquals(404, server.send("DELETE", "/api/admin/blocked-pictures/" + (id + 1000), null).statusCode());
+        assertEquals(204, server.send("DELETE", "/api/admin/blocked-pictures/" + id, null).statusCode());
+        assertEquals(0, server.json(server.get("/api/admin/blocked-pictures")).get("pictures").size());
+        assertEquals(404, server.send("DELETE", "/api/admin/blocked-pictures/" + id, null).statusCode());
+        assertEquals("allow_picture", server.json(server.get("/api/admin/actions?action=allow_picture")).get("actions").get(0).get("action").asText());
+    }
+
+    @Test
+    void pictureChangesFromOneAdminAreRateLimited() {
+        for (int i = 0; i < AdminController.PICTURE_CHANGES_PER_ADMIN_PER_MINUTE; i++) {
+            assertEquals(404, server.send("DELETE", "/api/admin/blocked-pictures/" + (i + 1), null).statusCode());
+        }
+        HttpResponse<String> refused = server.send("PUT", "/api/admin/readings/" + math + "/picture-hidden?source=wikipedia", REASON);
+        assertEquals(429, refused.statusCode());
+        // the rest of the admin page still works
+        assertEquals(200, server.get("/api/admin/blocked-pictures").statusCode());
     }
 
     @Test

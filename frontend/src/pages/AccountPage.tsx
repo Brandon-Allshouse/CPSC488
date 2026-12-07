@@ -4,6 +4,7 @@ import { deleteAccount } from '../api/auth';
 import type { User } from '../api/auth';
 import ChangePasswordCard from '@/components/ChangePasswordCard';
 import ChangeUsernameCard from '@/components/ChangeUsernameCard';
+import DailyGoalCard from '@/components/DailyGoalCard';
 import LeaderboardVisibilityCard from '@/components/LeaderboardVisibilityCard';
 import TwoStepCard from '@/components/TwoStepCard';
 import TwoStepCodeField from '@/components/TwoStepCodeField';
@@ -89,6 +90,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
 
           <ChangeUsernameCard user={user} onUserUpdated={onUserUpdated ?? (() => undefined)} onLogout={onLogout} />
           <ChangePasswordCard onLogout={onLogout} needsCode={mfaEnabled} />
+          <DailyGoalCard onLogout={onLogout} />
           <LeaderboardVisibilityCard onLogout={onLogout} />
           <TwoStepCard onLogout={onLogout} onEnabledChange={setMfaEnabled} />
 
@@ -97,7 +99,7 @@ export default function AccountPage({ onAccountDeleted, onUserUpdated, ...naviga
               <CardTitle id="delete-account-title" className="text-destructive">Delete account</CardTitle>
               <CardDescription>
                 This deletes your account and everything in it for good: your interests, likes, watch history,
-                playlists, Study notebook and notes, learning progress, quiz points and streak. It can&apos;t be undone,
+                playlists, Study notebook and notes, learning progress, quiz points, streak and daily goal. It can&apos;t be undone,
                 and you&apos;ll be signed out everywhere.
               </CardDescription>
             </CardHeader>

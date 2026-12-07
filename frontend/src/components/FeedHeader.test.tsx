@@ -165,6 +165,16 @@ describe('FeedHeader', () => {
     expect(screen.queryByRole('button', { name: 'Flashcards' })).toBeNull();
   });
 
+  it('has a Mastery item for signed-in users only', () => {
+    const onShowMastery = vi.fn();
+    const { rerender } = render(<FeedHeader user={testUser} {...handlers} onShowMastery={onShowMastery} />);
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(screen.getByRole('button', { name: 'Mastery' }));
+    expect(onShowMastery).toHaveBeenCalledTimes(1);
+    rerender(<FeedHeader user={null} {...handlers} onShowMastery={onShowMastery} />);
+    expect(screen.queryByRole('button', { name: 'Mastery' })).toBeNull();
+  });
+
   it('leaves out the Study notebook item when the page has no way to open it', () => {
     render(<FeedHeader user={testUser} {...handlers} />);
     fireEvent.click(screen.getByText('Profile'));

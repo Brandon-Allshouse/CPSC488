@@ -375,10 +375,131 @@ class ReadingRepositoryTest {
         assertEquals(LearningWikiClient.PICKER_VERSION, TestDatabase.number(
                 "SELECT picker_version FROM topic_readings WHERE topic_id = ? AND source = 'wikibooks'", math));
         assertFalse(readings.due(Source.WIKIBOOKS, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == math));
-        // Wikipedia's picker didn't change, so its old rows wait their 30 days
+        // arXiv's picker didn't change, so its old rows wait their 30 days
+        readings.save(algebra, Source.ARXIV, ReadingSource.Found.paper("1312.3824", "An introduction to spinors", TEXT));
+        TestDatabase.exec("UPDATE topic_readings SET picker_version = NULL WHERE source = 'arxiv'");
+        assertFalse(readings.due(Source.ARXIV, FOUND, MISSING, 1000).stream().anyMatch(t -> t.id() == algebra));
+        // Wikipedia's went to 2 for pictures, so articles saved without one are looked up again
         readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
         TestDatabase.exec("UPDATE topic_readings SET picker_version = NULL WHERE source = 'wikipedia'");
-        assertFalse(dueIds(1000).contains(math));
+        assertTrue(dueIds(1000).contains(math));
+    }
+
+    static WikiImage picture() {
+        return WikiImage.of(WikiImageTest.URL, 640, 640, "CC BY-SA 4.0", "At09kg, Wattcle, Nefronus", "Photosynthesis en.svg");
+    }
+
+    @Test
+    void aWikiReadingKeepsItsPictureAndCreditUntilARefreshDropsIt() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        ReadingRepository.Reading reading = readings.forTopics(Set.of(math), 1, 30).getFirst();
+        assertEquals(picture(), reading.image());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Photosynthesis_en.svg", reading.image().filePage());
+        assertNull(reading.authors());
+        assertNull(reading.year());
+        assertEquals(picture(), readings.byId(reading.id()).orElseThrow().image());
+        // the article lost its picture: the refresh takes it away too
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics"));
+        assertNull(readings.byId(reading.id()).orElseThrow().image());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_url IS NOT NULL"));
+        // a miss keeps nothing
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        readings.save(math, Source.WIKIPEDIA, null);
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL"));
+    }
+
+    @Test
+    void aPictureAnAdminHidIsNeverSavedOrShownAgain() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        long id = readings.forTopics(Set.of(math), 1, 30).getFirst().id();
+        TestDatabase.exec("INSERT INTO blocked_commons_files (file_name, reason) VALUES ('Photosynthesis en.svg', 'Vandalized')");
+        // a picture stored before the block isn't shown, in the feed or by id
+        assertNull(readings.forTopics(Set.of(math), 1, 30).getFirst().image());
+        assertNull(readings.byId(id).orElseThrow().image());
+
+        // the next refresh finds the same file again: the read is saved, the picture isn't
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL"));
+        assertEquals("Mathematics", readings.byId(id).orElseThrow().title());
+        // another topic whose page has the same picture doesn't get it either
+        readings.save(algebra, Source.WIKIBOOKS, article(2, "Algebra").withImage(picture()));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL"));
+
+        // allowed again: the next refresh brings it back
+        TestDatabase.exec("DELETE FROM blocked_commons_files");
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        assertEquals(picture(), readings.byId(id).orElseThrow().image());
+    }
+
+    @Test
+    void theDatabaseRefusesABadBlockedFileName() {
+        String insert = "INSERT INTO blocked_commons_files (file_name, reason) VALUES (?, ?)";
+        for (String bad : new String[]{"", "a/b.jpg", "File:b.jpg", "a_b.jpg", "a\nb.jpg", "a[1].jpg", "x".repeat(241)}) {
+            assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, bad, "Vandalized"), bad);
+        }
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", ""));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", "x".repeat(201)));
+        TestDatabase.exec(insert, "A.jpg", "Vandalized");
+        // one row per file
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", "Again"));
+    }
+
+    @Test
+    void anOpenAlexWorkHasItsOwnLicenseAuthorsAndYear() {
+        readings.save(algebra, Source.OPENALEX, ReadingSource.Found.work("W3005917828", "A wish list for photosynthesis research",
+                TEXT, "Xin-Guang Zhu, Donald R. Ort and others", 2020, "cc-by-sa"));
+        ReadingRepository.Reading work = readings.forTopics(Set.of(math), 1, 30).getFirst();
+        assertEquals("openalex", work.source());
+        assertEquals("OpenAlex", work.sourceName());
+        assertEquals("https://openalex.org/works/W3005917828", work.url());
+        assertEquals("CC BY-SA", work.license());
+        assertEquals("https://creativecommons.org/licenses/by-sa/4.0/", work.licenseUrl());
+        assertEquals("Xin-Guang Zhu, Donald R. Ort and others", work.authors());
+        assertEquals(2020, work.year());
+        assertNull(work.image());
+        // a year is optional
+        readings.save(algebra, Source.OPENALEX, ReadingSource.Found.work("W1", "Algebra notes", TEXT, "Ada Lovelace", null, "cc0"));
+        ReadingRepository.Reading noYear = readings.byId(work.id()).orElseThrow();
+        assertNull(noYear.year());
+        assertEquals("CC0 1.0", noYear.license());
+    }
+
+    @Test
+    void theDatabaseRefusesPicturesAndWorksThatBreakTheRules() {
+        long row = TestDatabase.number("INSERT INTO topic_readings (topic_id, source, page_id, title, extract) "
+                + "VALUES (?, 'wikipedia', 1, 'Mathematics', ?) RETURNING id", math, TEXT);
+        String set = "UPDATE topic_readings SET image_url = ?, image_width = 640, image_height = 480, "
+                + "image_license = 'CC0', image_file = 'A.jpg' WHERE id = ?";
+        TestDatabase.exec(set, "https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg", row);
+        for (String url : new String[]{
+                "https://evil.example.com/wikipedia/commons/a/ab/A.jpg",
+                "http://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg",
+                "https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg?x=1",
+                "https://upload.wikimedia.org/wikipedia/commons/a/ab/../../A.jpg",
+                "javascript:alert(1)",
+        }) {
+            assertThrows(RuntimeException.class, () -> TestDatabase.exec(set, url, row), url);
+        }
+        // half a picture, a file name that could change the link, a picture on an arXiv row
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("UPDATE topic_readings SET image_license = NULL WHERE id = ?", row));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("UPDATE topic_readings SET image_file = 'a/b.jpg' WHERE id = ?", row));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("UPDATE topic_readings SET image_file = 'File:b.jpg' WHERE id = ?", row));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("UPDATE topic_readings SET image_width = 0 WHERE id = ?", row));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, item_key, title, extract, image_url, image_width, image_height, "
+                        + "image_license, image_file) VALUES (?, 'arxiv', '1312.3824', 'Spinors', ?, "
+                        + "'https://upload.wikimedia.org/wikipedia/commons/a/ab/A.jpg', 1, 1, 'CC0', 'A.jpg')", algebra, TEXT));
+        // an OpenAlex work needs its license and authors; other sources can't have them
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, item_key, title, extract, authors) "
+                        + "VALUES (?, 'openalex', 'W1', 'Work', ?, 'Ada')", algebra, TEXT));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "INSERT INTO topic_readings (topic_id, source, item_key, title, extract, authors, item_license) "
+                        + "VALUES (?, 'openalex', 'W1', 'Work', ?, 'Ada', 'cc-by-nc')", algebra, TEXT));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(
+                "UPDATE topic_readings SET item_license = 'cc-by', authors = 'Ada' WHERE id = ?", row));
+        TestDatabase.exec("INSERT INTO topic_readings (topic_id, source, item_key, title, extract, authors, item_license) "
+                + "VALUES (?, 'openalex', 'W1', 'Work', ?, 'Ada', 'cc-by')", algebra, TEXT);
     }
 
     @Test

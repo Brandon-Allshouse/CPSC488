@@ -45,6 +45,7 @@ class MissedQuestionApiTest {
     static final String VIDEO = MissedQuestionRepositoryTest.VIDEO;
     static final String LIST = "/api/me/missed-questions";
     static final String RETRY = LIST + "/" + VIDEO + "/answers";
+    static final String DUE = "/api/me/review/due";
     static final String REGISTER = "{\"email\":\"test@sru.edu\",\"username\":\"testuser\",\"password\":\"quiet lemon river walk\"}";
     static final String REGISTER_OTHER = "{\"email\":\"other@sru.edu\",\"username\":\"otheruser\",\"password\":\"quiet lemon river walk\"}";
     // question 0's answer is option 1 (see MissedQuestionRepositoryTest.QUIZ)
@@ -134,6 +135,28 @@ class MissedQuestionApiTest {
         assertEquals(4, question.get("options").size());
         assertEquals(2, question.get("yourChoice").asInt());
         assertTrue(question.get("missedAt").asText().endsWith("Z"), question.get("missedAt").asText());
+        // a miss made just now isn't due for 10 minutes; the list says so instead of hiding it
+        assertTrue(question.get("dueAt").asText().endsWith("Z"), question.get("dueAt").asText());
+        assertFalse(question.get("due").asBoolean());
+        assertEquals(0, body.get("due").asInt());
+    }
+
+    @Test
+    void theListCountsWhatsDueTheSameWayAsTheFeed() {
+        signUpAndMiss();
+        firstAnswer("{\"question\":1,\"choice\":3}");
+        ageMisses(11);
+        JsonNode body = server.json(server.get(LIST));
+        assertEquals(2, body.get("total").asInt());
+        assertEquals(2, body.get("due").asInt());
+        assertEquals(due("").size(), body.get("due").asInt());
+
+        // a wrong retry from the Review tab's "All" list pushes it back for both
+        server.json(retry("{\"question\":0,\"choice\":3}"));
+        body = server.json(server.get(LIST));
+        assertEquals(2, body.get("total").asInt());
+        assertEquals(1, body.get("due").asInt());
+        assertEquals(1, due("").size());
     }
 
     @Test
@@ -146,6 +169,7 @@ class MissedQuestionApiTest {
         assertFalse(body.get("cleared").asBoolean());
         assertEquals(1, body.get("answerIndex").asInt());
         assertEquals("Photosynthesis uses sunlight.", body.get("explanation").asText());
+        assertTrue(body.get("dueAt").asText().endsWith("Z"), body.toString());
         assertEquals(1, listed());
 
         HttpResponse<String> right = retry(RIGHT);
@@ -153,9 +177,97 @@ class MissedQuestionApiTest {
         body = server.json(right);
         assertTrue(body.get("correct").asBoolean());
         assertTrue(body.get("cleared").asBoolean());
+        assertTrue(body.get("dueAt").isNull());
         assertEquals(0, listed());
         // gone for good
         assertEquals(404, retry(RIGHT).statusCode());
+    }
+
+    private JsonNode due(String query) {
+        HttpResponse<String> response = server.get(DUE + query);
+        assertEquals(200, response.statusCode(), response.body());
+        return server.json(response).get("questions");
+    }
+
+    // As if every first answer was given this many minutes ago.
+    private static void ageMisses(int minutes) {
+        TestDatabase.exec("UPDATE quiz_attempts SET answered_at = now() - make_interval(mins => ?)", minutes);
+    }
+
+    @Test
+    void guestsGetNoDueQuestions() {
+        assertEquals(401, server.get(DUE).statusCode());
+        assertEquals(401, server.get(DUE + "?limit=3").statusCode());
+    }
+
+    @Test
+    void aMissIsDueAfterTenMinutesAndNeverShowsTheAnswer() {
+        signUpAndMiss();
+        assertEquals(0, due("").size());
+        ageMisses(11);
+
+        HttpResponse<String> response = server.get(DUE);
+        assertEquals(200, response.statusCode());
+        assertFalse(response.body().contains("answerIndex"));
+        assertFalse(response.body().contains("explanation"));
+        assertFalse(response.body().contains("Photosynthesis uses sunlight."));
+        JsonNode question = server.json(response).get("questions").get(0);
+        assertEquals(VIDEO, question.get("youtubeId").asText());
+        assertEquals("Video " + VIDEO, question.get("videoTitle").asText());
+        assertEquals("Test Channel", question.get("creator").asText());
+        assertEquals(0, question.get("questionIndex").asInt());
+        assertEquals("What do plants use?", question.get("question").asText());
+        assertEquals(4, question.get("options").size());
+        assertEquals(2, question.get("yourChoice").asInt());
+        assertEquals(0, question.get("misses").asInt());
+        assertTrue(question.get("missedAt").asText().endsWith("Z"));
+    }
+
+    @Test
+    void aWrongRetryFromTheFeedPushesItBackAndARightOneClearsIt() {
+        signUpAndMiss();
+        firstAnswer("{\"question\":1,\"choice\":3}");
+        ageMisses(11);
+        assertEquals(2, due("").size());
+
+        // the feed card answers through the same retry endpoint as the Review tab
+        JsonNode wrong = server.json(retry("{\"question\":0,\"choice\":3}"));
+        assertFalse(wrong.get("correct").asBoolean());
+        JsonNode left = due("");
+        assertEquals(1, left.size());
+        assertEquals(1, left.get(0).get("questionIndex").asInt());
+        // still on the Review tab's list, just not due
+        assertEquals(2, listed());
+
+        assertTrue(server.json(retry("{\"question\":1,\"choice\":0}")).get("cleared").asBoolean());
+        assertEquals(0, due("").size());
+        assertEquals(1, listed());
+    }
+
+    @Test
+    void theLimitPicksHowManyAndBadOnesAre400() {
+        signUpAndMiss();
+        firstAnswer("{\"question\":1,\"choice\":3}");
+        firstAnswer("{\"question\":2,\"choice\":0}");
+        ageMisses(11);
+        assertEquals(3, due("").size());
+        assertEquals(1, due("?limit=1").size());
+        assertEquals(3, due("?limit=" + MissedQuestionRepository.MAX_DUE).size());
+        for (String bad : List.of("?limit=0", "?limit=-1", "?limit=21", "?limit=abc", "?limit=1.5",
+                "?limit=99999999999999999999", "?limit=%2B5")) {
+            HttpResponse<String> response = server.get(DUE + bad);
+            assertEquals(400, response.statusCode(), bad);
+            assertFalse(response.body().contains("SQL"), bad);
+        }
+    }
+
+    @Test
+    void someoneElsesMissesAreNeverDueForMe() {
+        signUpAndMiss();
+        server.clearCookies();
+        server.send("POST", "/api/auth/register", REGISTER_OTHER);
+        ageMisses(11);
+        assertEquals(0, due("").size());
     }
 
     @Test
