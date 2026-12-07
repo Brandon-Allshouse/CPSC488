@@ -114,20 +114,31 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   videos already shown), since the vote reorders what comes next.
 - **Quick reads:** after every 5 videos the feed shows a card with a short read about a picked
   topic (`ReadingCard.tsx`): the opening of its Wikipedia article, a Wikibooks or Wikiversity page,
-  or an arXiv abstract. `feedItems.mixSources` deals them out source by source so two cards in a
+  an arXiv abstract or an OpenAlex research work's abstract. `feedItems.mixSources` deals them out source by source so two cards in a
   row aren't from the same site. Cards are as tall as a video so scrolling and ↓/J work the
   same (on a short screen, ↓/↑ first scroll through a reading's text, then move on). If readings
   load after you've scrolled past one's spot, the feed keeps the card you're on in place. Each reading shows once, in the feed seed's order; when they run out it's just videos. The
   card says "Quick read from Wikibooks" (or its source), and its footer gives the credit its
   license asks for: "From Wikibooks, shortened. Text available under CC BY-SA 4.0", or for arXiv
-  "Paper abstract from arXiv, shortened. Shared under CC0 1.0" plus arXiv's requested thanks, with
-  the license linked; the link says "Read the full article", "Read it in the book", "Read the full
-  lesson" or "Read the paper" (new tab, `noopener noreferrer`). The card's element id and React key
+  "Paper abstract from arXiv, shortened. Shared under CC0 1.0" plus arXiv's requested thanks, or
+  for OpenAlex "Abstract by <authors> (<year>), shortened. Shared under CC BY. Found through
+  OpenAlex.", with the license linked; the link says "Read the full article", "Read it in the
+  book", "Read the full lesson", "Read the paper" or "See the work" (new tab, `noopener noreferrer`).
+  A wiki reading with a free lead picture shows it under the title (`CommonsPicture.tsx`): a
+  fixed-height box with the picture fitted inside (`object-contain`, explicit `width`/`height`, so
+  nothing jumps), `alt` is the reading's title, `loading="lazy"`, `decoding="async"` and
+  `referrerPolicy="no-referrer"`, and a caption "Picture: <artist>, <license>, from Wikimedia
+  Commons" linking the file's Commons page. If the picture fails to load, the picture and its
+  caption are hidden together and the text stays. The Flashcards card shows the same picture,
+  smaller, above the flip card, when the card's reading has one. The card's element id and React key
   use the reading's own `id`, since a topic can have one card per source. The text is untrusted
   and shown as plain React text, and `api/readings.ts` drops any reading whose link doesn't match
   its own source's pattern (`https://en.wikipedia.org/?curid=<n>`, the same for Wikibooks and
-  Wikiversity, `https://arxiv.org/abs/<id>`) or whose license link isn't one of the two Creative
-  Commons pages.
+  Wikiversity, `https://arxiv.org/abs/<id>`, `https://openalex.org/works/W<n>`) or whose license
+  link isn't one of the four Creative Commons pages the backend links. A picture is checked too
+  (`isSafeImage`: an `upload.wikimedia.org/wikipedia/commons/...` address in the backend's shape,
+  a `commons.wikimedia.org/wiki/File:` page link, sizes 1-4000); a bad one is taken off and the
+  reading kept. The production CSP's `img-src` allows `https://upload.wikimedia.org` for these.
   If readings can't be loaded the feed is just videos, with no error. Up next still counts videos
   only (`lib/feedItems.ts` maps between card and video positions).
 - **Explore more subjects** (under "Up next"): up to four subjects the feed isn't built from yet.
@@ -160,7 +171,21 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
 - **Your videos → Review** (signed in only): your missed quiz questions by topic. Pick an option
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
-  you were shown. Click a video title to watch it in the feed. Built in `MissedQuestionsPanel.tsx`.
+  you were shown. A wrong retry also says when the question comes back in the feed ("tomorrow",
+  "in 3 days"), since it shares the feed's schedule. Click a video title to watch it in the feed.
+  Built in `MissedQuestionsPanel.tsx`.
+- **Review cards** (`ReviewFeedCard.tsx`, signed in only): after the 6th video of every 10 (6, 16,
+  26..., never next to a Quick read or Flashcards card), one missed quiz question that's due, with
+  the video's thumbnail and title (click to watch it in the feed), the 4 options and "Your first
+  answer" on the wrong pick. Answering uses the same retry as the Review tab: right shows
+  "Cleared." with the explanation, wrong shows the right answer, the explanation and when it comes
+  back. One answer per card (a double click sends one request); a 404 says it was already cleared,
+  a 401 asks to log in again, and other errors show the backend's message and can be tried again.
+  `hooks/useFeedReview.ts` asks `GET /api/me/review/due` each time the loaded videos reach a new
+  spot (so questions that came due while scrolling show up), skips questions already given a spot,
+  and never changes a spot once decided, so the same question never shows twice in one visit.
+  Guests never ask; a spot with nothing due, or a failed request, just has no card.
+  `lib/reviewCards.ts` places them (`insertReviewCards`), separate from `lib/feedItems.ts`.
 - **Flashcards cards** (`FlashcardFeedCard.tsx`): after the 3rd video of every 5 (3, 8, 13...,
   so never next to a Quick read, which comes after the 5th), a card with 4 flashcards about the
   picked topics, one at a time with Previous/Next and "Card 2 of 4". They come from
@@ -177,7 +202,37 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   Signed-in users get "Add to My flashcards" (a saved card shows "In My flashcards"); guests see
   "Log in to save cards to My flashcards." A full deck or a rate limit shows the backend's
   message. `api/flashcards.ts` drops a card whose link or license isn't one the backend builds
-  (the same check as Quick reads). Videos and Quick reads no longer carry flashcards of their own.
+  (the same check as Quick reads), and takes off a picture that fails `isSafeImage`. A card whose
+  reading has a picture shows it small above the flip card, with its credit (`CommonsPicture`).
+  Videos and Quick reads no longer carry flashcards of their own.
+- **Your videos → Mastery** (signed in only; also "Mastery" in the Profile menu and the sidebar,
+  which open this tab; built in `MasteryPanel.tsx`): tiles for topics with a level, topics at
+  level 2 or higher, checkpoints ready and topics that need practice, then one card per subject
+  ("2 of 5 topics at level 2 or higher") listing its topics. A subject with videos of its own is
+  listed first as "Math (general)", and a third-level topic shows its parent ("CISSP · Security
+  Certifications"). Each topic shows "Level 2 of 5" with five small blocks, a progress bar toward
+  the next checkpoint (a native `<progress>`, so no inline styles) with "4 of 6 right answers · 2
+  of 3 videos", the backend's one-line hint, and badges for "Checkpoint ready", "Needs practice"
+  and "Top level". "Take checkpoint" (or "Continue checkpoint" for the open one, which also gets a
+  line at the top) swaps the list for the checkpoint; "Back to Mastery" reloads the levels. A
+  refused start (locked, waiting after a fail, another checkpoint open) shows the backend's
+  message under that topic.
+- **Checkpoints** (`CheckpointStepper.tsx`): the same one-question-at-a-time stepper as the video
+  quiz: "Question 2 of 5", the question, "From: (video title)", four options, then the backend's
+  verdict and explanation and "Next question". Above it, "Answered 2 of 5 · 1 right · 4 right to
+  pass" and one segment per question. A resumed checkpoint starts at the first unanswered
+  question, and Back shows earlier ones with their results. A question whose quiz was replaced
+  says it was taken out and doesn't count. After the last answer, "See your result" shows "4/5"
+  and "You passed. Algebra 2 is now level 3." or "You got 3 of 5 right and needed 4. You can try
+  again in an hour." A checkpoint that ran out of time shows the backend's message and a way back.
+  Under it: when it closes, and that checkpoints don't change points.
+- **Checkpoint cards** (`CheckpointFeedCard.tsx`): for signed-in users, each topic with a
+  checkpoint ready (or open) gets one "Checkpoint ready: Algebra 2" card in the feed, after the 9th
+  video of every 10 (9, 19...; the 8th already has a Flashcards card and the 10th a Quick read, so
+  this is the spot with a video on both sides). "Take checkpoint" runs the stepper right in the
+  card, and its content scrolls inside on a short screen (↓/↑ scroll it first). The list comes from
+  `GET /api/me/mastery` once per feed visit (`hooks/useReadyCheckpoints.ts`) and is placed by
+  `insertCheckpoints` in `lib/feedItems.ts`; guests and a failed request just get no cards.
 - **Your videos → Flashcards** (signed in only; also "Flashcards" in the Profile menu and the
   sidebar, which open this tab): tiles for cards due now, cards in the deck (of 500), cards in box
   5 and cards reviewed this visit, then **Study**: the cards due when the tab opened, one at a
@@ -210,7 +265,7 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
     exam prep"), and removes it if it's harmful (see [ai-features.md](ai-features.md)).
   Topics users added have a small sparkle next to their name. Picks made while typing are kept.
 - **Your videos** (Profile menu): tabs for Saved (the Study notebook, then playlists), Learning
-  progress, Review and Flashcards (signed-in users), Liked and Disliked. ←/→, Home and End move between the
+  progress, Review, Flashcards and Mastery (signed-in users), Liked and Disliked. ←/→, Home and End move between the
   tabs; Enter or Space opens one. "Study notebook" in the Profile menu or the
   sidebar opens the same page scrolled to the notebook. The notebook searches titles, creators and
   note text, filters by videos with or without a note, and downloads all notes as a text file; the

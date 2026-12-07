@@ -4,7 +4,10 @@
 
 import type { FeedVideo } from '../api/feed';
 import type { FeedFlashcard } from '../api/flashcards';
+import type { DueQuestion } from '../api/missedQuestions';
+import type { TopicMastery } from '../api/mastery';
 import type { Reading } from '../api/readings';
+import { reviewKey } from './reviewCards';
 
 /** A Quick read after every this many videos: often enough to notice, rare enough not to annoy. */
 export const VIDEOS_PER_READING = 5;
@@ -22,7 +25,11 @@ export const MIN_CARDS_PER_GROUP = 3;
 export type FeedItem =
   | { kind: 'video'; video: FeedVideo; videoIndex: number }
   | { kind: 'reading'; reading: Reading }
-  | { kind: 'flashcards'; cards: FeedFlashcard[] };
+  | { kind: 'flashcards'; cards: FeedFlashcard[] }
+  // added by insertReviewCards (lib/reviewCards.ts)
+  | { kind: 'review'; question: DueQuestion }
+  // added by insertCheckpoints
+  | { kind: 'checkpoint'; topic: TopicMastery };
 
 /**
  * The feed's cards split into groups of CARDS_PER_GROUP, in the order given (the backend already
@@ -113,10 +120,39 @@ export function sameItem(a: FeedItem, b: FeedItem): boolean {
   if (a.kind === 'video' && b.kind === 'video') return a.video.youtubeId === b.video.youtubeId;
   if (a.kind === 'reading' && b.kind === 'reading') return a.reading.id === b.reading.id;
   if (a.kind === 'flashcards' && b.kind === 'flashcards') return a.cards[0]?.id === b.cards[0]?.id;
+  if (a.kind === 'review' && b.kind === 'review') return reviewKey(a.question) === reviewKey(b.question);
+  if (a.kind === 'checkpoint' && b.kind === 'checkpoint') return a.topic.topicId === b.topic.topicId;
   return false;
 }
 
 /** Where a video is in the list of cards, to scroll to it. -1 if it isn't there. */
 export function itemIndexOfVideo(items: FeedItem[], videoIndex: number): number {
   return items.findIndex((item) => item.kind === 'video' && item.videoIndex === videoIndex);
+}
+
+/**
+ * "Checkpoint ready" cards come after the 9th video of every 10 (9, 19, 29...). Not after the 8th:
+ * that's where a Flashcards card goes (3, 8, 13...), and the 10th is followed by a Quick read, so
+ * the 9th is the one spot with a video on each side.
+ */
+export const VIDEOS_PER_CHECKPOINT = 10;
+export const CHECKPOINT_AFTER_VIDEO = 9;
+
+/**
+ * The feed's cards with a checkpoint card for each ready topic, in the order given, one per
+ * VIDEOS_PER_CHECKPOINT videos. Each topic shows once; with none ready the cards are unchanged.
+ * Kept apart from interleaveFeed so other kinds of card can be added without touching this.
+ */
+export function insertCheckpoints(items: FeedItem[], topics: TopicMastery[]): FeedItem[] {
+  if (topics.length === 0) return items;
+  const out: FeedItem[] = [];
+  let used = 0;
+  for (const item of items) {
+    out.push(item);
+    if (item.kind === 'video' && used < topics.length
+      && (item.videoIndex + 1) % VIDEOS_PER_CHECKPOINT === CHECKPOINT_AFTER_VIDEO) {
+      out.push({ kind: 'checkpoint', topic: topics[used++] });
+    }
+  }
+  return out;
 }

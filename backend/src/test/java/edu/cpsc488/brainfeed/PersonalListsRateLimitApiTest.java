@@ -38,8 +38,8 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 // The per-minute limits on the watch history, Study notebook, learning progress, missed-questions
-// list and leaderboard setting, over real HTTP with the real database. Every request comes from
-// 127.0.0.1, so they all share one IP. The floods use requests the endpoint refuses (400 or 401)
+// list, the feed's due review questions and the leaderboard setting, over real HTTP with the real
+// database. Every request comes from 127.0.0.1, so they all share one IP. The floods use requests the endpoint refuses (400 or 401)
 // after counting them, which is quick and shows junk is counted too.
 class PersonalListsRateLimitApiTest {
 
@@ -53,6 +53,7 @@ class PersonalListsRateLimitApiTest {
             "/api/me/study-notes",
             "/api/me/learning-progress",
             "/api/me/missed-questions",
+            "/api/me/review/due",
             "/api/me/leaderboard-visibility");
 
     // [method, path with a bad video id, body]: one change per group, each refused with a 400

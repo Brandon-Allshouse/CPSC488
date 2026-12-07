@@ -18,6 +18,8 @@ export interface PageNavigation {
   onShowNotebook?: () => void;
   /** Opens Your videos on the Flashcards tab (signed-in users only). */
   onShowFlashcards?: () => void;
+  /** Opens Your videos on the Mastery tab (signed-in users only). */
+  onShowMastery?: () => void;
   onShowLeaderboard: () => void;
   onShowHistory?: () => void;
   onShowAdmin?: () => void;

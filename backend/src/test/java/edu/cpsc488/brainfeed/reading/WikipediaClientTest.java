@@ -79,7 +79,27 @@ class WikipediaClientTest {
             assertEquals("/w/api.php", uri.getPath());
             assertEquals("1", param(uri, "explaintext"));
             assertEquals("5", param(uri, "maxlag"));
+            // each page's lead picture name, free files only, in the same request
+            assertEquals("extracts|pageprops|pageimages", param(uri, "prop"));
+            assertEquals("name", param(uri, "piprop"));
+            assertEquals("free", param(uri, "pilicense"));
         }
+    }
+
+    @Test
+    void theFoundArticleGetsItsLeadPictureWithOneMoreRequest() throws Exception {
+        String photosynthesis = """
+                {"pageid": 24544, "ns": 0, "title": "Photosynthesis", "index": 1, "extract": "%s",
+                 "pageimage": "Photosynthesis_en.svg"}""".formatted(LONG_TEXT);
+        FakeTransport transport = new FakeTransport().reply(pages(photosynthesis))
+                .reply(LearningWikiClientTest.fixture("commons-imageinfo-photosynthesis.json"));
+        ReadingSource.Found found = new WikipediaClient(transport).find("Photosynthesis", null).orElseThrow();
+        assertEquals(24544, found.pageId());
+        assertEquals("Photosynthesis en.svg", found.image().file());
+        assertEquals("CC BY-SA 4.0", found.image().license());
+        assertEquals(2, transport.asked.size());
+        assertEquals("File:Photosynthesis en.svg", param(transport.asked.get(1), "titles"));
+        assertTrue(SourceHttp.allowed(transport.asked.get(1)));
     }
 
     @Test

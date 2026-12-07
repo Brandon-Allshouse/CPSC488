@@ -2,6 +2,7 @@ package edu.cpsc488.brainfeed.reading;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -187,6 +188,21 @@ class LearningWikiClientTest {
         transport.replies.add(new SourceHttp.Reply(429, "120", ""));
         assertThrows(SourceHttp.RateLimitedException.class,
                 () -> new LearningWikiClient(Source.WIKIBOOKS, transport).find(topic("Calculus", null)));
+    }
+
+    @Test
+    void aPickedPageWithALeadPictureGetsItFromTheSameWiki() throws Exception {
+        // the Ethics fixture with a lead picture added to every page
+        ObjectNode body = (ObjectNode) json("wikiversity-ethics-philosophy.json");
+        body.path("query").path("pages").forEach(page -> ((ObjectNode) page).put("pageimage", "Photosynthesis_en.svg"));
+        WikipediaClientTest.FakeTransport transport = new WikipediaClientTest.FakeTransport()
+                .reply(body.toString())
+                .reply(fixture("commons-imageinfo-photosynthesis.json"));
+        ReadingSource.Found found = new LearningWikiClient(Source.WIKIVERSITY, transport).find(topic("Ethics", "Philosophy"))
+                .orElseThrow();
+        assertEquals("Photosynthesis en.svg", found.image().file());
+        assertEquals(2, transport.asked.size());
+        assertEquals("en.wikiversity.org", transport.asked.get(1).getHost());
     }
 
     @Test

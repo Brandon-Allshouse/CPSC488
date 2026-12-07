@@ -25,11 +25,13 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
   title takes you back to that video in your feed. The feed stops showing videos you disliked and
   shows less from their channels. Guests can vote too; their votes stay in the browser
-- Quick reads: every few videos, a short read about a picked topic from one of four openly licensed
+- Quick reads: every few videos, a short read about a picked topic from one of five openly licensed
   sources, taking turns: the opening of its Wikipedia article, a Wikibooks textbook page, a
-  Wikiversity lesson, or the abstract of an arXiv paper that introduces it (science, math and
-  computing topics). Each card names its source, links its license and the full text. Looked up
-  slowly in the background through each site's official API
+  Wikiversity lesson, the abstract of an arXiv paper that introduces it (science, math and
+  computing topics), or the abstract of a well-cited open-access research work from OpenAlex (any
+  field). Wiki cards show the page's lead picture from Wikimedia Commons when it's a free file,
+  credited to its author with its license. Each card names its source, links its license and the
+  full text. Looked up slowly in the background through each site's official API
 - Save videos with the bookmark button: every account has a "Watch later" playlist, and you can make
   your own playlists. They're all on the "Your videos" page in the Profile menu
 - A Study notebook: save videos to it from the same bookmark button, write a private note on each,
@@ -54,9 +56,20 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
   try, grouped by topic. Retry any of them (retries don't change your points); get one right and
   it's cleared from the list
+- Review cards in the feed: after the 6th video of every 10, a signed-in user with a missed
+  question that's due gets it back as a Review card. Right clears it; wrong shows the answer and
+  brings it back after 1 day, then 3, then every 7 (the Review tab uses the same schedule)
+- Topic mastery: a level from 1 to 5 in each topic you learn in. Your first right quiz answer in a
+  topic is level 1; enough right answers across enough of its videos unlock a checkpoint, 5
+  questions from videos you've watched there (your misses first). Get 4 right to go up a level; a
+  fail means an hour's wait. Topics you haven't practised in 3 weeks are marked "Needs practice"
+  (the level stays). See your levels by subject on Your videos → Mastery (also in the Profile menu
+  and sidebar), and a "Checkpoint ready" card shows up in the feed when one unlocks. Checkpoints
+  don't change your points (signed-in users)
 - Flashcards in the feed: every few videos, a Flashcards card with a few random cards about your
   topics, written by the same local AI in the background from the Quick reads (Wikipedia,
-  Wikibooks, Wikiversity and arXiv) and credited to their source. Flip them with a click, Space or
+  Wikibooks, Wikiversity, arXiv and OpenAlex) and credited to their source, with the reading's
+  picture when it has one. Flip them with a click, Space or
   Enter. Signed-in users add the ones they want to My flashcards and study them on Your videos →
   Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got it" moves a card up a
   box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends it back to box 1.
@@ -87,8 +100,10 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - **Database:** PostgreSQL 18. The schema is one Flyway file, `backend/src/main/resources/db/migration/R__schema.sql`
 - **Local development:** Docker Compose runs all of the above, so the only tools you need are Docker Desktop and Git
 - **External services:** YouTube Data API; for Quick reads, the official APIs of Wikipedia,
-  Wikibooks and Wikiversity (MediaWiki `api.php`) and arXiv (`export.arxiv.org/api/query`). None
-  needs a key
+  Wikibooks and Wikiversity (MediaWiki `api.php`), arXiv (`export.arxiv.org/api/query`) and
+  OpenAlex (`api.openalex.org/works`). None needs a key; OpenAlex takes an optional free one
+  (`OPENALEX_API_KEY`) for a bigger daily budget. Quick read pictures are loaded by the browser
+  from Wikimedia Commons (`upload.wikimedia.org`)
 - **LLM:** [Ollama](https://ollama.com) running the free, open `gemma4:e4b` model (Apache 2.0) in its
   own container, for video summaries and quizzes. It runs on your CPU, so there's no API key and no bill
 
@@ -470,7 +485,7 @@ Then start your next change from step 1.
 Settings are read from `.env` in the repo root, and real environment variables override it.
 Every setting is described in [`.env.example`](.env.example): `DB_USER`, `DB_PASSWORD`, `DB_URL`, `DB_POOL_SIZE`,
 `PASSWORD_PEPPER`, `MFA_ENCRYPTION_KEY`, `PASSWORD_BREACH_CHECK`, `COOKIE_SECURE`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `PORT`, `SECURITY_LOG_FILE`, `SECURITY_LOG_MAX_MB`,
-`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `READING_SOURCES`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
+`YOUTUBE_API_KEY`, `OLLAMA_URL`, `OLLAMA_MODEL`, `WIKIPEDIA_CONTACT`, `WIKIPEDIA_READINGS`, `READING_SOURCES`, `OPENALEX_API_KEY`, `NVD_API_KEY`, `PGADMIN_EMAIL`, `PGADMIN_PASSWORD`.
 Inside Docker, `docker-compose.yml` overrides `DB_URL`, `TRUSTED_PROXIES` and `OLLAMA_URL` for you.
 The test runner also reads an optional `TEST_DB_NAME` (see [docs/testing.md](docs/testing.md)).
 
@@ -570,7 +585,13 @@ counts: 10 points if it's right, plus a daily streak. The full rules are in
 ### Missed questions API
 
 The Review tab: `/api/me/missed-questions` lists the questions you got wrong the first time, and a
-right retry clears one (retries never score). See [docs/api.md](docs/api.md#missed-questions-api).
+right retry clears one (retries never score). `/api/me/review/due` gives the feed's Review cards
+the few that are due now. See [docs/api.md](docs/api.md#missed-questions-api).
+
+### Topic mastery API
+
+Levels per topic and checkpoints: `/api/me/mastery`, plus starting a checkpoint and answering it
+(answers never score). See [docs/api.md](docs/api.md#topic-mastery-api).
 
 ### Flashcards API
 
@@ -686,10 +707,19 @@ Docker installs all of these; there's nothing to install by hand. Versions are p
 Ollama 0.40.11 (runs `gemma4:e4b`), Maven 3.9.15 with Eclipse Temurin 25, and yt-dlp 2026.10.26
 (reads video captions, see SECURITY.md gap 20).
 
-**Quick read sources** (no library, called with Java's own HTTP client; all keyless):
+**Quick read sources** (no library, called with Java's own HTTP client; all keyless, OpenAlex
+optionally with a key):
 Wikipedia, Wikibooks and Wikiversity through MediaWiki's `api.php` with TextExtracts (text CC BY-SA
-4.0), and arXiv's query API (abstracts CC0 1.0). The Atom reply from arXiv is read with the JDK's
-own XML parser, locked down against XXE.
+4.0), arXiv's query API (abstracts CC0 1.0), and OpenAlex's works API (OpenAlex's data is CC0;
+each abstract is under its own work's license, and only CC BY, CC BY-SA, CC0 and public-domain
+works are used, credited to their authors). The Atom reply from arXiv is read with the JDK's own
+XML parser, locked down against XXE.
+
+**Credits for pictures:** the lead pictures on wiki Quick reads are files on
+[Wikimedia Commons](https://commons.wikimedia.org), shown only when Commons lists them as CC BY,
+CC BY-SA, CC0 or public domain. Each picture's caption names its author and license and links its
+Commons page, which has the full details. The pictures stay on Wikimedia's servers; BrainFeed
+only links them.
 
 ## Admin accounts
 
@@ -728,9 +758,10 @@ This is a class project, so scope is going to move around as we go. Rough direct
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions
    (Your videos → Review). **Done:** flashcards in the feed, written in the background from Quick
    reads, with a personal deck and Leitner-box reviews (Your videos → Flashcards)
-5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, Wikibooks, Wikiversity
-   and arXiv, each through its official keyless API (see "Quick reads" in docs/architecture.md for
-   why these four, and why OpenStax, Project Gutenberg, Open Library and NASA weren't used).
+5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, Wikibooks, Wikiversity,
+   arXiv and OpenAlex, each through its official API (see "Quick reads" in docs/architecture.md for
+   why these five, and why OpenStax, Project Gutenberg, Open Library and NASA weren't used), with
+   free pictures from Wikimedia Commons on the wiki cards.
    **Maybe next:** more open sources if one gets an official text API (OpenStax has none today)
 6. **Done:** add any topic. Users type a topic and get it in about a second; the LLM then
    reviews it in the background (better subject and search, harmful ones removed), so any subject
@@ -756,7 +787,8 @@ checked on the server; signed-in users earn points and a daily streak and show u
 leaderboard (or hide from it), and can report a wrong summary or quiz for an admin to rewrite.
 Signed-in users can also type any topic on the interests page and get it in about a second, new
 ones included; an AI reviews new topics afterwards and admins can remove them. The feed also
-shows Quick reads from Wikipedia, Wikibooks, Wikiversity and arXiv. Every few videos the
+shows Quick reads from Wikipedia, Wikibooks, Wikiversity, arXiv and OpenAlex, the wiki ones with a
+free picture from Wikimedia Commons when the page has one. Every few videos the
 feed also shows a few AI-written flashcards about the picked topics, written in the background from
 those Quick reads; signed-in users save them to their own deck and review it on a Leitner schedule. Accounts can turn on two-step
 verification with an authenticator app, and change their password or username.

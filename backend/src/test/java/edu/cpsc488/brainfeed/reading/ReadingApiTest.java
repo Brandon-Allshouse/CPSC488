@@ -70,6 +70,33 @@ class ReadingApiTest {
         assertEquals("arXiv", bySource.get("arxiv").get("sourceName").asText());
         assertEquals("CC0 1.0", bySource.get("arxiv").get("license").asText());
         assertEquals("https://en.wikiversity.org/?curid=2650", bySource.get("wikiversity").get("url").asText());
+        // no picture: an explicit null the page can check
+        assertTrue(bySource.get("arxiv").get("image").isNull());
+    }
+
+    @Test
+    void picturesAndOpenAlexCreditsAreSentWithTheReading() {
+        ReadingRepository readings = new ReadingRepository(TestDatabase.get());
+        readings.save(math, Source.WIKIPEDIA, ReadingSource.Found.page(18831, "Mathematics", TEXT)
+                .withImage(ReadingRepositoryTest.picture()));
+        readings.save(math, Source.OPENALEX, ReadingSource.Found.work("W3005917828", "Math research", TEXT,
+                "Ada Lovelace and others", 2020, "cc-by"));
+        JsonNode list = server.json(server.get("/api/readings?topics=" + math)).get("readings");
+        java.util.Map<String, JsonNode> bySource = new java.util.HashMap<>();
+        list.forEach(reading -> bySource.put(reading.get("source").asText(), reading));
+        JsonNode image = bySource.get("wikipedia").get("image");
+        assertEquals(WikiImageTest.URL, image.get("url").asText());
+        assertEquals(640, image.get("width").asInt());
+        assertEquals(640, image.get("height").asInt());
+        assertEquals("CC BY-SA 4.0", image.get("license").asText());
+        assertEquals("At09kg, Wattcle, Nefronus", image.get("artist").asText());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Photosynthesis_en.svg", image.get("filePage").asText());
+        JsonNode work = bySource.get("openalex");
+        assertEquals("https://openalex.org/works/W3005917828", work.get("url").asText());
+        assertEquals("CC BY", work.get("license").asText());
+        assertEquals("https://creativecommons.org/licenses/by/4.0/", work.get("licenseUrl").asText());
+        assertEquals("Ada Lovelace and others", work.get("authors").asText());
+        assertEquals(2020, work.get("year").asInt());
     }
 
     @Test

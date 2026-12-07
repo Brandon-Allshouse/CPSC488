@@ -29,9 +29,10 @@ class DatabaseMigrationTest {
         Database.migrate(oldDatabase);
 
         // Turn it into what a database from the old V1__schema.sql looked like: no missed-questions
-        // table, the old leaderboard index, none of the later foreign key indexes, and a history of
+        // tables, the old leaderboard index, none of the later foreign key indexes, and a history of
         // versioned files we no longer have.
         TestDatabase.exec("DROP TABLE " + SCHEMA + ".missed_question_clears");
+        TestDatabase.exec("DROP TABLE " + SCHEMA + ".missed_question_schedule");
         TestDatabase.exec("DROP INDEX " + SCHEMA + ".quiz_attempts_scores_idx");
         TestDatabase.exec("CREATE INDEX quiz_attempts_answered_at_idx ON " + SCHEMA + ".quiz_attempts (answered_at)");
         TestDatabase.exec("DROP INDEX " + SCHEMA + ".topics_created_by_idx, " + SCHEMA + ".admin_actions_admin_id_idx, "
@@ -63,6 +64,7 @@ class DatabaseMigrationTest {
         Database.migrate(oldDatabase);
 
         assertEquals(1, count("SELECT count(*) FROM pg_tables WHERE schemaname = '{s}' AND tablename = 'missed_question_clears'"));
+        assertEquals(1, count("SELECT count(*) FROM pg_tables WHERE schemaname = '{s}' AND tablename = 'missed_question_schedule'"));
         assertEquals(1, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_scores_idx'"));
         assertEquals(0, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname = 'quiz_attempts_answered_at_idx'"));
         // the foreign key indexes added 2026-11-29 reach databases that already have the tables

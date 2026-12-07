@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { BookOpen, ExternalLink } from 'lucide-react';
 import type { Reading, ReadingSourceId } from '../api/readings';
+import CommonsPicture from './CommonsPicture';
 
 interface Props {
   reading: Reading;
@@ -12,6 +13,7 @@ const LINK_TEXT: Record<ReadingSourceId, string> = {
   wikibooks: 'Read it in the book',
   wikiversity: 'Read the full lesson',
   arxiv: 'Read the paper',
+  openalex: 'See the work',
 };
 
 /** The card's element id. Reading ids are numbers, so it's always a safe id. */
@@ -23,6 +25,8 @@ export function readingCardId(readingId: number) {
  * The credit line each source's license asks for. The wikis are CC BY-SA: credit the site, link
  * the license and say we changed the text (we show only the opening, shortened). arXiv abstracts
  * are CC0, which asks for nothing, but we still name arXiv and thank it the way its API page asks.
+ * An OpenAlex abstract is under its own work's license (CC BY, CC BY-SA, CC0 or public domain),
+ * so it names the authors and year, and says where we found it.
  */
 function Credit({ reading }: Props) {
   const license = (
@@ -30,6 +34,15 @@ function Credit({ reading }: Props) {
       {reading.license}
     </a>
   );
+  if (reading.source === 'openalex') {
+    const year = typeof reading.year === 'number' ? ` (${reading.year})` : '';
+    return (
+      <p>
+        Abstract by {reading.authors ?? 'the authors'}
+        {year}, shortened. Shared under {license}. Found through OpenAlex.
+      </p>
+    );
+  }
   if (reading.source === 'arxiv') {
     return (
       <p>
@@ -46,8 +59,9 @@ function Credit({ reading }: Props) {
 }
 
 /**
- * A Quick read in the feed: the opening of a Wikipedia article, a Wikibooks or Wikiversity page,
- * or an arXiv abstract, as tall as a video card so scrolling and snapping work the same.
+ * A Quick read in the feed: the opening of a Wikipedia article, a Wikibooks or Wikiversity page
+ * (with its lead picture from Wikimedia Commons when it has a free one), or an arXiv or OpenAlex
+ * abstract, as tall as a video card so scrolling and snapping work the same.
  */
 function ReadingCard({ reading }: Props) {
   const titleId = `${readingCardId(reading.id)}-title`;
@@ -72,6 +86,7 @@ function ReadingCard({ reading }: Props) {
         <h2 id={titleId} className="text-xl font-semibold sm:text-2xl">
           {reading.title}
         </h2>
+        {reading.image && <CommonsPicture image={reading.image} alt={reading.title} />}
         <div className="reading-text flex flex-col gap-3 text-base leading-relaxed">
           {reading.extract.split('\n\n').map((paragraph, i) => (
             <p key={i}>{paragraph}</p>

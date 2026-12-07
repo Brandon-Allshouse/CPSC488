@@ -58,6 +58,36 @@ describe('flashcards API', () => {
     expect(result.signedIn).toBe(false);
   });
 
+  it('keeps cards from OpenAlex works and takes a bad picture off a card', async () => {
+    const image = {
+      url: 'https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg',
+      width: 748,
+      height: 501,
+      license: 'CC BY-SA 3.0',
+      artist: null,
+      file: 'Chloroplast-new.jpg',
+      filePage: 'https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg',
+    };
+    vi.mocked(request).mockResolvedValue({
+      signedIn: true,
+      cards: [
+        { ...feedCard(1), image },
+        { ...feedCard(2), image: { ...image, url: 'https://evil.example/x.jpg' } },
+        {
+          ...feedCard(3),
+          source: 'openalex',
+          url: 'https://openalex.org/works/W3005917828',
+          license: 'CC BY',
+          licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+        },
+      ],
+    });
+    const result = await fetchFeedFlashcards([3], 1);
+    expect(result.cards.map((card) => card.id)).toEqual([1, 2, 3]);
+    expect(result.cards[0].image).toEqual(image);
+    expect(result.cards[1].image).toBeNull();
+  });
+
   it('loads the deck from the signed-in user route', async () => {
     await fetchDeck();
     expect(request).toHaveBeenCalledWith('/api/me/flashcards');

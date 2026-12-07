@@ -11,6 +11,7 @@ import edu.cpsc488.brainfeed.auth.UserRepository;
 import edu.cpsc488.brainfeed.db.TestDatabase;
 import edu.cpsc488.brainfeed.reading.ReadingController;
 import edu.cpsc488.brainfeed.reading.ReadingRepository;
+import edu.cpsc488.brainfeed.reading.Source;
 import edu.cpsc488.brainfeed.study.QuizReportController;
 import edu.cpsc488.brainfeed.study.QuizReportRepository;
 import edu.cpsc488.brainfeed.study.StudyController;
@@ -195,7 +196,7 @@ class ModerationApiTest {
         for (String bad : new String[]{"visible", "HIDDEN", "active"}) {
             assertError(server.get("/api/admin/readings?status=" + bad), AdminController.BAD_READING_STATUS);
         }
-        assertEquals(4, names(server.get("/api/admin/readings?q=Space"), "readings", "source").size());
+        assertEquals(Source.values().length, names(server.get("/api/admin/readings?q=Space"), "readings", "source").size());
         assertEquals(List.of("arxiv"), names(server.get("/api/admin/readings?q=Space&source=arxiv"), "readings", "source"));
         for (String bad : new String[]{"WIKIPEDIA", "example.com", "wikipedia%27--"}) {
             assertError(server.get("/api/admin/readings?source=" + bad), AdminController.BAD_READING_SOURCE);

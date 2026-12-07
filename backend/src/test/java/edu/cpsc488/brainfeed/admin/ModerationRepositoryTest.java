@@ -189,7 +189,7 @@ class ModerationRepositoryTest {
         assertEquals("wikipedia", algebraRow.source());
         assertEquals("Wikipedia", algebraRow.sourceName());
         assertTrue(algebraRow.readingId() > 0);
-        assertEquals(4, admins.readings(AdminController.likePattern("Space"), 50).size());
+        assertEquals(Source.values().length, admins.readings(AdminController.likePattern("Space"), 50).size());
         // no article fits
         assertNull(all.get(2).url());
         assertNull(all.get(2).title());

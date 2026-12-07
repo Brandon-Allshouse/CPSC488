@@ -104,6 +104,7 @@ export const READING_SOURCE_FILTERS: [ReadingSourceFilter, string][] = [
   ['wikibooks', 'Wikibooks'],
   ['wikiversity', 'Wikiversity'],
   ['arxiv', 'arXiv'],
+  ['openalex', 'OpenAlex'],
 ];
 
 /** review = waiting or held, the ones an admin may need to act on. */

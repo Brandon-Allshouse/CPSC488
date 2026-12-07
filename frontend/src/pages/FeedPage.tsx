@@ -9,17 +9,22 @@ import UpNext from '../components/UpNext';
 import VideoCard, { videoCardId } from '../components/VideoCard';
 import ReadingCard from '../components/ReadingCard';
 import FlashcardFeedCard, { flashcardCardId } from '../components/FlashcardFeedCard';
+import ReviewFeedCard, { reviewCardId } from '../components/ReviewFeedCard';
+import CheckpointFeedCard, { checkpointCardId } from '../components/CheckpointFeedCard';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { countWatchedToday, formatCapped } from '@/lib/activity';
 import { useStableCallback } from '@/lib/useStableCallback';
 import PageLoading from '../components/PageLoading';
-import { CARDS_PER_GROUP, groupFlashcards, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
+import { CARDS_PER_GROUP, groupFlashcards, insertCheckpoints, interleaveFeed, itemIndexOfVideo, sameItem, VIDEOS_PER_READING, videoIndexAt } from '@/lib/feedItems';
 import { scrollBehavior } from '@/lib/motion';
+import { insertReviewCards } from '@/lib/reviewCards';
 import { useFeedPages } from '@/hooks/useFeedPages';
 import { usePlaylists } from '@/hooks/usePlaylists';
 import { useFeedFlashcards } from '@/hooks/useFeedFlashcards';
+import { useFeedReview } from '@/hooks/useFeedReview';
 import { useReadings } from '@/hooks/useReadings';
+import { useReadyCheckpoints } from '@/hooks/useReadyCheckpoints';
 import { useSavedVideos } from '@/hooks/useSavedVideos';
 import { useTopics } from '@/hooks/useTopics';
 import { useVideoFeedback } from '@/hooks/useVideoFeedback';
@@ -87,6 +92,8 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const [focusNotebook, setFocusNotebook] = useState(false);
   // Set when Your videos was opened from a "Flashcards" link, so it opens on that tab.
   const [focusFlashcards, setFocusFlashcards] = useState(false);
+  // Set when Your videos was opened from a "Mastery" link, so it opens on that tab.
+  const [focusMastery, setFocusMastery] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -110,7 +117,16 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
   const flashcards = useFeedFlashcards(topicIds, seed,
     Math.ceil(videos.length / VIDEOS_PER_READING) * CARDS_PER_GROUP, user?.id ?? null);
   const flashcardGroups = useMemo(() => groupFlashcards(flashcards.cards), [flashcards.cards]);
-  const items = useMemo(() => interleaveFeed(videos, readings, flashcardGroups), [videos, readings, flashcardGroups]);
+  // Missed quiz questions due for review, one Review card per 10 videos (signed in only).
+  const reviewSlots = useFeedReview(user?.id ?? null, videos.length);
+  // Signed-in users with a topic checkpoint unlocked get a "Checkpoint ready" card now and then.
+  const readyCheckpoints = useReadyCheckpoints(user?.id ?? null);
+  // Both helpers count videos, not items, so their order doesn't move either kind of card.
+  const items = useMemo(
+    () => insertCheckpoints(
+      insertReviewCards(interleaveFeed(videos, readings, flashcardGroups), reviewSlots), readyCheckpoints),
+    [videos, readings, flashcardGroups, reviewSlots, readyCheckpoints],
+  );
   // Readings and flashcards load on their own, so they can arrive after someone has scrolled past them, and a
   // video saved from "Your videos" can be added at the top. Either moves the cards below it down
   // one; keep the card that was on screen in view instead of letting the feed jump.
@@ -218,6 +234,9 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     return () => clearTimeout(timer);
   }, [openedVideoId]);
 
+  // Stable, since it's passed to every Review card.
+  const openReviewVideo = useStableCallback(openSavedVideo);
+
   // Stable, since it's passed to every VideoCard (for the quiz's "See the leaderboard").
   const showLeaderboard = useStableCallback(() => setView('leaderboard'));
 
@@ -254,9 +273,10 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
     user,
     onBack: () => setView('feed'),
     onEditInterests,
-    onShowLikedVideos: () => { setFocusNotebook(false); setFocusFlashcards(false); setView('liked'); },
-    onShowNotebook: () => { setFocusNotebook(true); setFocusFlashcards(false); setView('liked'); },
-    onShowFlashcards: user ? () => { setFocusNotebook(false); setFocusFlashcards(true); setView('liked'); } : undefined,
+    onShowLikedVideos: () => { setFocusNotebook(false); setFocusFlashcards(false); setFocusMastery(false); setView('liked'); },
+    onShowNotebook: () => { setFocusNotebook(true); setFocusFlashcards(false); setFocusMastery(false); setView('liked'); },
+    onShowFlashcards: user ? () => { setFocusNotebook(false); setFocusFlashcards(true); setFocusMastery(false); setView('liked'); } : undefined,
+    onShowMastery: user ? () => { setFocusNotebook(false); setFocusFlashcards(false); setFocusMastery(true); setView('liked'); } : undefined,
     onShowLeaderboard: showLeaderboard,
     onShowHistory: () => setView('history'),
     onShowAdmin: () => setView('admin'),
@@ -271,6 +291,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           {...navigation}
           focusNotebook={focusNotebook}
           focusFlashcards={focusFlashcards}
+          focusMastery={focusMastery}
           onOpenVideo={openSavedVideo}
           onRemoveNotebookVideo={removeNotebookVideo}
           playlists={playlists}
@@ -299,6 +320,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
         onShowLikedVideos={navigation.onShowLikedVideos}
         onShowNotebook={navigation.onShowNotebook}
         onShowFlashcards={navigation.onShowFlashcards}
+        onShowMastery={navigation.onShowMastery}
         onShowLeaderboard={navigation.onShowLeaderboard}
         onShowHistory={navigation.onShowHistory}
         onShowAdmin={navigation.onShowAdmin}
@@ -315,6 +337,7 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
           onShowLikedVideos={navigation.onShowLikedVideos}
           onShowNotebook={navigation.onShowNotebook}
           onShowFlashcards={navigation.onShowFlashcards}
+          onShowMastery={navigation.onShowMastery}
           onShowHistory={navigation.onShowHistory}
           onShowLeaderboard={navigation.onShowLeaderboard}
           onShowAdmin={navigation.onShowAdmin}
@@ -352,6 +375,12 @@ export default function FeedPage({ topicIds, user, onEditInterests, onAddTopic, 
               }
               if (item.kind === 'flashcards') {
                 return <FlashcardFeedCard key={flashcardCardId(item.cards)} cards={item.cards} signedIn={flashcards.signedIn} />;
+              }
+              if (item.kind === 'review') {
+                return <ReviewFeedCard key={reviewCardId(item.question)} question={item.question} onOpenVideo={openReviewVideo} />;
+              }
+              if (item.kind === 'checkpoint') {
+                return <CheckpointFeedCard key={checkpointCardId(item.topic)} topic={item.topic} />;
               }
               const video = item.video;
               return (

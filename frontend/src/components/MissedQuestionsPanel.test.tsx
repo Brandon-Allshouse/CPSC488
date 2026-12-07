@@ -26,8 +26,8 @@ const list: MissedQuestions = {
     },
   ],
 };
-const right: RetryResult = { correct: true, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: true };
-const wrong: RetryResult = { correct: false, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: false };
+const right: RetryResult = { correct: true, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: true, dueAt: null };
+const wrong: RetryResult = { correct: false, answerIndex: 0, explanation: 'Vertex form shows the turning point.', cleared: false, dueAt: '2026-11-21T10:00:00Z' };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -94,6 +94,15 @@ it('keeps a question with the explanation after a wrong retry', async () => {
   expect(within(question('What is the vertex form?')).getByLabelText('Correct answer')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
   expect(toReview()).toContain('3');
+});
+
+it('says when a wrong retry brings the question back to the feed', async () => {
+  // the same schedule as the feed's Review cards: a wrong retry here pushes it back too
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ ...wrong, dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() });
+  show();
+  await screen.findByText('What is the vertex form?');
+  fireEvent.click(within(question('What is the vertex form?')).getByRole('button', { name: /^x\^2/ }));
+  expect(await screen.findByText(/stays on your list and comes back in your feed tomorrow\./)).toBeTruthy();
 });
 
 it('sends only one retry when an option is double-clicked', async () => {
@@ -184,7 +193,7 @@ it('renders LLM and YouTube text as plain text, never HTML', async () => {
       { youtubeId: 'video000003', videoTitle: sneaky, creator: sneaky, questionIndex: 0, question: sneaky, options: [sneaky, 'b', 'c', 'd'], yourChoice: 1, missedAt: '2026-11-20T12:00:00Z' },
     ] }],
   });
-  vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: false, answerIndex: 0, explanation: sneaky, cleared: false });
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: false, answerIndex: 0, explanation: sneaky, cleared: false, dueAt: '2026-11-21T10:00:00Z' });
   const { container } = show();
   expect((await screen.findAllByText(sneaky, { exact: false })).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('button', { name: /^c/ }));

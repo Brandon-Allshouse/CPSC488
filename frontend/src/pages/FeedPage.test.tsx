@@ -13,6 +13,8 @@ import {
 import { clearWatchHistory, fetchWatchHistory, recordWatch } from '../api/history';
 import { fetchReadings, type Reading } from '../api/readings';
 import { fetchFeedFlashcards } from '../api/flashcards';
+import { fetchDueQuestions, retryMissedQuestion } from '../api/missedQuestions';
+import { fetchMastery, type MasteryOverview } from '../api/mastery';
 import { scrollInto, useFakeIntersectionObserver, keepObserversOf } from '../test/fakeIntersectionObserver';
 import { addToPlaylist, createPlaylist, fetchMyPlaylists, type Playlist } from '../api/playlists';
 import { fetchSavedVideos, removeSavedVideo, saveVideo } from '../api/savedVideos';
@@ -28,6 +30,11 @@ vi.mock('@/lib/format', async (importOriginal) => {
 });
 
 vi.mock('../api/studyNotes', () => ({ fetchStudyNotes: vi.fn().mockResolvedValue([]), saveStudyNote: vi.fn() }));
+vi.mock('../api/missedQuestions', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../api/missedQuestions')>(),
+  fetchDueQuestions: vi.fn(),
+  retryMissedQuestion: vi.fn(),
+}));
 
 vi.mock('../api/savedVideos', () => ({
   fetchSavedVideos: vi.fn().mockResolvedValue([]),
@@ -90,6 +97,8 @@ vi.mock('../api/flashcards', () => ({
   addToDeck: vi.fn(),
 }));
 
+vi.mock('../api/mastery', async (load) => ({ ...await load<typeof import('../api/mastery')>(), fetchMastery: vi.fn(), startCheckpoint: vi.fn() }));
+
 // The Up next column repeats the feed's titles; it has its own tests in UpNext.test.tsx. The
 // props it gets are checked here, for the video positions with Quick reads in between.
 vi.mock('../components/UpNext', () => ({ default: vi.fn(() => null) }));
@@ -120,6 +129,10 @@ function makeVideo(n: number): Video {
     publishedAt: '2026-01-15T10:00:00Z',
   };
 }
+
+const noLevels: MasteryOverview = {
+  maxLevel: 5, summary: { topics: 0, atLevelTwo: 0, ready: 0, needsPractice: 0 }, openCheckpoint: null, subjects: [],
+};
 
 const onEditInterests = vi.fn();
 const onLogout = vi.fn();
@@ -153,6 +166,8 @@ beforeEach(() => {
   vi.mocked(createPlaylist).mockReset();
   vi.mocked(fetchReadings).mockReset().mockResolvedValue([]);
   vi.mocked(fetchFeedFlashcards).mockReset().mockResolvedValue({ signedIn: false, cards: [] });
+  vi.mocked(fetchDueQuestions).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchMastery).mockReset().mockResolvedValue(noLevels);
 });
 
 afterEach(() => {
@@ -1240,6 +1255,66 @@ describe('FeedPage Flashcards cards', () => {
   });
 });
 
+describe('FeedPage Review cards', () => {
+  const due = {
+    youtubeId: 'missed00001',
+    videoTitle: 'Photosynthesis basics',
+    creator: 'Test Channel',
+    questionIndex: 0,
+    question: 'What do plants use?',
+    options: ['Sand', 'Sunlight', 'Salt', 'Rocks'],
+    yourChoice: 2,
+    missedAt: '2026-12-01T12:00:00Z',
+    misses: 0,
+  };
+  const tenVideos = { videos: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(makeVideo), nextPage: null, fetching: false };
+
+  async function feedCards(user: typeof testUser | null) {
+    const { container, scrollToBottom } = renderFeed(user);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 10');
+    await settle();
+    return [...container.querySelectorAll('.feed-list > .video-card')];
+  }
+
+  it('puts a due missed question after the sixth video for signed-in users', async () => {
+    vi.mocked(fetchDueQuestions).mockResolvedValue([due]);
+    vi.mocked(fetchFeed).mockResolvedValue(tenVideos);
+    const cards = await feedCards(testUser);
+    expect(fetchDueQuestions).toHaveBeenCalledWith(1);
+    const review = cards.findIndex((card) => card.classList.contains('review-feed-card'));
+    expect(within(cards[review - 1] as HTMLElement).getByText('Test video 6')).toBeTruthy();
+    expect(within(cards[review] as HTMLElement).getByText('What do plants use?')).toBeTruthy();
+    expect(within(cards[review] as HTMLElement).getByText('Photosynthesis basics')).toBeTruthy();
+  });
+
+  it('answers through the same retry as the Review tab', async () => {
+    vi.mocked(fetchDueQuestions).mockResolvedValue([due]);
+    vi.mocked(retryMissedQuestion).mockResolvedValue({ correct: true, answerIndex: 1, explanation: 'Plants use sunlight.', cleared: true, dueAt: null });
+    vi.mocked(fetchFeed).mockResolvedValue(tenVideos);
+    await feedCards(testUser);
+    fireEvent.click(screen.getByRole('button', { name: /Sunlight/ }));
+    expect(await screen.findByText('Cleared.')).toBeTruthy();
+    expect(retryMissedQuestion).toHaveBeenCalledWith('missed00001', 0, 1);
+  });
+
+  it('shows no Review card when nothing is due', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue(tenVideos);
+    const cards = await feedCards(testUser);
+    expect(fetchDueQuestions).toHaveBeenCalled();
+    expect(cards).toHaveLength(10);
+    expect(document.querySelector('.review-feed-card')).toBeNull();
+  });
+
+  it('never asks for guests', async () => {
+    vi.mocked(fetchDueQuestions).mockResolvedValue([due]);
+    vi.mocked(fetchFeed).mockResolvedValue(tenVideos);
+    await feedCards(null);
+    expect(fetchDueQuestions).not.toHaveBeenCalled();
+    expect(document.querySelector('.review-feed-card')).toBeNull();
+  });
+});
+
 describe('FeedPage Quick reads', () => {
   const reading: Reading = {
     id: 3,
@@ -1382,5 +1457,50 @@ describe('FeedPage Quick reads', () => {
     await screen.findByText('Test video 6');
     expect(container.querySelector('.reading-card')).toBeNull();
     expect(screen.queryByText('Network down')).toBeNull();
+  });
+});
+
+describe('FeedPage checkpoint cards', () => {
+  const ready: MasteryOverview = {
+    maxLevel: 5, summary: { topics: 1, atLevelTwo: 0, ready: 1, needsPractice: 0 }, openCheckpoint: null,
+    subjects: [{
+      subjectId: 1, subject: 'Math', own: null, topicsAtLevelTwo: 0,
+      topics: [{
+        topicId: 25, topic: 'Algebra 2', parent: null, level: 1, nextLevel: 2, rightAnswers: 3, rightNeeded: 3,
+        videos: 2, videosNeeded: 2, status: 'ready', hint: 'Ready.', retryAt: null, needsPractice: false, lastPracticed: null,
+      }],
+    }],
+  };
+  const tenVideos = Array.from({ length: 10 }, (_, i) => makeVideo(i + 1));
+
+  it('puts a ready checkpoint after the ninth video for signed-in users', async () => {
+    vi.mocked(fetchMastery).mockResolvedValue(ready);
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: tenVideos, nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 10');
+    await waitFor(() => expect(container.querySelector('.checkpoint-feed-card')).not.toBeNull());
+    const cards = [...container.querySelectorAll('.feed-list > .video-card')];
+    expect(cards.indexOf(container.querySelector('.checkpoint-feed-card')!)).toBe(9);
+    expect(within(cards[9] as HTMLElement).getByRole('heading', { name: 'Checkpoint ready: Algebra 2' })).toBeTruthy();
+  });
+
+  it('asks guests for nothing and shows no checkpoint card', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: tenVideos, nextPage: null, fetching: false });
+    const { container, scrollToBottom } = renderFeed(null);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 10');
+    expect(fetchMastery).not.toHaveBeenCalled();
+    expect(container.querySelector('.checkpoint-feed-card')).toBeNull();
+  });
+
+  it('opens Mastery from the Profile menu', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [], nextPage: null, fetching: false });
+    renderFeed();
+    fireEvent.click(screen.getByText('Profile'));
+    fireEvent.click(menuItem('Mastery'));
+    expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Mastery' }).getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByText(/No levels yet/)).toBeTruthy();
   });
 });

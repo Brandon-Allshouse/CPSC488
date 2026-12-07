@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { addToDeck, type FeedFlashcard } from '../api/flashcards';
+import type { ReadingImage } from '../api/readings';
 import FlashcardFeedCard, { flashcardCardId } from './FlashcardFeedCard';
 
 vi.mock('../api/flashcards', () => ({ addToDeck: vi.fn() }));
@@ -27,6 +28,16 @@ function card(id: number, extra: Partial<FeedFlashcard> = {}): FeedFlashcard {
 
 const cards = [card(1), card(2), card(3, { saved: true, topicName: 'Chemistry' })];
 
+const picture: ReadingImage = {
+  url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/55/Photosynthesis_en.svg/960px-Photosynthesis_en.svg.png',
+  width: 640,
+  height: 640,
+  license: 'CC BY-SA 4.0',
+  artist: 'At09kg',
+  file: 'Photosynthesis en.svg',
+  filePage: 'https://commons.wikimedia.org/wiki/File:Photosynthesis_en.svg',
+};
+
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
@@ -42,6 +53,26 @@ describe('FlashcardFeedCard', () => {
     expect(page.getAttribute('rel')).toContain('noopener');
     expect(screen.getByRole('link', { name: 'CC BY-SA 4.0' }).getAttribute('href')).toBe(cards[0].licenseUrl);
     expect(screen.getByText(/on Wikibooks/)).toBeTruthy();
+  });
+
+  it('shows the picture of the reading a card came from, with its credit', () => {
+    render(<FlashcardFeedCard cards={[card(1, { image: picture }), card(2)]} signedIn={false} />);
+    const img = screen.getByRole('img', { name: 'Cell biology' });
+    expect(img.getAttribute('src')).toBe(picture.url);
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(screen.getByRole('link', { name: /Wikimedia Commons/ }).getAttribute('href')).toBe(picture.filePage);
+    // the next card's reading has no picture
+    fireEvent.click(screen.getByRole('button', { name: 'Next card' }));
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('hides a picture that fails to load', () => {
+    render(<FlashcardFeedCard cards={[card(1, { image: picture })]} signedIn={false} />);
+    fireEvent.error(screen.getByRole('img'));
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(/Wikimedia Commons/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Front: Term 1/ })).toBeTruthy();
   });
 
   it('flips a card and steps through them, each starting front side up', () => {

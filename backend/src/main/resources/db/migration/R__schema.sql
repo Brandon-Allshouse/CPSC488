@@ -669,6 +669,29 @@ CREATE TABLE IF NOT EXISTS missed_question_clears (
 -- for the cascade: removing a topic deletes every quiz under it
 CREATE INDEX IF NOT EXISTS missed_question_clears_youtube_id_idx ON missed_question_clears (youtube_id);
 
+-- When a missed question comes back in the feed's Review cards (review/ReviewSchedule). No row
+-- means it hasn't been retried wrong yet: it's due once the first miss is 10 minutes old. Each
+-- wrong retry (feed or Review tab) adds one to misses and pushes due_at 1, 3, then 7 days out.
+-- A right retry clears the question and deletes this row. Like the clears it references
+-- video_study, so a banned or rewritten quiz takes its schedule with it.
+CREATE TABLE IF NOT EXISTS missed_question_schedule (
+    user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    youtube_id     TEXT        NOT NULL REFERENCES video_study (youtube_id) ON DELETE CASCADE,
+    -- same 0-4 as quiz_attempts.question_index
+    question_index SMALLINT    NOT NULL CHECK (question_index BETWEEN 0 AND 4),
+    -- ReviewSchedule.MAX_MISSES: the count stops there, so retrying wrong forever can't overflow it
+    misses         SMALLINT    NOT NULL CHECK (misses BETWEEN 1 AND 1000),
+    due_at         TIMESTAMPTZ NOT NULL,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, youtube_id, question_index),
+    -- ReviewSchedule's gaps are 1 to 7 days, always counted from the wrong retry
+    CONSTRAINT missed_question_schedule_gap CHECK (
+        due_at BETWEEN updated_at + interval '1 day' AND updated_at + interval '7 days')
+);
+
+-- for the cascade when a quiz is deleted
+CREATE INDEX IF NOT EXISTS missed_question_schedule_youtube_id_idx ON missed_question_schedule (youtube_id);
+
 
 -- =================================================================================================
 -- Quiz reports
@@ -833,7 +856,7 @@ ALTER TABLE admin_actions ADD COLUMN IF NOT EXISTS admin_deleted BOOLEAN NOT NUL
 ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'wikipedia';
 ALTER TABLE topic_readings DROP CONSTRAINT IF EXISTS topic_readings_source_valid;
 ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_source_valid
-    CHECK (source IN ('wikipedia', 'wikibooks', 'wikiversity', 'arxiv'));
+    CHECK (source IN ('wikipedia', 'wikibooks', 'wikiversity', 'arxiv', 'openalex'));
 -- one reading per topic and source, where it used to be one per topic
 DO $$
 BEGIN
@@ -854,17 +877,33 @@ BEGIN
     END IF;
 END $$;
 -- arXiv papers have ids like 2301.01234 or hep-th/9812234 instead of a numeric page_id
--- (Source.ARXIV_ID). The link is built from it, so only these characters are allowed.
+-- (Source.ARXIV_ID), and OpenAlex works ids like W4250109367 (Source.OPENALEX_ID). The link is
+-- built from it, so only these characters are allowed.
 ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS item_key TEXT
     CONSTRAINT topic_readings_item_key_valid CHECK (item_key ~ '^[A-Za-z0-9./-]{1,40}$');
+-- OpenAlex works each have their own license (OpenAlex's own name for it, Source.OPENALEX_LICENSES)
+-- and authors to credit, and usually a year. Only OpenAlex rows have them (see found_or_not).
+-- Plain text cut by OpenAlexClient: no control characters.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS item_license TEXT
+    CONSTRAINT topic_readings_item_license_valid CHECK (item_license IN ('cc-by', 'cc-by-sa', 'cc0', 'public-domain'));
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS authors TEXT
+    CONSTRAINT topic_readings_authors_valid CHECK (char_length(authors) BETWEEN 1 AND 200 AND authors !~ '[[:cntrl:]]');
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS published_year SMALLINT
+    CONSTRAINT topic_readings_published_year_range CHECK (published_year BETWEEN 1000 AND 2200);
 -- Found (title, text and the id its source links by) or not found (none of them), never half of
--- each. The wikis link by page_id, arXiv by item_key.
+-- each. The wikis link by page_id, arXiv and OpenAlex by item_key; an OpenAlex work also needs its
+-- license and authors, and only OpenAlex rows have those.
 ALTER TABLE topic_readings DROP CONSTRAINT IF EXISTS topic_readings_found_or_not;
 ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_found_or_not CHECK (
-    (page_id IS NULL AND item_key IS NULL AND title IS NULL AND extract IS NULL)
-    OR (title IS NOT NULL AND extract IS NOT NULL AND CASE WHEN source = 'arxiv'
-        THEN item_key IS NOT NULL AND page_id IS NULL
-        ELSE page_id IS NOT NULL AND item_key IS NULL END));
+    (page_id IS NULL AND item_key IS NULL AND title IS NULL AND extract IS NULL
+        AND item_license IS NULL AND authors IS NULL AND published_year IS NULL)
+    OR (title IS NOT NULL AND extract IS NOT NULL AND CASE
+        WHEN source = 'arxiv' THEN item_key IS NOT NULL AND page_id IS NULL
+            AND item_license IS NULL AND authors IS NULL AND published_year IS NULL
+        WHEN source = 'openalex' THEN item_key IS NOT NULL AND page_id IS NULL
+            AND item_license IS NOT NULL AND authors IS NOT NULL
+        ELSE page_id IS NOT NULL AND item_key IS NULL
+            AND item_license IS NULL AND authors IS NULL AND published_year IS NULL END));
 -- An admin hid this one reading (one source for one topic). topics.reading_hidden (below) still
 -- hides every source's reading for a topic. Refreshes update the row in place, so this stays.
 ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
@@ -874,6 +913,35 @@ ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFA
 -- the old pick for 30 days (the first time: Wikibooks and Wikiversity, version 2, 2026-12-05).
 ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS picker_version SMALLINT
     CONSTRAINT topic_readings_picker_version_range CHECK (picker_version BETWEEN 1 AND 1000);
+
+-- A wiki reading's lead picture: a freely licensed file on Wikimedia Commons (reading/CommonsImages,
+-- reading/WikiImage). The browser loads it straight from upload.wikimedia.org, so the URL is held to
+-- the exact shapes Commons uses there (the same pattern as WikiImage.URL), and the card always shows
+-- the credit the license asks for: the artist (plain text, may be unknown), the short license name
+-- and a link to the file's Commons page, built from image_file. Existing rows got theirs when the
+-- wikis' picker versions went up (Wikipedia 2, Wikibooks and Wikiversity 3, 2026-12-06), at the
+-- refresher's usual pace.
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_url TEXT
+    CONSTRAINT topic_readings_image_url_valid CHECK (char_length(image_url) <= 2000 AND image_url ~
+        '^https://upload\.wikimedia\.org/wikipedia/commons/(thumb/[0-9a-f]/[0-9a-f]{2}/[A-Za-z0-9._~%-]*\.[A-Za-z]{3,4}/[0-9]{2,4}px-[A-Za-z0-9._~%-]*\.[A-Za-z]{3,4}|[0-9a-f]/[0-9a-f]{2}/[A-Za-z0-9._~%-]*\.[A-Za-z]{3,4})$');
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_width SMALLINT
+    CONSTRAINT topic_readings_image_width_range CHECK (image_width BETWEEN 1 AND 4000);
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_height SMALLINT
+    CONSTRAINT topic_readings_image_height_range CHECK (image_height BETWEEN 1 AND 4000);
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_license TEXT
+    CONSTRAINT topic_readings_image_license_valid CHECK (char_length(image_license) BETWEEN 1 AND 60 AND image_license !~ '[[:cntrl:]]');
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_artist TEXT
+    CONSTRAINT topic_readings_image_artist_valid CHECK (char_length(image_artist) BETWEEN 1 AND 150 AND image_artist !~ '[[:cntrl:]]');
+-- with spaces and without "File:"; none of the characters that could change the link's path
+ALTER TABLE topic_readings ADD COLUMN IF NOT EXISTS image_file TEXT
+    CONSTRAINT topic_readings_image_file_valid CHECK (char_length(image_file) BETWEEN 1 AND 240 AND image_file !~ '[[:cntrl:]#<>|{}/:_]|\[|\]');
+-- All of the picture or none of it (the artist may be unknown), and only on a found wiki reading.
+ALTER TABLE topic_readings DROP CONSTRAINT IF EXISTS topic_readings_image_complete;
+ALTER TABLE topic_readings ADD CONSTRAINT topic_readings_image_complete CHECK (
+    (image_url IS NULL AND image_width IS NULL AND image_height IS NULL AND image_license IS NULL
+        AND image_artist IS NULL AND image_file IS NULL)
+    OR (image_url IS NOT NULL AND image_width IS NOT NULL AND image_height IS NOT NULL AND image_license IS NOT NULL
+        AND image_file IS NOT NULL AND title IS NOT NULL AND source IN ('wikipedia', 'wikibooks', 'wikiversity')));
 
 -- The Wikipedia article for a seeded topic whose name alone finds the wrong one or none (Quick
 -- reads, reading/ReadingRefresher): "Space" finds the idea of space, not outer space, and
@@ -1013,6 +1081,81 @@ CREATE TABLE IF NOT EXISTS user_flashcards (
 CREATE INDEX IF NOT EXISTS user_flashcards_card_id_idx ON user_flashcards (card_id);
 -- the deck list reads one user's cards soonest due first
 CREATE INDEX IF NOT EXISTS user_flashcards_due_idx ON user_flashcards (user_id, due_at);
+
+
+-- =================================================================================================
+-- Topic mastery
+-- =================================================================================================
+
+-- Earned levels per topic (mastery/MasteryRepository; the rules are in MasteryRules and in
+-- docs/api.md "Topic mastery API"). Level 1 isn't stored: it comes from quiz_attempts (the first
+-- right first answer in a topic), and so does the progress toward the next checkpoint. A row only
+-- appears when a checkpoint in the topic finishes: a pass sets the new level, a fail keeps the
+-- level and sets last_failed_at, which starts the 1 hour wait. Levels are never taken away.
+-- Private to the user; deleting the account or the topic deletes these.
+CREATE TABLE IF NOT EXISTS topic_mastery (
+    user_id          BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    topic_id         INT         NOT NULL REFERENCES topics (id) ON DELETE CASCADE,
+    -- MasteryRules.MAX_LEVEL is 5
+    level            SMALLINT    NOT NULL CHECK (level BETWEEN 1 AND 5),
+    -- right answers count toward the next checkpoint from here
+    level_reached_at TIMESTAMPTZ NOT NULL,
+    last_failed_at   TIMESTAMPTZ,
+    PRIMARY KEY (user_id, topic_id)
+);
+
+-- for the cascade when a topic is removed (the primary key starts with user_id)
+CREATE INDEX IF NOT EXISTS topic_mastery_topic_id_idx ON topic_mastery (topic_id);
+
+-- One 5-question test between two levels. Open while finished_at is NULL, for 30 minutes at most
+-- (MasteryRules.CHECKPOINT_TIME). result says how it ended: passed or failed (at most one wrong
+-- passes), expired (time ran out with nothing answered, so no wait), or void (every question was
+-- dropped because its quiz was deleted, so neither).
+CREATE TABLE IF NOT EXISTS mastery_checkpoints (
+    id          BIGSERIAL   PRIMARY KEY,
+    user_id     BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    topic_id    INT         NOT NULL REFERENCES topics (id) ON DELETE CASCADE,
+    -- the level it leads up from; there's nothing past 5
+    from_level  SMALLINT    NOT NULL CHECK (from_level BETWEEN 1 AND 4),
+    started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ,
+    result      TEXT        CHECK (result IN ('passed', 'failed', 'expired', 'void')),
+    CONSTRAINT mastery_checkpoints_finished_has_result CHECK ((finished_at IS NULL) = (result IS NULL)),
+    CONSTRAINT mastery_checkpoints_time CHECK (expires_at > started_at AND expires_at <= started_at + interval '1 hour')
+);
+
+-- One open checkpoint per user. The repository already takes turns on a lock of the user's row;
+-- this makes it hold even for a code path that forgets.
+CREATE UNIQUE INDEX IF NOT EXISTS mastery_checkpoints_one_open ON mastery_checkpoints (user_id) WHERE finished_at IS NULL;
+-- the 10-a-day limit counts one user's recent starts; also serves the user_id foreign key
+CREATE INDEX IF NOT EXISTS mastery_checkpoints_user_started_idx ON mastery_checkpoints (user_id, started_at);
+-- for the cascade when a topic is removed
+CREATE INDEX IF NOT EXISTS mastery_checkpoints_topic_id_idx ON mastery_checkpoints (topic_id);
+
+-- A checkpoint's questions point into a video's quiz (like quiz_attempts) and hold the answer once
+-- given. The answer key stays in video_study and is read when grading, never copied here. It
+-- references video_study, so a quiz deleted mid-checkpoint (rewritten or banned) takes its
+-- question out with it, and the checkpoint is graded on what's left.
+CREATE TABLE IF NOT EXISTS mastery_checkpoint_questions (
+    checkpoint_id  BIGINT      NOT NULL REFERENCES mastery_checkpoints (id) ON DELETE CASCADE,
+    -- MasteryRules.CHECKPOINT_QUESTIONS is 5
+    position       SMALLINT    NOT NULL CHECK (position BETWEEN 0 AND 4),
+    youtube_id     TEXT        NOT NULL REFERENCES video_study (youtube_id) ON DELETE CASCADE,
+    -- same ranges as quiz_attempts
+    question_index SMALLINT    NOT NULL CHECK (question_index BETWEEN 0 AND 4),
+    choice         SMALLINT    CHECK (choice BETWEEN 0 AND 3),
+    correct        BOOLEAN,
+    answered_at    TIMESTAMPTZ,
+    PRIMARY KEY (checkpoint_id, position),
+    CONSTRAINT mastery_checkpoint_questions_once UNIQUE (checkpoint_id, youtube_id, question_index),
+    -- answered all at once or not at all
+    CONSTRAINT mastery_checkpoint_questions_answer CHECK (
+        (choice IS NULL) = (correct IS NULL) AND (choice IS NULL) = (answered_at IS NULL))
+);
+
+-- for the cascade when a quiz is deleted (the primary key starts with checkpoint_id)
+CREATE INDEX IF NOT EXISTS mastery_checkpoint_questions_youtube_id_idx ON mastery_checkpoint_questions (youtube_id);
 
 
 -- =================================================================================================

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, request } from './client';
-import { fetchMissedQuestions, retryMissedQuestion } from './missedQuestions';
+import { fetchDueQuestions, fetchMissedQuestions, retryMissedQuestion } from './missedQuestions';
 
 vi.mock('./client', async (load) => ({ ...await load<typeof import('./client')>(), request: vi.fn() }));
 beforeEach(() => vi.resetAllMocks());
@@ -11,6 +11,12 @@ describe('missed questions API', () => {
     vi.mocked(request).mockResolvedValue({ total: 0, topics: [] });
     await expect(fetchMissedQuestions()).resolves.toEqual({ total: 0, topics: [] });
     expect(request).toHaveBeenCalledWith('/api/me/missed-questions');
+  });
+
+  it('loads the due questions for the feed with a limit', async () => {
+    vi.mocked(request).mockResolvedValue({ questions: [] });
+    await expect(fetchDueQuestions(3)).resolves.toEqual([]);
+    expect(request).toHaveBeenCalledWith('/api/me/review/due?limit=3');
   });
 
   it('sends only the question and choice for a retry', async () => {

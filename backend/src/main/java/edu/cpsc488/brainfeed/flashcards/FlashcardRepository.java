@@ -2,7 +2,9 @@ package edu.cpsc488.brainfeed.flashcards;
 
 import edu.cpsc488.brainfeed.ClientIp;
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.reading.ReadingRepository;
 import edu.cpsc488.brainfeed.reading.Source;
+import edu.cpsc488.brainfeed.reading.WikiImage;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -53,10 +55,12 @@ public class FlashcardRepository {
 
     /**
      * One card for the feed, with where it came from so the page can credit the source like a
-     * Quick read. Every text field is untrusted (LLM or the source site): plain text only.
+     * Quick read, and that reading's picture (or null). Every text field is untrusted (LLM or the
+     * source site): plain text only.
      */
     public record FeedCard(long id, String front, String back, int topicId, String topicName, String source,
-                           String sourceName, String license, String licenseUrl, String title, String url) {
+                           String sourceName, String license, String licenseUrl, String title, String url,
+                           WikiImage image) {
     }
 
     /** A set as admins see it, cards included, so they can judge it before rewriting it. */
@@ -202,7 +206,8 @@ public class FlashcardRepository {
     public List<FeedCard> forTopics(Collection<Integer> topicIds, long seed, int limit, int offset) {
         String sql = """
                 SELECT f.id, f.front, f.back, t.id AS topic_id, t.name AS topic_name, r.source, r.page_id,
-                       r.item_key, r.title
+                       r.item_key, r.title, r.item_license, r.image_url, r.image_width, r.image_height,
+                       r.image_license, r.image_artist, r.image_file
                 FROM flashcards f
                 JOIN flashcard_sets s ON s.id = f.set_id
                 JOIN topic_readings r ON r.id = s.reading_id AND r.title = s.title
@@ -242,12 +247,13 @@ public class FlashcardRepository {
         Source source = found.get();
         long pageId = rs.getLong("page_id");
         String url = source.link(rs.wasNull() ? null : pageId, rs.getString("item_key"));
-        if (url == null) {
+        Optional<Source.License> license = source.licenseFor(rs.getString("item_license"));
+        if (url == null || license.isEmpty()) {
             return Optional.empty();
         }
         return Optional.of(new FeedCard(rs.getLong("id"), rs.getString("front"), rs.getString("back"),
                 rs.getInt("topic_id"), rs.getString("topic_name"), source.id(), source.displayName(),
-                source.license().label(), source.license().url(), rs.getString("title"), url));
+                license.get().label(), license.get().url(), rs.getString("title"), url, ReadingRepository.image(rs)));
     }
 
     /**

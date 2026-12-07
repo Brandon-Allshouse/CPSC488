@@ -28,7 +28,10 @@ import java.util.function.Function;
  *   <li>GET /api/me/missed-questions: the caller's wrong first answers, grouped by topic, without
  *       the answers.</li>
  *   <li>POST /api/me/missed-questions/{youtubeId}/answers: checks a retry on the server. A correct
- *       one takes the question off the list; it never earns points.</li>
+ *       one takes the question off the list; a wrong one pushes its next review back
+ *       ({@link ReviewSchedule}). It never earns points.</li>
+ *   <li>GET /api/me/review/due: the few missed questions due for review now, for the feed's
+ *       Review cards, without the answers.</li>
  * </ul>
  * Both need a login. The user always comes from the session, never the body.
  */
@@ -38,6 +41,8 @@ public class MissedQuestionController {
     // eat into answering new quizzes.
     static final int RETRIES_PER_USER_PER_MINUTE = 30;
     static final int RETRIES_PER_IP_PER_MINUTE = 120;
+    // A feed asks for a few at a time (one card per 10 videos); MAX_DUE is plenty for a long session.
+    static final int DEFAULT_DUE = 5;
     // One message for every reason, so nobody can tell someone else's miss from a missing one.
     static final String NOT_IN_LIST = "That question isn't in your review list.";
 
@@ -51,6 +56,9 @@ public class MissedQuestionController {
     private final LoginRateLimiter perIp = new LoginRateLimiter(RETRIES_PER_IP_PER_MINUTE, Duration.ofMinutes(1));
     // The list is read once per visit to the Review tab; this only stops a flood (see FeedController).
     private final RequestLimit listLimit = RequestLimit.perIp("missed_questions_reads_rate_limited",
+            FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
+    // Read when the feed opens and as it loads more pages; counted apart from the Review tab's list.
+    private final RequestLimit dueLimit = RequestLimit.perIp("review_due_reads_rate_limited",
             FeedController.READS_PER_IP_PER_MINUTE, FeedController.SLOW_DOWN);
 
     /** Wired up in App; the user comes from the session cookie. */
@@ -68,6 +76,7 @@ public class MissedQuestionController {
     public void register(RoutesConfig routes) {
         routes.get("/api/me/missed-questions", this::handleList);
         routes.post("/api/me/missed-questions/{youtubeId}/answers", this::handleRetry);
+        routes.get("/api/me/review/due", this::handleDue);
     }
 
     /** The logged-in user, or a 401. */
@@ -98,7 +107,17 @@ public class MissedQuestionController {
         body.put("answerIndex", retry.answerIndex());
         body.put("explanation", retry.explanation());
         body.put("cleared", retry.cleared());
+        body.put("dueAt", retry.dueAt());
         ctx.json(body);
+    }
+
+    /** GET /api/me/review/due?limit=1-20: missed questions due now, oldest first, without answers. */
+    private void handleDue(Context ctx) {
+        dueLimit.checkIp(ctx);
+        User user = requireUser(ctx);
+        int limit = NumberInput.wholeNumber(ctx.queryParam("limit"), "Limit", DEFAULT_DUE, 1,
+                MissedQuestionRepository.MAX_DUE);
+        ctx.json(Map.of("questions", repository.due(user.id(), limit)));
     }
 
     // Counted before the input is checked, so a flood of bad requests is limited too. Each limit is

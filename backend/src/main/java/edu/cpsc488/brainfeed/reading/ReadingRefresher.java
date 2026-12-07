@@ -23,10 +23,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ReadingRefresher implements Runnable {
 
     private static final Logger log = LoggerFactory.getLogger(ReadingRefresher.class);
-    // A run looks up Source.topicsPerRun topics per source: 20 from Wikipedia (up to 2 requests
-    // each) and 10 each from Wikibooks and Wikiversity (1 request each), all 7 seconds apart on
-    // the shared Wikimedia pace, is about 7 minutes at worst; arXiv's 10 at 4 seconds apart add
-    // under a minute. That stays inside the 10 minutes between runs.
+    // A run looks up Source.topicsPerRun topics per source: 15 from Wikipedia (up to 3 requests
+    // each: two to find the article, one for its picture) and 8 each from Wikibooks and
+    // Wikiversity (up to 2 each), all 7 seconds apart on the shared Wikimedia pace, is about 9
+    // minutes at worst and usually much less (most lookups take one or two requests); arXiv's 10
+    // at 4 seconds apart and OpenAlex's 5 at 2 seconds apart add under a minute. Runs are
+    // scheduled 10 minutes after the last one ends, so a long run never overlaps the next.
     static final int TOPICS_PER_RUN = Source.WIKIPEDIA.topicsPerRun();
     // Anyone can edit the wikis, and a vandalized opening we stored stays until its refresh, so
     // this is kept short: ~150 pages a month per source is only a few requests a day.

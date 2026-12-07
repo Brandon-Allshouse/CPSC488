@@ -18,8 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SourceTest {
 
     @Test
-    void onlyTheFourApiHostsAreAllowed() {
-        assertEquals(Set.of("en.wikipedia.org", "en.wikibooks.org", "en.wikiversity.org", "export.arxiv.org"), Source.API_HOSTS);
+    void onlyTheFiveApiHostsAreAllowed() {
+        assertEquals(Set.of("en.wikipedia.org", "en.wikibooks.org", "en.wikiversity.org", "export.arxiv.org",
+                "api.openalex.org"), Source.API_HOSTS);
+        // pictures are loaded by the browser, never by us
+        assertFalse(SourceHttp.allowed(URI.create("https://upload.wikimedia.org/wikipedia/commons/a/ab/X.jpg")));
+        assertFalse(SourceHttp.allowed(URI.create("https://commons.wikimedia.org/w/api.php")));
+        assertTrue(SourceHttp.allowed(URI.create("https://api.openalex.org/works?filter=x")));
         assertTrue(SourceHttp.allowed(URI.create("https://en.wikibooks.org/w/api.php?action=query")));
         assertFalse(SourceHttp.allowed(URI.create("http://en.wikibooks.org/w/api.php")));
         assertFalse(SourceHttp.allowed(URI.create("https://en.wikibooks.org.evil.example.com/w/api.php")));
@@ -34,6 +39,10 @@ class SourceTest {
         SourceHttp.Transport transport = SourceHttp.httpTransport(SourceHttp.userAgent(null));
         IOException e = assertThrows(IOException.class, () -> transport.get(URI.create("https://127.0.0.1/admin")));
         assertFalse(e.getMessage().contains("127.0.0.1"));
+        // the same with an API key: the key can't be sent anywhere else either
+        SourceHttp.Transport keyed = SourceHttp.httpTransport(SourceHttp.userAgent(null), "testkey123");
+        IOException keyedError = assertThrows(IOException.class, () -> keyed.get(URI.create("https://example.com/")));
+        assertFalse(keyedError.getMessage().contains("testkey123"));
     }
 
     @Test
@@ -51,6 +60,39 @@ class SourceTest {
         assertNull(Source.ARXIV.link(null, "../../evil"));
         assertNull(Source.ARXIV.link(null, "1312.3824?x=1"));
         assertNull(Source.ARXIV.link(null, "javascript:alert(1)"));
+        assertEquals("https://openalex.org/works/W4250109367", Source.OPENALEX.link(null, "W4250109367"));
+        assertNull(Source.OPENALEX.link(null, "w4250109367"));
+        assertNull(Source.OPENALEX.link(null, "W123/../../x"));
+        assertNull(Source.OPENALEX.link(null, "1312.3824"));
+        assertNull(Source.OPENALEX.link(5L, null));
+    }
+
+    @Test
+    void openAlexRowsUseTheirOwnLicenseAndTheOthersTheirSources() {
+        assertEquals(Source.License.CC_BY_SA, Source.WIKIPEDIA.licenseFor(null).orElseThrow());
+        assertEquals(Source.License.CC0, Source.ARXIV.licenseFor("cc-by").orElseThrow());
+        assertEquals("CC BY", Source.OPENALEX.licenseFor("cc-by").orElseThrow().label());
+        assertEquals("https://creativecommons.org/licenses/by/4.0/", Source.OPENALEX.licenseFor("cc-by").orElseThrow().url());
+        assertEquals("CC BY-SA", Source.OPENALEX.licenseFor("cc-by-sa").orElseThrow().label());
+        assertEquals(Source.License.CC0, Source.OPENALEX.licenseFor("cc0").orElseThrow());
+        assertEquals("Public domain", Source.OPENALEX.licenseFor("public-domain").orElseThrow().label());
+        // no license we know: not shown at all
+        assertTrue(Source.OPENALEX.licenseFor(null).isEmpty());
+        assertTrue(Source.OPENALEX.licenseFor("cc-by-nc").isEmpty());
+        for (String code : Source.OPENALEX_LICENSES) {
+            assertTrue(Source.OPENALEX.licenseFor(code).isPresent());
+        }
+    }
+
+    @Test
+    void onlyTheWikisShareWikimediasPaceAndOnlyArxivAndOpenAlexLinkByKey() {
+        assertTrue(Source.WIKIPEDIA.wikimedia());
+        assertTrue(Source.WIKIVERSITY.wikimedia());
+        assertFalse(Source.ARXIV.wikimedia());
+        assertFalse(Source.OPENALEX.wikimedia());
+        assertTrue(Source.OPENALEX.keyed());
+        assertTrue(Source.ARXIV.keyed());
+        assertFalse(Source.WIKIBOOKS.keyed());
     }
 
     @Test
@@ -77,7 +119,11 @@ class SourceTest {
         assertEquals(EnumSet.allOf(Source.class), ReadingSources.enabledSources(null));
         assertEquals(EnumSet.allOf(Source.class), ReadingSources.enabledSources(" "));
         assertEquals(EnumSet.of(Source.WIKIPEDIA, Source.ARXIV), ReadingSources.enabledSources("arxiv, Wikipedia,example.com"));
-        List<ReadingSource> built = ReadingSources.build("wikibooks,wikiversity", null);
+        List<ReadingSource> built = ReadingSources.build("wikibooks,wikiversity", null, null);
         assertEquals(List.of(Source.WIKIBOOKS, Source.WIKIVERSITY), built.stream().map(ReadingSource::source).toList());
+        assertEquals(EnumSet.of(Source.OPENALEX), ReadingSources.enabledSources("OpenAlex"));
+        // a broken key is ignored (OpenAlex is used without one), never an error
+        List<ReadingSource> openAlex = ReadingSources.build("openalex", null, "not a key\r\nX-Evil: 1");
+        assertEquals(List.of(Source.OPENALEX), openAlex.stream().map(ReadingSource::source).toList());
     }
 }

@@ -2,7 +2,7 @@
 // reads, shown in the feed, and each signed-in user's own deck with its Leitner review schedule.
 
 import { request } from './client';
-import { isArticleUrl, isLicenseUrl, type ReadingSourceId } from './readings';
+import { isArticleUrl, isLicenseUrl, withSafeImage, type ReadingImage, type ReadingSourceId } from './readings';
 
 // Every front and back was written by an LLM, and titles come from wikis and papers: only ever
 // render them as plain text (normal JSX does this).
@@ -23,6 +23,8 @@ export interface FeedFlashcard {
   /** The page or paper the cards were written from. */
   title: string;
   url: string;
+  /** That reading's picture with its credit, or null. */
+  image?: ReadingImage | null;
   /** True when it's already in the signed-in user's deck. Always false for guests. */
   saved: boolean;
 }
@@ -76,7 +78,9 @@ export async function fetchFeedFlashcards(topicIds: number[], seed: number, page
   const body = await request<FeedFlashcards>(`/api/flashcards?${params}`);
   return {
     signedIn: body.signedIn === true,
-    cards: body.cards.filter((card) => isArticleUrl(card.url, card.source) && isLicenseUrl(card.licenseUrl)),
+    cards: body.cards
+      .filter((card) => isArticleUrl(card.url, card.source) && isLicenseUrl(card.licenseUrl))
+      .map(withSafeImage),
   };
 }
 

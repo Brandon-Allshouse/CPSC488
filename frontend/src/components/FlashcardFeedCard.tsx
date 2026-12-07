@@ -2,6 +2,7 @@ import { memo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Layers, Loader2, Plus } from 'lucide-react';
 import { ApiError, HttpStatus, isSessionExpired, messageFromServer } from '../api/client';
 import { addToDeck, type FeedFlashcard } from '../api/flashcards';
+import CommonsPicture from './CommonsPicture';
 import FlipCard from './FlipCard';
 
 interface Props {
@@ -18,7 +19,8 @@ export function flashcardCardId(cards: FeedFlashcard[]) {
 
 /**
  * The credit each source's license asks for, like the Quick read cards: the wikis are CC BY-SA
- * (credit the site, link the license, say the text was changed), arXiv abstracts CC0.
+ * (credit the site, link the license, say the text was changed), arXiv abstracts CC0, and an
+ * OpenAlex work's abstract has its own license (named on the card).
  */
 function Credit({ card }: { card: FeedFlashcard }) {
   return (
@@ -107,6 +109,8 @@ function FlashcardFeedCard({ cards, signedIn }: Props) {
           <span className="rounded-full border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{card.topicName}</span>
           <span className="ml-auto text-xs" aria-live="polite">{position}</span>
         </div>
+        {/* the Quick read's picture, small, so the card isn't only text; key: a new card, a fresh try */}
+        {card.image && <CommonsPicture key={card.id} image={card.image} alt={card.title} size="small" />}
         <FlipCard front={card.front} back={card.back} flipped={flipped} onFlip={() => setFlipped((value) => !value)} label={position} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1">

@@ -8,6 +8,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { comesBack } from '@/lib/reviewCards';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -214,7 +215,9 @@ export default function MissedQuestionsPanel({ onOpenVideo, onSessionExpired }: 
                   {result.cleared ? 'Cleared. ' : result.correct ? 'Correct. ' : 'Not quite. '}
                 </strong>
                 {result.explanation}
-                {!result.correct && ' This one stays on your list, so you can try it again later.'}
+                {!result.correct && (comesBack(result.dueAt)
+                  ? ` This one stays on your list and comes back in your feed ${comesBack(result.dueAt)}.`
+                  : ' This one stays on your list, so you can try it again later.')}
               </p>
             )}
           </div>

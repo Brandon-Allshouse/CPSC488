@@ -99,6 +99,30 @@ class ReadingRefresherTest {
     }
 
     @Test
+    void openAlexsDailyCapPausesOnlyOpenAlexAndItsWorksAreSaved() {
+        int[] papers = {0};
+        ReadingRefresher refresher = new ReadingRefresher(readings, List.of(
+                ReadingSource.of(Source.OPENALEX, topic -> {
+                    throw new SourceHttp.RateLimitedException("OpenAlex (our daily cap)", Duration.ofHours(12));
+                }),
+                ReadingSource.of(Source.ARXIV, topic -> {
+                    papers[0]++;
+                    return Optional.empty();
+                })), clock);
+        refresher.run();
+        assertEquals(clock.now.plus(Duration.ofHours(12)), refresher.pausedUntil(Source.OPENALEX));
+        assertEquals(Instant.MIN, refresher.pausedUntil(Source.ARXIV));
+        assertEquals(Source.ARXIV.topicsPerRun(), papers[0]);
+
+        ReadingRefresher works = new ReadingRefresher(readings, List.of(ReadingSource.of(Source.OPENALEX,
+                topic -> Optional.of(ReadingSource.Found.work("W" + (1000 + topic.id()), topic.name(), TEXT,
+                        "Ada Lovelace", 2020, "cc-by")))), clock);
+        works.run();
+        assertEquals(Source.OPENALEX.topicsPerRun(), TestDatabase.number(
+                "SELECT count(*) FROM topic_readings WHERE source = 'openalex' AND item_license = 'cc-by' AND authors IS NOT NULL"));
+    }
+
+    @Test
     void aSlowDownFromOneWikiPausesAllThree() {
         int[] lessons = {0};
         ReadingRefresher refresher = new ReadingRefresher(readings, List.of(

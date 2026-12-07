@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bookmark, Eye, Heart, History, Home, Layers, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
+import { Bookmark, Eye, GraduationCap, Heart, History, Home, Layers, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,8 @@ interface Props {
   onShowNotebook?: () => void;
   /** Your videos on the Flashcards tab. Left out, or for guests, the link isn't shown. */
   onShowFlashcards?: () => void;
+  /** Your videos on the Mastery tab. Left out, or for guests, the link isn't shown. */
+  onShowMastery?: () => void;
   onShowHistory: () => void;
   onShowLeaderboard: () => void;
   onShowAdmin: () => void;
@@ -66,6 +68,7 @@ export default function FeedSidebar({
   onShowLikedVideos,
   onShowNotebook,
   onShowFlashcards,
+  onShowMastery,
   onShowHistory,
   onShowLeaderboard,
   onShowAdmin,
@@ -90,6 +93,11 @@ export default function FeedSidebar({
         {user && onShowFlashcards && (
           <NavItem icon={<Layers />} onClick={onShowFlashcards}>
             Flashcards
+          </NavItem>
+        )}
+        {user && onShowMastery && (
+          <NavItem icon={<GraduationCap />} onClick={onShowMastery}>
+            Mastery
           </NavItem>
         )}
         <NavItem icon={<History />} onClick={onShowHistory}>

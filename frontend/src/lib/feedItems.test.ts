@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { FeedVideo } from '../api/feed';
 import type { FeedFlashcard } from '../api/flashcards';
+import type { TopicMastery } from '../api/mastery';
 import type { Reading } from '../api/readings';
 import {
   CARDS_PER_GROUP,
   groupFlashcards,
+  insertCheckpoints,
   interleaveFeed,
   interleaveReadings,
   itemIndexOfVideo,
@@ -186,5 +188,54 @@ describe('interleaveFeed', () => {
     expect(videoIndexAt(items, 3)).toBe(2);
     expect(itemIndexOfVideo(items, 3)).toBe(4);
     expect(itemIndexOfVideo(items, 5)).toBe(7);
+  });
+});
+
+function readyTopic(topicId: number, name: string): TopicMastery {
+  return {
+    topicId, topic: name, parent: null, level: 1, nextLevel: 2, rightAnswers: 3, rightNeeded: 3, videos: 2,
+    videosNeeded: 2, status: 'ready', hint: '', retryAt: null, needsPractice: false, lastPracticed: null,
+  };
+}
+
+describe('insertCheckpoints', () => {
+  const many: FeedVideo[] = Array.from({ length: 25 }, (_, i) => ({
+    youtubeId: `video${String(i).padStart(6, '0')}`,
+    title: `Video ${i}`,
+    channelTitle: 'Test Channel',
+  }));
+  // v video, r Quick read, f Flashcards, q Review card, c checkpoint
+  function letters(items: ReturnType<typeof insertCheckpoints>) {
+    return items.map((item) => ({ video: 'v', reading: 'r', flashcards: 'f', review: 'q', checkpoint: 'c' })[item.kind]).join('');
+  }
+
+  it('puts a checkpoint after the ninth video of every ten, with a video on each side', () => {
+    const items = insertCheckpoints(
+      interleaveFeed(many, [reading(1), reading(2), reading(3)], groupFlashcards(cardIds(20))),
+      [readyTopic(25, 'Algebra 2'), readyTopic(28, 'Calculus')],
+    );
+    expect(letters(items)).toBe('vvvfvvr' + 'vvvfvc' + 'vr' + 'vvvfvvr' + 'vvvfvc' + 'v' + 'vvvfvv');
+    const first = items.find((item) => item.kind === 'checkpoint');
+    expect(first?.kind === 'checkpoint' && first.topic.topic).toBe('Algebra 2');
+  });
+
+  it('shows each topic once', () => {
+    const items = insertCheckpoints(interleaveFeed(many, [], []), [readyTopic(25, 'Algebra 2')]);
+    expect(items.filter((item) => item.kind === 'checkpoint')).toHaveLength(1);
+  });
+
+  it('leaves the feed alone with nothing ready', () => {
+    const items = interleaveFeed(many, [reading(1)], []);
+    expect(insertCheckpoints(items, [])).toBe(items);
+  });
+
+  it('tells checkpoint cards apart and still counts videos around them', () => {
+    const items = insertCheckpoints(interleaveFeed(many, [], []), [readyTopic(25, 'Algebra 2'), readyTopic(28, 'Calculus')]);
+    const again = insertCheckpoints(interleaveFeed(many, [], []), [readyTopic(25, 'Algebra 2')]);
+    expect(sameItem(items[9], again[9])).toBe(true);
+    expect(sameItem(items[9], items[20])).toBe(false);
+    expect(sameItem(items[9], items[8])).toBe(false);
+    expect(videoIndexAt(items, 9)).toBe(8);
+    expect(itemIndexOfVideo(items, 9)).toBe(10);
   });
 });

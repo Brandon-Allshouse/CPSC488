@@ -110,6 +110,15 @@ describe('FeedSidebar', () => {
     expect(screen.queryByRole('button', { name: 'Flashcards' })).toBeNull();
   });
 
+  it('links to Mastery for signed-in users only', () => {
+    const onShowMastery = vi.fn();
+    const { rerender } = render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowMastery={onShowMastery} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mastery' }));
+    expect(onShowMastery).toHaveBeenCalledTimes(1);
+    rerender(<FeedSidebar user={null} topicNames={[]} {...handlers} onShowMastery={onShowMastery} />);
+    expect(screen.queryByRole('button', { name: 'Mastery' })).toBeNull();
+  });
+
   it('links straight to the Study notebook', () => {
     const onShowNotebook = vi.fn();
     render(<FeedSidebar user={testUser} topicNames={[]} {...handlers} onShowNotebook={onShowNotebook} />);

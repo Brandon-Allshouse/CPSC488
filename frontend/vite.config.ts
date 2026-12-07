@@ -8,12 +8,14 @@ import tailwindcss from '@tailwindcss/vite';
 // come from our own origin, so injected <script> tags or inline event handlers can't execute.
 // Only applied to production builds, because the dev server needs inline scripts for hot reload.
 // The only outside domains allowed are YouTube's thumbnail server and its privacy-enhanced player
-// (see components/VideoCard.tsx). Add specific domains only, never wildcards like https:.
+// (see components/VideoCard.tsx), and Wikimedia Commons' upload server for Quick read pictures
+// (see components/CommonsPicture.tsx; the backend only ever sends addresses on it). Add specific
+// domains only, never wildcards like https:.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data: https://i.ytimg.com",
+  "img-src 'self' data: https://i.ytimg.com https://upload.wikimedia.org",
   "frame-src https://www.youtube-nocookie.com",
   "connect-src 'self'",
   "object-src 'none'",
