@@ -61,6 +61,14 @@ describe('VideoCard', () => {
     expect(screen.getByText('1:02:00')).toBeTruthy();
   });
 
+  it('says why the feed brought a video forward, as plain text', () => {
+    const { container, rerender } = render(<VideoCard video={{ ...video, boost: 'Practice: <b>Algebra 2</b>' }} />);
+    expect(screen.getByText('Practice: <b>Algebra 2</b>')).toBeTruthy();
+    expect(container.querySelector('b')).toBeNull();
+    rerender(<VideoCard video={{ ...video, boost: null }} />);
+    expect(container.querySelector('.video-boost')).toBeNull();
+  });
+
   it('shows no length when it is not known yet', () => {
     const { container } = render(<VideoCard video={{ ...video, durationSeconds: null }} />);
     expect(container.textContent).not.toMatch(/Length/);

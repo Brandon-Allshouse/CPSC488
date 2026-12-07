@@ -29,7 +29,7 @@ class MasteryControllerTest {
                 topic(1, "Math", 1, "Math", 2, "locked"),
                 topic(25, "Algebra 2", 1, "Math", 3, "ready"),
                 topic(28, "Calculus", 1, "Math", 1, "locked"),
-                topic(39, "Mechanics", 3, "Biology", 1, "ready")), null);
+                topic(39, "Mechanics", 3, "Biology", 1, "ready")), null, List.of());
         Map<String, Object> body = MasteryController.overview(overview);
 
         List<Map<String, Object>> subjects = (List<Map<String, Object>>) body.get("subjects");
@@ -52,16 +52,46 @@ class MasteryControllerTest {
     @SuppressWarnings("unchecked")
     void theOpenCheckpointSaysWhereItLeads() {
         MasteryRepository.Overview overview = new MasteryRepository.Overview(List.of(),
-                new MasteryRepository.OpenCheckpoint(9, 25, "Algebra 2", 2, NOW));
+                new MasteryRepository.OpenCheckpoint(9, 25, "Algebra 2", "level", 2, NOW), List.of());
         Map<String, Object> open = (Map<String, Object>) MasteryController.overview(overview).get("openCheckpoint");
         assertEquals(9L, open.get("id"));
+        assertEquals("level", open.get("kind"));
         assertEquals(3, open.get("toLevel"));
     }
 
     @Test
     @SuppressWarnings("unchecked")
+    void anOpenPlacementLeadsToLevelTwo() {
+        MasteryRepository.Overview overview = new MasteryRepository.Overview(List.of(),
+                new MasteryRepository.OpenCheckpoint(9, 25, "Algebra 2", "placement", 0, NOW), List.of());
+        Map<String, Object> open = (Map<String, Object>) MasteryController.overview(overview).get("openCheckpoint");
+        assertEquals("placement", open.get("kind"));
+        assertEquals(2, open.get("toLevel"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void placementsAreListedWithWhatTheyNeed() {
+        Placement algebra = new Placement(25, "Algebra 2", 1, "Math", null, 1, "needs_videos",
+                "A placement needs quizzes from 3 videos in Algebra 2.", null, 2, 3);
+        Map<String, Object> body = MasteryController.overview(new MasteryRepository.Overview(List.of(), null, List.of(algebra)));
+        List<Map<String, Object>> placements = (List<Map<String, Object>>) body.get("placements");
+        assertEquals(1, placements.size());
+        Map<String, Object> placement = placements.get(0);
+        assertEquals(25, placement.get("topicId"));
+        assertEquals("Math", placement.get("subject"));
+        assertEquals(1, placement.get("level"));
+        assertEquals(2, placement.get("toLevel"));
+        assertEquals("needs_videos", placement.get("status"));
+        assertEquals(2, placement.get("videos"));
+        assertEquals(3, placement.get("videosNeeded"));
+        assertNull(placement.get("retryAt"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void unansweredQuestionsCarryNoAnswer() {
-        MasteryRepository.Checkpoint checkpoint = new MasteryRepository.Checkpoint(4, 25, "Algebra 2", 1, NOW, List.of(
+        MasteryRepository.Checkpoint checkpoint = new MasteryRepository.Checkpoint(4, 25, "Algebra 2", "level", 1, NOW, List.of(
                 new MasteryRepository.Question(0, "video000001", "Video one", "Q?", List.of("a", "b", "c", "d"), null),
                 new MasteryRepository.Question(1, "video000002", "Video two", "R?", List.of("a", "b", "c", "d"),
                         new MasteryRepository.Answer(2, false, 1, "Because."))));
@@ -71,7 +101,20 @@ class MasteryControllerTest {
         assertFalse(questions.get(0).toString().contains("answerIndex"));
         assertEquals(1, ((Map<String, Object>) questions.get(1).get("answer")).get("answerIndex"));
         assertEquals(2, body.get("toLevel"));
+        assertEquals("level", body.get("kind"));
         assertEquals(4, body.get("passMark"));
+    }
+
+    @Test
+    void aPlacementFromNoLevelStillLeadsToLevelTwo() {
+        MasteryRepository.Checkpoint checkpoint = new MasteryRepository.Checkpoint(4, 25, "Algebra 2", "placement", 0, NOW,
+                List.of());
+        Map<String, Object> body = MasteryController.checkpoint(checkpoint);
+        assertEquals("placement", body.get("kind"));
+        assertEquals(0, body.get("fromLevel"));
+        assertEquals(2, body.get("toLevel"));
+        assertEquals(2, MasteryController.toLevel("placement", 1));
+        assertEquals(4, MasteryController.toLevel("level", 3));
     }
 
     @Test

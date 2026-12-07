@@ -22,6 +22,9 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Pick interests up front, change them whenever: a whole subject (Math), just part of it (Algebra 2),
   or every subject at once with "Select all subjects"
 - Scrollable feed of educational videos, short clips and full-length lessons mixed, each showing its length
+- Keyboard shortcuts in the feed: ↓/↑ or J/K to move, and on the video in view L to like, D for
+  "didn't like", S to open its save menu and Q to start its summary and quiz. Press ? (or the
+  keyboard button beside the feed) for the list. They never fire while you're typing or a menu is open
 - Thumbs up / down on videos, kept in a private list of liked and disliked videos where clicking a
   title takes you back to that video in your feed. The feed stops showing videos you disliked and
   shows less from their channels. Guests can vote too; their votes stay in the browser
@@ -53,9 +56,16 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   streak, and a weekly and all-time top 20 with your own rank (signed-in users; guests can still
   check their answers). Turn off "Show me on the leaderboard" on the Account page to stay off the
   board for everyone else; you still see your own place
+- Daily goal and streak freezes: pick a daily goal on the Account page (Casual 3, Regular 5,
+  Serious 10 or Intense 20 learning actions a day; Regular to start) and watch it fill as a ring in
+  the sidebar's "Your progress" box. A learning action is a quiz question right on the first try, a
+  missed question right on retry, a checkpoint question right, or a flashcard review. Every 7 days
+  in a row of your streak earns a streak freeze (hold up to 2); miss a day and one is used for you,
+  so the streak keeps going. Days end at midnight UTC (signed-in users)
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
-  try, grouped by topic. Retry any of them (retries don't change your points); get one right and
-  it's cleared from the list
+  try, grouped by topic. "Due now" shows the ones the feed would ask now, "All" the rest too, each
+  saying when it comes back ("tomorrow", "in 3 days"). Retry any of them (retries don't change your
+  points); get one right and it's cleared from the list
 - Review cards in the feed: after the 6th video of every 10, a signed-in user with a missed
   question that's due gets it back as a Review card. Right clears it; wrong shows the answer and
   brings it back after 1 day, then 3, then every 7 (the Review tab uses the same schedule)
@@ -66,6 +76,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   (the level stays). See your levels by subject on Your videos → Mastery (also in the Profile menu
   and sidebar), and a "Checkpoint ready" card shows up in the feed when one unlocks. Checkpoints
   don't change your points (signed-in users)
+- Placements ("Already know a topic?"): in a topic you follow where you're at level 0 or 1, take a
+  5-question placement drawn from any of its videos' quizzes. Get 4 right to go straight to level
+  2. One try a day per topic; it never changes your points (signed-in users)
+- Mastery shapes your feed: a few videos from topics that need practice or are close to their next
+  checkpoint come up sooner (at most about 1 card in 4), with a small chip saying why
+  ("Practice: Algebra 2", "Toward level 3"). Guests get the plain shuffle
 - Flashcards in the feed: every few videos, a Flashcards card with a few random cards about your
   topics, written by the same local AI in the background from the Quick reads (Wikipedia,
   Wikibooks, Wikiversity, arXiv and OpenAlex) and credited to their source, with the reading's
@@ -81,10 +97,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   totals, get completed videos back for review after 7 days, and download the plan as a CSV
   (Your videos → Learning progress)
 - Admin page: ban users, blacklist videos, approve or remove topics users added, rewrite or dismiss reported
-  quizzes, refresh or hide a topic's Quick read from any source, have a bad flashcard set written again, see a log of every admin action, and read the
+  quizzes, refresh or hide a topic's Quick read from any source, hide just a Quick read's Commons picture (that file stays off
+  every card until allowed again), have a bad flashcard set written again, see a log of every admin action, and read the
   security log (logins, failed logins, blocked requests). One tab per area, with a "needs
   attention" summary on top and search and filters on every list
-- Account page (Profile menu → Account): see your sign-in details, choose whether you show on the
+- Account page (Profile menu → Account): see your sign-in details, set your daily goal, choose whether you show on the
   leaderboard, change your username or password, turn on two-step verification, and delete your
   account and everything in it for good (asks for your password again, plus a code if two-step
   verification is on)
@@ -579,8 +596,17 @@ A video's summary and quiz, reporting a wrong one, and the leaderboard:
 ### How scoring works
 
 Answers are checked on the server, and only a signed-in user's first answer to each question
-counts: 10 points if it's right, plus a daily streak. The full rules are in
+counts: 10 points if it's right, plus a daily streak (days in a row, UTC, with at least one right
+first answer). Every 7 days of streak earns a streak freeze, up to 2; a missed day uses one
+automatically so the streak goes on, and the leaderboard shows a streak a freeze will save instead
+of 0. The daily goal doesn't change points or the leaderboard. The full rules are in
 [docs/api.md](docs/api.md#how-scoring-works).
+
+### Daily goal API
+
+`GET /api/me/goal` (your goal, today's learning actions, streak and freezes) and `PUT /api/me/goal`
+(`{ "dailyGoal": 3 | 5 | 10 | 20 }`). What counts as a learning action is listed in
+[docs/api.md](docs/api.md#daily-goal-api).
 
 ### Missed questions API
 
@@ -590,8 +616,8 @@ the few that are due now. See [docs/api.md](docs/api.md#missed-questions-api).
 
 ### Topic mastery API
 
-Levels per topic and checkpoints: `/api/me/mastery`, plus starting a checkpoint and answering it
-(answers never score). See [docs/api.md](docs/api.md#topic-mastery-api).
+Levels per topic and checkpoints: `/api/me/mastery`, plus starting a checkpoint or a placement and
+answering it (answers never score). See [docs/api.md](docs/api.md#topic-mastery-api).
 
 ### Flashcards API
 

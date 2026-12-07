@@ -72,7 +72,7 @@ public record WikiImage(String url, int width, int height, String license, Strin
     }
 
     /** The file's page on Commons: "Photosynthesis en.svg" -> .../wiki/File:Photosynthesis_en.svg. */
-    static String filePage(String file) {
+    public static String filePage(String file) {
         return FILE_PAGE_PREFIX + encode(file.replace(' ', '_'));
     }
 

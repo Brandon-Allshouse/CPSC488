@@ -38,17 +38,34 @@ public class MissedQuestionRepository {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** The whole list: {@code total} is how many questions are in {@code topics}. */
-    public record MissedQuestions(int total, List<Topic> topics) {
+    // When a missed question is due (a is quiz_attempts, r its missed_question_schedule row, if it
+    // was ever retried wrong). The Review tab's list and the feed's due list both use it, so they
+    // always agree on what's due. Built from a constant, never from a request.
+    private static final String DUE_AT = "coalesce(r.due_at, a.answered_at + make_interval(secs => "
+            + ReviewSchedule.FIRST_REVIEW_AFTER.toSeconds() + "))";
+    private static final String SCHEDULE_JOIN = """
+            LEFT JOIN missed_question_schedule r
+                   ON r.user_id = a.user_id AND r.youtube_id = a.youtube_id
+                  AND r.question_index = a.question_index""";
+
+    /**
+     * The whole list: {@code total} is how many questions are in {@code topics}, {@code due} how
+     * many of them are due for review now.
+     */
+    public record MissedQuestions(int total, int due, List<Topic> topics) {
     }
 
     /** {@code subject} is the parent topic's name, or null when the topic is itself a subject. */
     public record Topic(int topicId, String topic, String subject, List<Question> questions) {
     }
 
-    /** One missed question. Never has the answer or explanation: those only come back from a retry. */
+    /**
+     * One missed question. Never has the answer or explanation: those only come back from a retry.
+     * {@code dueAt} is when it's due for review (the same rule as {@link #due}), and {@code due}
+     * says whether that's now, worked out by the database's clock so the browser's can't change it.
+     */
     public record Question(String youtubeId, String videoTitle, String creator, int questionIndex, String question,
-                           List<String> options, int yourChoice, Instant missedAt) {
+                           List<String> options, int yourChoice, Instant missedAt, Instant dueAt, boolean due) {
     }
 
     /** One row of the list query, before it's grouped by topic. */
@@ -82,19 +99,22 @@ public class MissedQuestionRepository {
     }
 
     /**
-     * The user's wrong first answers that aren't cleared yet, newest first, grouped by topic. Joining
-     * video_study leaves out answers whose quiz was deleted (their youtube_id is NULL by then).
+     * The user's wrong first answers that aren't cleared yet, newest first, grouped by topic, each
+     * with when it's due for review. Joining video_study leaves out answers whose quiz was deleted
+     * (their youtube_id is NULL by then).
      */
     public MissedQuestions list(long userId) {
         String sql = """
                 SELECT a.youtube_id, a.question_index, a.choice, a.answered_at,
                        v.title, v.channel_title, t.id AS topic_id, t.name AS topic, p.name AS subject,
-                       s.questions -> a.question_index::int AS stored
+                       s.questions -> a.question_index::int AS stored,
+                       %1$s AS due_at, %1$s <= now() AS due
                 FROM quiz_attempts a
                 JOIN video_study s ON s.youtube_id = a.youtube_id
                 JOIN videos v ON v.youtube_id = a.youtube_id
                 JOIN topics t ON t.id = v.topic_id
                 LEFT JOIN topics p ON p.id = t.parent_id
+                %2$s
                 WHERE a.user_id = ? AND NOT a.correct
                   AND a.question_index < jsonb_array_length(s.questions)
                   AND NOT EXISTS (SELECT 1 FROM missed_question_clears c
@@ -102,7 +122,7 @@ public class MissedQuestionRepository {
                                     AND c.question_index = a.question_index)
                 ORDER BY a.answered_at DESC, a.id DESC
                 LIMIT ?
-                """;
+                """.formatted(DUE_AT, SCHEDULE_JOIN);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, userId);
@@ -116,7 +136,8 @@ public class MissedQuestionRepository {
                     }
                     Question question = new Question(rs.getString("youtube_id"), rs.getString("title"), rs.getString("channel_title"),
                             rs.getInt("question_index"), stored.get().question(), stored.get().options(),
-                            rs.getInt("choice"), rs.getObject("answered_at", OffsetDateTime.class).toInstant());
+                            rs.getInt("choice"), rs.getObject("answered_at", OffsetDateTime.class).toInstant(),
+                            rs.getObject("due_at", OffsetDateTime.class).toInstant(), rs.getBoolean("due"));
                     rows.add(new Row(rs.getInt("topic_id"), rs.getString("topic"), rs.getString("subject"), question));
                 }
             }
@@ -174,14 +195,11 @@ public class MissedQuestionRepository {
                                                      ORDER BY d.due_at, d.question_index) AS turn
                       FROM (SELECT a.youtube_id, a.question_index, a.choice, a.answered_at,
                                    v.title, v.channel_title, s.questions -> a.question_index::int AS stored,
-                                   coalesce(r.misses, 0) AS misses,
-                                   coalesce(r.due_at, a.answered_at + make_interval(secs => ?)) AS due_at
+                                   coalesce(r.misses, 0) AS misses, %s AS due_at
                             FROM quiz_attempts a
                             JOIN video_study s ON s.youtube_id = a.youtube_id
                             JOIN videos v ON v.youtube_id = a.youtube_id
-                            LEFT JOIN missed_question_schedule r
-                                   ON r.user_id = a.user_id AND r.youtube_id = a.youtube_id
-                                  AND r.question_index = a.question_index
+                            %s
                             WHERE a.user_id = ? AND NOT a.correct
                               AND a.question_index < jsonb_array_length(s.questions)
                               AND NOT EXISTS (SELECT 1 FROM missed_question_clears c
@@ -190,12 +208,11 @@ public class MissedQuestionRepository {
                       WHERE d.due_at <= now()) ranked
                 ORDER BY turn, due_at, youtube_id, question_index
                 LIMIT ?
-                """;
+                """.formatted(DUE_AT, SCHEDULE_JOIN);
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setLong(1, ReviewSchedule.FIRST_REVIEW_AFTER.toSeconds());
-            ps.setLong(2, userId);
-            ps.setInt(3, limit);
+            ps.setLong(1, userId);
+            ps.setInt(2, limit);
             List<DueQuestion> due = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -370,6 +387,7 @@ public class MissedQuestionRepository {
         List<Topic> grouped = topics.values().stream()
                 .map(t -> new Topic(t.topicId(), t.topic(), t.subject(), List.copyOf(t.questions())))
                 .toList();
-        return new MissedQuestions(rows.size(), grouped);
+        int due = (int) rows.stream().filter(row -> row.question().due()).count();
+        return new MissedQuestions(rows.size(), due, grouped);
     }
 }

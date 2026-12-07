@@ -28,6 +28,11 @@ export interface Video {
   publishedAt: string;
   /** Length in seconds; null for videos saved before we looked lengths up. */
   durationSeconds?: number | null;
+  /**
+   * Why a signed-in viewer's feed brought this video forward, like "Practice: Algebra 2" or
+   * "Toward level 3"; null otherwise. Can hold a topic name a user typed: plain text only.
+   */
+  boost?: string | null;
 }
 
 /**
@@ -35,7 +40,7 @@ export interface Video {
  * date, since it may not be in the feed pages loaded so far.
  */
 export type FeedVideo = Pick<Video, 'youtubeId' | 'title' | 'channelTitle'> &
-  Partial<Pick<Video, 'topicId' | 'publishedAt' | 'durationSeconds'>>;
+  Partial<Pick<Video, 'topicId' | 'publishedAt' | 'durationSeconds' | 'boost'>>;
 
 /** One page of the feed for the picked topics. */
 export interface FeedPage {
@@ -44,6 +49,11 @@ export interface FeedPage {
   nextPage: number | null;
   /** True while videos for newly picked topics are still being found on YouTube. Check again soon. */
   fetching: boolean;
+  /**
+   * For a signed-in viewer, the moment (epoch milliseconds) their mastery boosts were worked out
+   * at; send it back with the next pages so answering quizzes meanwhile doesn't move them. null for guests.
+   */
+  asOf?: number | null;
 }
 
 /** A thumbs up or down on a video; no vote at all is null. */
@@ -84,8 +94,8 @@ export async function saveMyInterests(topicIds: number[]): Promise<number[]> {
 }
 
 /**
- * One page of the feed. Keep the same `seed` while scrolling so pages don't repeat; a new seed
- * gives a new shuffle. Signed-in users' thumbs are applied by the backend; a guest's (kept in the
+ * One page of the feed. Keep the same `seed` (and, signed in, the `asOf` the first page returned)
+ * while scrolling so pages don't repeat; a new seed gives a new shuffle. Signed-in users' thumbs are applied by the backend; a guest's (kept in the
  * browser, see lib/guestVotes.ts) are passed as `guestVotes` so disliked videos are left out.
  */
 export async function fetchFeed(
@@ -93,8 +103,10 @@ export async function fetchFeed(
   seed: number,
   page: number,
   guestVotes?: { disliked: string[]; liked: string[] },
+  asOf?: number | null,
 ): Promise<FeedPage> {
   const params = new URLSearchParams({ topics: topicIds.join(','), seed: String(seed), page: String(page) });
+  if (asOf != null) params.set('asOf', String(asOf));
   if (guestVotes?.disliked.length) params.set('disliked', guestVotes.disliked.join(','));
   if (guestVotes?.liked.length) params.set('liked', guestVotes.liked.join(','));
   return request<FeedPage>(`/api/feed?${params}`);

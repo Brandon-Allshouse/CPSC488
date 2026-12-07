@@ -7,14 +7,17 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-// The level thresholds and how checkpoint questions are picked, without a database.
+// The level thresholds and how checkpoint and placement questions are picked, without a database.
 class MasteryRulesTest {
 
     static final Instant NOW = Instant.parse("2026-12-06T12:00:00Z");
@@ -128,5 +131,65 @@ class MasteryRulesTest {
     void aRepeatedCandidateCountsOnce() {
         assertTrue(MasteryRules.pick(List.of(fresh("videoAAAAAAA", 0), fresh("videoAAAAAAA", 0),
                 fresh("videoAAAAAAA", 1), fresh("videoBBBBBBB", 0), fresh("videoBBBBBBB", 1))).isEmpty());
+    }
+    static MasteryRules.Candidate unseen(String video, int index) {
+        return new MasteryRules.Candidate(video, index, 0, null);
+    }
+
+    static MasteryRules.Candidate seen(String video, int index) {
+        return new MasteryRules.Candidate(video, index, 1, null);
+    }
+
+    /** Three questions in each of {@code videos} videos named videoA..., none seen. */
+    static List<MasteryRules.Candidate> unseenQuizzes(int videos) {
+        List<MasteryRules.Candidate> candidates = new ArrayList<>();
+        for (int v = 0; v < videos; v++) {
+            for (int q = 0; q < 3; q++) {
+                candidates.add(unseen("video" + (char) ('A' + v) + "AAAAAA", q));
+            }
+        }
+        return candidates;
+    }
+
+    @Test
+    void aPlacementIsFiveQuestionsOverAtLeastThreeVideos() {
+        for (long seed = 0; seed < 20; seed++) {
+            List<MasteryRules.Pick> picks = MasteryRules.pickPlacement(unseenQuizzes(3), new Random(seed));
+            assertEquals(5, picks.size());
+            assertEquals(5, Set.copyOf(picks).size());
+            assertEquals(3, picks.stream().map(MasteryRules.Pick::youtubeId).distinct().count());
+        }
+    }
+
+    @Test
+    void twoVideosAreNotEnoughForAPlacement() {
+        assertTrue(MasteryRules.pickPlacement(unseenQuizzes(2), new Random(1)).isEmpty());
+        // three videos but only four questions between them
+        assertTrue(MasteryRules.pickPlacement(List.of(unseen("videoAAAAAAA", 0), unseen("videoBBBBBBB", 0),
+                unseen("videoCCCCCCC", 0), unseen("videoCCCCCCC", 1)), new Random(1)).isEmpty());
+    }
+
+    @Test
+    void unseenQuestionsComeBeforeSeenOnes() {
+        List<MasteryRules.Candidate> candidates = new ArrayList<>(unseenQuizzes(5));
+        for (int v = 0; v < 5; v++) {
+            candidates.add(seen("video" + (char) ('A' + v) + "AAAAAA", 3));
+        }
+        for (long seed = 0; seed < 20; seed++) {
+            MasteryRules.pickPlacement(candidates, new Random(seed))
+                    .forEach(p -> assertTrue(p.questionIndex() < 3, "a seen question was picked: " + p));
+        }
+    }
+
+    @Test
+    void placementsAreDrawnAtRandom() {
+        Set<List<MasteryRules.Pick>> draws = new HashSet<>();
+        for (long seed = 0; seed < 10; seed++) {
+            draws.add(MasteryRules.pickPlacement(unseenQuizzes(6), new Random(seed)));
+        }
+        assertTrue(draws.size() > 1);
+        // the same draw for the same random numbers, so a test can pin one down
+        assertEquals(MasteryRules.pickPlacement(unseenQuizzes(6), new Random(7)),
+                MasteryRules.pickPlacement(unseenQuizzes(6), new Random(7)));
     }
 }

@@ -26,7 +26,7 @@ import java.util.function.Function;
  * "Review what you missed" (endpoints and rules: "Missed questions API" in docs/api.md).
  * <ul>
  *   <li>GET /api/me/missed-questions: the caller's wrong first answers, grouped by topic, without
- *       the answers.</li>
+ *       the answers, each with when it's due for review (the same rule as the due list).</li>
  *   <li>POST /api/me/missed-questions/{youtubeId}/answers: checks a retry on the server. A correct
  *       one takes the question off the list; a wrong one pushes its next review back
  *       ({@link ReviewSchedule}). It never earns points.</li>
@@ -84,7 +84,7 @@ public class MissedQuestionController {
         return currentUser.apply(ctx).orElseThrow(ApiException::notLoggedIn);
     }
 
-    /** GET /api/me/missed-questions: the user's uncleared misses grouped by topic, without answers. */
+    /** GET /api/me/missed-questions: the user's uncleared misses grouped by topic, with due times, without answers. */
     private void handleList(Context ctx) {
         listLimit.checkIp(ctx);
         ctx.json(repository.list(requireUser(ctx).id()));

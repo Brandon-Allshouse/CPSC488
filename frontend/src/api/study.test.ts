@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notifyLearningAction } from '../lib/learningActions';
 import { request } from './client';
 import { answerVideoQuestion, fetchVideoStudy } from './study';
 
@@ -44,5 +45,19 @@ describe('answering a quiz question', () => {
   it('passes errors on so the quiz can say so', async () => {
     vi.mocked(request).mockRejectedValue(new Error('too fast'));
     await expect(answerVideoQuestion('dQw4w9WgXcQ', 0, 1)).rejects.toThrow('too fast');
+  });
+});
+
+// The daily goal ring reloads after each learning action (lib/learningActions).
+vi.mock('../lib/learningActions', () => ({ notifyLearningAction: vi.fn() }));
+
+describe('daily goal nudge', () => {
+  it('tells the daily goal after an answer the server accepted, not after one that failed', async () => {
+    vi.mocked(request).mockResolvedValue({});
+    await answerVideoQuestion('abcdefghijk', 0, 1);
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
+    vi.mocked(request).mockRejectedValue(new Error('offline'));
+    await expect(answerVideoQuestion('abcdefghijk', 0, 1)).rejects.toThrow('offline');
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
   });
 });

@@ -71,15 +71,16 @@ All code is under `backend/src/main/java/edu/cpsc488/brainfeed/`.
 | (top level) | `App` (reads settings, wires every controller, starts Javalin, and `App.configure`: JSON, body size cap, security headers, CSRF check, error responses), `ApiException`, `ClientIp` (real client IP from `X-Forwarded-For`), `DotEnv`, `RequestBodies` (strict JSON parsing), `RequestLimit` (per-minute request limits per IP and per account) |
 | `auth/` | Sign-up, login, sessions, two-step verification (TOTP codes, recovery codes, the encrypted secret and the QR code: `Mfa`, `MfaController`, `MfaRepository`), changing your password or username, deleting your own account, Argon2id hashing with the pepper, password policy and breach check, login throttling, the security log and its file |
 | `db/` | `Database`: the connection pool, running the schema file (`R__schema.sql`) through Flyway on startup, and `inTransaction` |
-| `feed/` | Topics, interests, the video feed, thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
+| `feed/` | Topics, interests, the video feed (shuffle, thumbs and the mastery boosts it's handed through `FeedController.MasteryBoosts`), thumbs up/down, playlists, the YouTube client and `FeedRefresher` |
 | `reading/` | Quick reads: `Source` (the allow-list of sources: host, name, license, link format), `ReadingSource` (one interface per source), `WikipediaClient`, `LearningWikiClient` (Wikibooks and Wikiversity), `ArxivClient`, `OpenAlexClient`, `CommonsImages` and `WikiImage` (a wiki page's lead picture from Wikimedia Commons and its checks), `MediaWikiApi` and `SourceHttp` (shared HTTP: pacing, timeouts, size cap, host check), `ReadingText` (cleaning text), `ReadingRefresher` (the background lookups), `ReadingSources` (builds the sources from `READING_SOURCES`) and `/api/readings` |
 | `saved/` | The Study notebook: saved videos and notes |
 | `learning/` | Learning progress on notebook videos: statuses, review dates, CSV export |
 | `history/` | Watch history (newest 25 plays per user) |
 | `study/` | AI summaries and quizzes: the prompt, output checks, the work queue, checking quiz answers, and users' reports of wrong quizzes. |
 | `flashcards/` | Flashcards from Quick reads for the feed: the prompt, output checks, the background writer, the shared sets and the feed's cards, each user's deck with its Leitner schedule, and the admin rewrite |
-| `mastery/` | Topic mastery: levels 1-5 per topic from right first answers, the rules for unlocking a checkpoint, picking its 5 questions, grading it and the wait after a fail (checkpoints never score) |
-| `progress/` | Quiz scoring (first answers, points, streaks), the leaderboard and its "Show me on the leaderboard" setting |
+| `goal/` | The daily goal: the four choices, counting today's learning actions from stored events, and `/api/me/goal` |
+| `mastery/` | Topic mastery: levels 1-5 per topic from right first answers, the rules for unlocking a checkpoint, picking its 5 questions, grading it and the wait after a fail; placements (`Placement`, a test-out straight to level 2); and which topics the feed brings forward (`FeedBoosts`, wired into `FeedController` in `App`, so `feed/` doesn't depend on `mastery/`). Checkpoints never score |
+| `progress/` | Quiz scoring (first answers, points, streaks and streak freezes), the leaderboard and its "Show me on the leaderboard" setting |
 | `review/` | "Review what you missed": the missed-questions list, retries (clears only; retries never score), and the spaced schedule for the feed's Review cards (`ReviewSchedule`) |
 | `topics/` | Adding typed topics (name rules, matching, denylist, subject guess, limits) and their AI review |
 | `llm/` | The `Llm` interface, `OllamaClient`, and `UntrustedText` cleaning for text going into and out of the model |

@@ -1,8 +1,9 @@
 import { request } from './client';
+import { notifyLearningAction } from '../lib/learningActions';
 
 // Questions come from the LLM and titles from YouTube: render every string as plain text only.
 // The list never includes the right answer; the backend only reveals it after a retry.
-export interface MissedQuestion {
+interface MissedQuestionBase {
   youtubeId: string;
   videoTitle: string;
   // The channel name, so the feed can show it when it opens a video it hasn't loaded yet.
@@ -14,6 +15,13 @@ export interface MissedQuestion {
   yourChoice: number;
   missedAt: string;
 }
+/** One question on the Review tab's list. */
+export interface MissedQuestion extends MissedQuestionBase {
+  /** When it's due for review, by the same rules as the feed's Review cards. */
+  dueAt: string;
+  /** Whether it's due now, by the server's clock (so a wrong clock here can't change it). */
+  due: boolean;
+}
 /** The missed questions from one topic's videos. */
 export interface MissedTopic {
   topicId: number;
@@ -21,9 +29,10 @@ export interface MissedTopic {
   subject: string | null;
   questions: MissedQuestion[];
 }
-/** The whole review list, grouped by topic. */
+/** The whole review list, grouped by topic. `due` counts the questions due now. */
 export interface MissedQuestions {
   total: number;
+  due: number;
   topics: MissedTopic[];
 }
 /** What a retry gets back. The right answer is only revealed here, after the user has tried again. */
@@ -37,12 +46,12 @@ export interface RetryResult {
   dueAt: string | null;
 }
 /** A missed question due for review now, for a Review card in the feed. Never has the answer. */
-export interface DueQuestion extends MissedQuestion {
+export interface DueQuestion extends MissedQuestionBase {
   /** Wrong retries so far; 0 if it hasn't been retried. */
   misses: number;
 }
 
-/** The signed-in user's missed quiz questions, grouped by topic (at most 200). */
+/** The signed-in user's missed quiz questions, grouped by topic (at most 200), each with when it's due. */
 export function fetchMissedQuestions(): Promise<MissedQuestions> {
   return request<MissedQuestions>('/api/me/missed-questions');
 }
@@ -54,9 +63,11 @@ export async function fetchDueQuestions(limit: number): Promise<DueQuestion[]> {
 }
 
 /** Retries one missed question. Retries never change points. */
-export function retryMissedQuestion(youtubeId: string, question: number, choice: number): Promise<RetryResult> {
-  return request<RetryResult>(`/api/me/missed-questions/${encodeURIComponent(youtubeId)}/answers`, {
+export async function retryMissedQuestion(youtubeId: string, question: number, choice: number): Promise<RetryResult> {
+  const result = await request<RetryResult>(`/api/me/missed-questions/${encodeURIComponent(youtubeId)}/answers`, {
     method: 'POST',
     body: JSON.stringify({ question, choice }),
   });
+  notifyLearningAction();
+  return result;
 }

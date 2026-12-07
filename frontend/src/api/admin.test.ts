@@ -6,6 +6,9 @@ import {
   dismissQuizReports,
   downloadAuditLog,
   fetchReportedQuizzes,
+  allowPicture,
+  fetchBlockedPictures,
+  hidePicture,
   hideReading,
   refreshReading,
   rewriteQuiz,
@@ -161,6 +164,36 @@ describe('admin api', () => {
       ['/api/admin/readings/25/hidden?source=arxiv', 'DELETE'],
     ]);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ reason: 'Vandalized' });
+  });
+
+  it('hides a picture, lists hidden ones and allows one again', async () => {
+    const fetchMock = fakeFetch(null, 204);
+    await hidePicture(25, 'wikibooks', 'Vandalized');
+    await allowPicture(7);
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1].method])).toEqual([
+      ['/api/admin/readings/25/picture-hidden?source=wikibooks', 'PUT'],
+      ['/api/admin/blocked-pictures/7', 'DELETE'],
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ reason: 'Vandalized' });
+
+    const page = 'https://commons.wikimedia.org/wiki/File:Leaf.jpg';
+    const row = { id: 1, file: 'Leaf.jpg', hiddenFrom: 'Math - Wikipedia', reason: 'Vandalized', blockedBy: 'testadmin', blockedAt: '2026-12-01T00:00:00Z' };
+    fakeFetch({ pictures: [{ ...row, filePage: page }, { ...row, id: 2, filePage: 'javascript:alert(1)' }, { ...row, id: 3, filePage: 'https://evil.example.com/File:Leaf.jpg' }] });
+    // only a Commons file page stays a link
+    expect((await fetchBlockedPictures()).map((picture) => picture.filePage)).toEqual([page, null, null]);
+  });
+
+  it('drops a Quick read picture that is not from Commons', async () => {
+    const image = {
+      url: 'https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg', width: 748, height: 501, license: 'CC BY-SA 3.0',
+      artist: null, file: 'Chloroplast-new.jpg', filePage: 'https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg',
+    };
+    const reading = {
+      topicId: 25, topic: 'Algebra 2', subject: 'Math', source: 'wikipedia', sourceName: 'Wikipedia', readingId: 2, title: 'Algebra',
+      extract: 'Algebra.', url: 'https://en.wikipedia.org/?curid=2', fetchedAt: null, hidden: false, topicHidden: false, refreshRequested: false,
+    };
+    fakeFetch({ readings: [{ ...reading, image }, { ...reading, image: { ...image, url: 'https://evil.example.com/a.jpg' } }, { ...reading, image: null }] });
+    expect((await searchReadings('')).map((r) => r.image)).toEqual([image, null, null]);
   });
 
   it('leaves default filters out of the list URLs', async () => {

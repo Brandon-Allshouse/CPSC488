@@ -52,6 +52,7 @@ vi.mock('../api/admin', () => ({
   fetchAdminActions: vi.fn().mockResolvedValue([]),
   fetchReportedQuizzes: vi.fn().mockResolvedValue([]),
   searchReadings: vi.fn().mockResolvedValue([]),
+  fetchBlockedPictures: vi.fn().mockResolvedValue([]),
   isTwoStepRequired: vi.fn(() => false),
   ADMIN_SEARCH_LIMIT: 50,
   SECURITY_LOG_SHOWN: 100,
@@ -131,7 +132,7 @@ function makeVideo(n: number): Video {
 }
 
 const noLevels: MasteryOverview = {
-  maxLevel: 5, summary: { topics: 0, atLevelTwo: 0, ready: 0, needsPractice: 0 }, openCheckpoint: null, subjects: [],
+  maxLevel: 5, summary: { topics: 0, atLevelTwo: 0, ready: 0, needsPractice: 0 }, openCheckpoint: null, placements: [], subjects: [],
 };
 
 const onEditInterests = vi.fn();
@@ -362,7 +363,19 @@ describe('FeedPage', () => {
 
     expect(await screen.findByText('Test video 1')).toBeTruthy();
     expect(screen.getByText('Test video 2')).toBeTruthy();
-    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0);
+    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, undefined, null);
+  });
+
+  it("sends the first page's asOf with the next pages, so mastery boosts stay put", async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false, asOf: 1765022400000 })
+      .mockResolvedValueOnce({ videos: [{ ...makeVideo(2), boost: 'Toward level 3' }], nextPage: null, fetching: false, asOf: 1765022400000 });
+    const { scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 1');
+    await act(async () => { scrollToBottom(); });
+    expect(await screen.findByText('Toward level 3')).toBeTruthy();
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 1, undefined, 1765022400000);
   });
 
   it('opens the notebook through Your videos instead of a separate Saved page', async () => {
@@ -511,7 +524,7 @@ describe('FeedPage', () => {
     await settle();
     scrollToBottom();
     await screen.findByText('Test video 2');
-    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], vi.mocked(fetchFeed).mock.calls[0][1], 0]);
+    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], vi.mocked(fetchFeed).mock.calls[0][1], 0, undefined, null]);
     // page 0 came back with video 1 again, and it's only shown once
     expect(screen.getAllByText('Test video 1')).toHaveLength(1);
   });
@@ -541,7 +554,7 @@ describe('FeedPage', () => {
     scrollToBottom();
 
     await screen.findByText('Test video 1');
-    expect(vi.mocked(fetchFeed).mock.calls[0]).toEqual([[1, 2], expect.any(Number), 0]);
+    expect(vi.mocked(fetchFeed).mock.calls[0]).toEqual([[1, 2], expect.any(Number), 0, undefined, null]);
   });
 
     it('loads the next page when scrolling to the bottom, with the same seed', async () => {
@@ -563,7 +576,7 @@ describe('FeedPage', () => {
     expect(fetchFeed).toHaveBeenCalledTimes(2);
 
     const firstSeed = vi.mocked(fetchFeed).mock.calls[0][1];
-    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], firstSeed, 1]);
+    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], firstSeed, 1, undefined, null]);
   });
 
   it('keeps loading more videos after visiting another page and coming back', async () => {
@@ -1462,7 +1475,7 @@ describe('FeedPage Quick reads', () => {
 
 describe('FeedPage checkpoint cards', () => {
   const ready: MasteryOverview = {
-    maxLevel: 5, summary: { topics: 1, atLevelTwo: 0, ready: 1, needsPractice: 0 }, openCheckpoint: null,
+    maxLevel: 5, summary: { topics: 1, atLevelTwo: 0, ready: 1, needsPractice: 0 }, openCheckpoint: null, placements: [],
     subjects: [{
       subjectId: 1, subject: 'Math', own: null, topicsAtLevelTwo: 0,
       topics: [{
@@ -1502,5 +1515,124 @@ describe('FeedPage checkpoint cards', () => {
     expect(await screen.findByRole('heading', { name: 'Your videos' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Mastery' }).getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByText(/No levels yet/)).toBeTruthy();
+  });
+});
+
+describe('FeedPage keyboard shortcuts', () => {
+  // One video on screen; the list is given a height, since jsdom lays nothing out.
+  async function showOneVideo(user: typeof testUser | null = testUser) {
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1), makeVideo(2)], nextPage: null, fetching: false });
+    const rendered = renderFeed(user);
+    await act(async () => { rendered.scrollToBottom(); });
+    await screen.findByText('Test video 2');
+    const list = rendered.container.querySelector<HTMLElement>('#feed-list')!;
+    Object.defineProperty(list, 'clientHeight', { value: 500, configurable: true });
+    list.scrollBy = vi.fn() as unknown as typeof list.scrollBy;
+    return { ...rendered, list };
+  }
+  function press(key: string, options: Partial<KeyboardEventInit> = {}, target: Element | Document = document.body) {
+    fireEvent.keyDown(target, { key, ...options });
+  }
+  function note() {
+    return document.querySelector('.feed-shortcut-note')?.textContent ?? null;
+  }
+
+  it('L and D press the thumbs on the video in view, like clicking them', async () => {
+    await showOneVideo();
+    const like = screen.getAllByRole('button', { name: 'I liked this video' })[0];
+    await act(async () => { press('l'); });
+    await vi.waitFor(() => expect(saveMyVideoFeedback).toHaveBeenCalledWith('video000001', 'liked'));
+    await waitFor(() => expect(like.getAttribute('aria-pressed')).toBe('true'));
+    expect(note()).toBe('Liked.');
+    await waitFor(() => expect((like as HTMLButtonElement).disabled).toBe(false));
+    // pressing it again takes the like back, the same toggle as the button
+    await act(async () => { press('L'); });
+    await vi.waitFor(() => expect(saveMyVideoFeedback).toHaveBeenLastCalledWith('video000001', null));
+    expect(note()).toBe('Took back your like.');
+    await waitFor(() => expect((like as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { press('d'); });
+    await vi.waitFor(() => expect(saveMyVideoFeedback).toHaveBeenLastCalledWith('video000001', 'disliked'));
+    // only the video in view was touched
+    expect(saveMyVideoFeedback).not.toHaveBeenCalledWith('video000002', expect.anything());
+  });
+
+  it('S opens the save menu, and shortcuts stay off inside it', async () => {
+    await showOneVideo();
+    await act(async () => { press('s'); });
+    const menu = await screen.findByRole('dialog', { name: 'Save video' });
+    expect(menu.contains(document.activeElement)).toBe(true);
+    press('l', {}, document.activeElement!);
+    expect(saveMyVideoFeedback).not.toHaveBeenCalled();
+  });
+
+  it('S tells a guest to log in, like the sidebar does', async () => {
+    await showOneVideo(null);
+    await act(async () => { press('s'); });
+    expect(note()).toBe('Log in to save videos.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Q starts the summary and quiz for the video in view', async () => {
+    // the summary request never answers here; only starting it matters
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    try {
+      const { container } = await showOneVideo();
+      const firstCard = container.querySelectorAll('.feed-list > .video-card')[0];
+      await act(async () => { press('q'); });
+      expect(firstCard.querySelector('.study-start')).toBeNull();
+      expect(within(firstCard as HTMLElement).getByText(/Writing a summary and quiz/)).toBeTruthy();
+      // the second video's box wasn't started
+      expect(container.querySelectorAll('.feed-list > .video-card')[1].querySelector('.study-start')).not.toBeNull();
+      expect(note()).toBe('Writing a summary and quiz.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('? opens the shortcuts list, which keeps focus inside and closes with Escape', async () => {
+    const { list } = await showOneVideo();
+    const opener = screen.getByRole('button', { name: 'Keyboard shortcuts (?)' });
+    opener.focus();
+    await act(async () => { press('?', { shiftKey: true }, opener); });
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(within(dialog).getByText('Summarize and quiz me')).toBeTruthy();
+    // the feed doesn't move or like anything while it's open
+    press('j', {}, document.activeElement!);
+    press('j');
+    press('l');
+    expect(list.scrollBy).not.toHaveBeenCalled();
+    expect(saveMyVideoFeedback).not.toHaveBeenCalled();
+    await act(async () => { press('Escape', {}, document.activeElement!); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('the keyboard button beside the feed opens the same list', async () => {
+    await showOneVideo(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts (?)' }));
+    expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('never fires while typing, or with Ctrl, Alt, Meta or Shift held', async () => {
+    const { list } = await showOneVideo();
+    const fields = [document.createElement('input'), document.createElement('textarea'), document.createElement('div')];
+    fields[2].setAttribute('contenteditable', 'true');
+    fields.forEach((field) => document.body.appendChild(field));
+    for (const field of fields) {
+      for (const key of ['l', 'd', 's', 'q', 'j', '?']) press(key, {}, field);
+    }
+    press('l', { ctrlKey: true });
+    press('l', { altKey: true });
+    press('l', { metaKey: true });
+    press('L', { shiftKey: true });
+    press('j', { metaKey: true });
+    expect(saveMyVideoFeedback).not.toHaveBeenCalled();
+    expect(list.scrollBy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fields.forEach((field) => field.remove());
   });
 });

@@ -3,6 +3,8 @@ package edu.cpsc488.brainfeed.feed;
 import edu.cpsc488.brainfeed.ApiException;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -182,5 +184,42 @@ class FeedControllerTest {
         assertEquals(Set.of("video000001"), FeedController.parseVideoIds(fifty));
         assertBadRequest(() -> FeedController.parseVideoIds(fifty + ",video000002"));
         assertBadRequest(() -> FeedController.parseVideoIds("video000001,".repeat(10_000)));
+    }
+
+    @Test
+    void asOfIsNowOnTheFirstPageAndWhatWasSentAfter() {
+        Instant now = Instant.parse("2026-12-06T12:00:00.123456Z");
+        // cut to milliseconds, so the value the page returns comes back exactly
+        assertEquals(Instant.parse("2026-12-06T12:00:00.123Z"), FeedController.asOf(null, now));
+        assertEquals(Instant.parse("2026-12-06T12:00:00.123Z"), FeedController.asOf("", now));
+        Instant tenMinutesAgo = now.minus(Duration.ofMinutes(10));
+        assertEquals(Instant.ofEpochMilli(tenMinutesAgo.toEpochMilli()),
+                FeedController.asOf(String.valueOf(tenMinutesAgo.toEpochMilli()), now));
+    }
+
+    @Test
+    void anAsOfFromTheFutureOrOverADayAgoIsReplacedWithNow() {
+        Instant now = Instant.parse("2026-12-06T12:00:00Z");
+        String tomorrow = String.valueOf(now.plus(Duration.ofDays(1)).toEpochMilli());
+        String lastWeek = String.valueOf(now.minus(Duration.ofDays(7)).toEpochMilli());
+        assertEquals(now, FeedController.asOf(tomorrow, now));
+        assertEquals(now, FeedController.asOf(lastWeek, now));
+        assertEquals(now, FeedController.asOf("-5", now));
+        assertEquals(now, FeedController.asOf(String.valueOf(Long.MAX_VALUE), now));
+    }
+
+    @Test
+    void anAsOfThatIsntAWholeNumberIsRejected() {
+        Instant now = Instant.parse("2026-12-06T12:00:00Z");
+        assertBadRequest(() -> FeedController.asOf("yesterday", now));
+        assertBadRequest(() -> FeedController.asOf("1.5", now));
+        assertBadRequest(() -> FeedController.asOf("99999999999999999999", now));
+    }
+
+    @Test
+    void aPageCarriesItsAsOfAndAGuestsDoesnt() {
+        Instant asOf = Instant.parse("2026-12-06T12:00:00Z");
+        assertEquals(asOf.toEpochMilli(), FeedController.toPage(fakeVideos(3), 0, false, asOf).asOf());
+        assertNull(FeedController.toPage(fakeVideos(3), 0, false).asOf());
     }
 }

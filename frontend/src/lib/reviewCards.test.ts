@@ -5,7 +5,7 @@ import type { TopicMastery } from '../api/mastery';
 import type { DueQuestion } from '../api/missedQuestions';
 import type { Reading } from '../api/readings';
 import { insertCheckpoints, interleaveFeed, sameItem, videoIndexAt, type FeedItem } from './feedItems';
-import { comesBack, insertReviewCards, reviewKey, reviewSlots } from './reviewCards';
+import { comesBack, comesBackLabel, insertReviewCards, reviewKey, reviewSlots } from './reviewCards';
 
 const videos: FeedVideo[] = Array.from({ length: 30 }, (_, i) => ({
   youtubeId: `video${String(i).padStart(6, '0')}`,
@@ -108,6 +108,14 @@ describe('review helpers', () => {
     expect(comesBack('2026-12-06T12:00:00Z', now)).toBe('tomorrow');
     expect(comesBack(null, now)).toBeNull();
     expect(comesBack('not a date', now)).toBeNull();
+  });
+
+  it('says a fresh miss comes back in a few minutes on the Review tab', () => {
+    const now = Date.parse('2026-12-06T12:00:00Z');
+    expect(comesBackLabel('2026-12-06T12:08:00Z', now)).toBe('in a few minutes');
+    expect(comesBackLabel('2026-12-07T12:00:00Z', now)).toBe('tomorrow');
+    expect(comesBackLabel('2026-12-09T12:00:00Z', now)).toBe('in 3 days');
+    expect(comesBackLabel('not a date', now)).toBeNull();
   });
 });
 

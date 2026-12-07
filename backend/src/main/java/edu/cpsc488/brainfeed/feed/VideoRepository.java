@@ -9,10 +9,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Reads and writes the {@code videos} and per-user video feedback tables. */
 public class VideoRepository {
@@ -187,21 +191,155 @@ public class VideoRepository {
         }
     }
 
+    /**
+     * At most about one video in this many is brought forward by a boost: the n-th boosted video
+     * (counting from 0) is placed no later than just before slot {@code BOOST_EVERY * n + 3} of the
+     * plain order. With 4 that's about the 4th, 8th, 12th... card, so at least three of every four
+     * cards stay the plain shuffle.
+     */
+    static final int BOOST_EVERY = 4;
+
+    /**
+     * Like {@link #page(Collection, FeedVotes, long, int, int)} for a signed-in viewer, with some
+     * videos from the topics in {@code boosts} brought forward ("Mastery in the feed" in
+     * docs/api.md). Without boosts, or for a guest, it's exactly that query.
+     *
+     * <p>Every video first gets its place in the thumbs-weighted shuffle ({@code plain_rank}). The
+     * boosted ones are also shuffled among themselves with their boost's weight ({@code boost_rank},
+     * ln(u) / weight like the thumbs). The n-th of those moves up to just before slot
+     * {@code BOOST_EVERY * n + 3} if it was further down, and only those get the {@code boost}
+     * label; one that was already that high stays where it was, without one. So the feed is still
+     * the shuffle, with at most about one card in four pulled up.
+     *
+     * <p>Both orders depend only on the seed, the votes and {@code asOf}: which videos count as
+     * answered is read as of then (quiz answers keep their time), and so are the boosts
+     * (MasteryRepository.feedBoosts). Answering quizzes while scrolling therefore doesn't move
+     * anything between pages. Watch history isn't used for "answered": it's rewritten on every
+     * replay and can be cleared, which would move pages.
+     */
+    public List<Video> page(Collection<Integer> topicIds, FeedVotes votes, List<FeedBoost> boosts, Instant asOf,
+                            long seed, int offset, int limit) {
+        if (votes.userId() == null || boosts.isEmpty()) {
+            return page(topicIds, votes, seed, offset, limit);
+        }
+        // The CTEs and the shuffle key are the votes query above (a signed-in viewer has no guest
+        // lists). The boosts come in as three arrays, one entry per topic (FeedBoosts never repeats
+        // a topic, so the join can't double a video). Only the id, key and weight go through the
+        // ranking, the boosted videos are ranked on their own, and the viewer's answered videos
+        // are one hash table; titles are joined back for the page alone. Ranking whole rows, with
+        // one quiz_attempts lookup per video, took 46 ms on 20,000 videos instead of about 15.
+        String sql = """
+                WITH votes AS (
+                    SELECT youtube_id, feedback FROM user_video_feedback WHERE user_id = ?
+                ),
+                channel_dislikes AS (
+                    SELECT channel_title,
+                           LEAST(GREATEST(count(*) FILTER (WHERE feedback = 'disliked')
+                                          - count(*) FILTER (WHERE feedback = 'liked'), 0), ?) AS net
+                    FROM (SELECT f.feedback,
+                                 (SELECT v.channel_title FROM videos v WHERE v.youtube_id = f.youtube_id) AS channel_title
+                          FROM votes f) AS voted
+                    GROUP BY channel_title
+                ),
+                boosts AS (
+                    SELECT * FROM unnest(?::int[], ?::boolean[], ?::int[]) AS b(topic_id, unanswered_only, weight)
+                ),
+                answered AS (
+                    SELECT DISTINCT youtube_id FROM quiz_attempts WHERE user_id = ? AND answered_at <= ?
+                ),
+                keyed AS (
+                    SELECT v.youtube_id,
+                           ln(GREATEST(hashtextextended(v.youtube_id, ?)::float8 / 18446744073709551616.0 + 0.5, 1e-18))
+                               * (1 + ? * COALESCE(c.net, 0)) AS key,
+                           CASE WHEN NOT b.unanswered_only OR a.youtube_id IS NULL THEN b.weight END AS weight
+                    FROM videos v
+                    LEFT JOIN channel_dislikes c ON c.channel_title = v.channel_title
+                    LEFT JOIN boosts b ON b.topic_id = v.topic_id
+                    LEFT JOIN answered a ON a.youtube_id = v.youtube_id
+                    WHERE v.topic_id IN (SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
+                                         WHERE (t.id = ANY (?) OR t.parent_id = ANY (?) OR p.parent_id = ANY (?))
+                                           AND %s)
+                      AND v.youtube_id NOT IN (SELECT youtube_id FROM votes WHERE feedback = 'disliked')
+                ),
+                boosted AS (
+                    SELECT youtube_id, row_number() OVER (ORDER BY key / weight DESC, youtube_id) - 1 AS boost_rank
+                    FROM keyed WHERE weight IS NOT NULL
+                ),
+                placed AS (
+                    SELECT k.youtube_id, row_number() OVER (ORDER BY k.key DESC, k.youtube_id) - 1 AS plain_rank,
+                           b.boost_rank
+                    FROM keyed k LEFT JOIN boosted b ON b.youtube_id = k.youtube_id
+                ),
+                slotted AS (
+                    SELECT youtube_id, (boost_rank IS NOT NULL AND ? * boost_rank + 2.5 < plain_rank) AS pulled,
+                           boost_rank, plain_rank
+                    FROM placed
+                ),
+                picked AS (
+                    SELECT youtube_id, pulled, CASE WHEN pulled THEN ? * boost_rank + 2.5 ELSE plain_rank END AS slot
+                    FROM slotted
+                    ORDER BY slot, youtube_id
+                    LIMIT ? OFFSET ?
+                )
+                SELECT v.youtube_id, v.title, v.channel_title, v.topic_id, v.published_at, v.duration_seconds, p.pulled
+                FROM picked p JOIN videos v ON v.youtube_id = p.youtube_id
+                ORDER BY p.slot, p.youtube_id
+                """.formatted(TopicRepository.VISIBLE_TO_VIEWER);
+        Map<Integer, String> labels = new HashMap<>();
+        boosts.forEach(b -> labels.put(b.topicId(), b.label()));
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            Array ids = conn.createArrayOf("integer", topicIds.toArray());
+            int i = 1;
+            ps.setLong(i++, votes.userId());
+            ps.setInt(i++, MAX_CHANNEL_DISLIKES);
+            ps.setArray(i++, conn.createArrayOf("integer", boosts.stream().map(FeedBoost::topicId).toArray()));
+            ps.setArray(i++, conn.createArrayOf("boolean", boosts.stream().map(FeedBoost::unansweredOnly).toArray()));
+            ps.setArray(i++, conn.createArrayOf("integer", boosts.stream().map(FeedBoost::weight).toArray()));
+            ps.setLong(i++, votes.userId());
+            ps.setObject(i++, asOf.atOffset(ZoneOffset.UTC));
+            ps.setLong(i++, seed);
+            ps.setInt(i++, CHANNEL_PENALTY);
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            ps.setArray(i++, ids);
+            ps.setLong(i++, votes.userId());
+            ps.setInt(i++, BOOST_EVERY);
+            ps.setInt(i++, BOOST_EVERY);
+            ps.setInt(i++, limit);
+            ps.setInt(i, offset);
+            List<Video> videos = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Video video = readVideo(rs);
+                    videos.add(rs.getBoolean("pulled") ? video.withBoost(labels.get(video.topicId())) : video);
+                }
+            }
+            return videos;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     /** Runs a feed query and reads its rows into videos, in order. */
     private static List<Video> readVideos(PreparedStatement ps) throws SQLException {
         List<Video> videos = new ArrayList<>();
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                videos.add(new Video(
-                        rs.getString("youtube_id"),
-                        rs.getString("title"),
-                        rs.getString("channel_title"),
-                        rs.getInt("topic_id"),
-                        rs.getObject("published_at", OffsetDateTime.class),
-                        rs.getObject("duration_seconds", Integer.class)));
+                videos.add(readVideo(rs));
             }
         }
         return videos;
+    }
+
+    private static Video readVideo(ResultSet rs) throws SQLException {
+        return new Video(
+                rs.getString("youtube_id"),
+                rs.getString("title"),
+                rs.getString("channel_title"),
+                rs.getInt("topic_id"),
+                rs.getObject("published_at", OffsetDateTime.class),
+                rs.getObject("duration_seconds", Integer.class));
     }
 
     /**

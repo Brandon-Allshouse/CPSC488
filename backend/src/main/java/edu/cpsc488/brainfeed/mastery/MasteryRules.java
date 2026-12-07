@@ -3,11 +3,14 @@ package edu.cpsc488.brainfeed.mastery;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 /**
@@ -21,6 +24,9 @@ import java.util.Set;
  *   <li>A checkpoint is 5 questions from the topic's videos the user has already answered; at most
  *       one wrong passes. A fail means a 1 hour wait before the next try in that topic.</li>
  *   <li>Nothing right and no pass in a topic for 21 days shows "needs practice". Levels are kept.</li>
+ *   <li>A placement is a test-out for a followed topic at level 0 or 1: 5 questions from any of the
+ *       topic's quizzes, spread over at least 3 videos. A pass goes straight to level 2, never higher.
+ *       One a day per topic, passed or not.</li>
  * </ul>
  */
 public final class MasteryRules {
@@ -38,6 +44,17 @@ public final class MasteryRules {
     // Ten tries a day is far more than anyone needs (a pass takes a few minutes and a fail an hour's
     // wait); it stops a script from cycling checkpoints to see every stored question.
     static final int STARTS_PER_DAY = 10;
+
+    /** Where a passed placement puts you: never higher, so the later levels are still earned. */
+    public static final int PLACEMENT_LEVEL = 2;
+    /** Placements are offered up to this level; from level 2 on there's nothing to skip. */
+    static final int PLACEMENT_MAX_FROM_LEVEL = 1;
+    // A placement draws from quizzes the user may never have seen, so it's spread wider than a level
+    // checkpoint: knowing one video's quiz can't carry it.
+    static final int MIN_PLACEMENT_VIDEOS = 3;
+    // One a day per topic, passed or failed: the right answers show after each question, so a quick
+    // retake would mostly test memory of the last one.
+    static final Duration PLACEMENT_EVERY = Duration.ofDays(1);
 
     private MasteryRules() {
     }
@@ -101,10 +118,28 @@ public final class MasteryRules {
      * {@link #CHECKPOINT_QUESTIONS} questions from at least {@link #MIN_CHECKPOINT_VIDEOS} videos.
      */
     static List<Pick> pick(List<Candidate> candidates) {
-        List<Candidate> sorted = candidates.stream().distinct().sorted(ORDER).toList();
+        return spread(candidates.stream().distinct().sorted(ORDER).toList(), MIN_CHECKPOINT_VIDEOS);
+    }
+
+    /**
+     * Picks a placement's questions: ones the user hasn't seen first (priority 0 before 1), in a
+     * random order within that, spread like {@link #pick} but over at least
+     * {@link #MIN_PLACEMENT_VIDEOS} videos. Random so a retake the next day doesn't simply repeat
+     * the last one; the user can't choose the questions either way. Empty when there aren't enough.
+     */
+    static List<Pick> pickPlacement(List<Candidate> candidates, Random random) {
+        List<Candidate> shuffled = new ArrayList<>(new LinkedHashSet<>(candidates));
+        Collections.shuffle(shuffled, random);
+        // List.sort is stable, so the shuffle stays the order within each priority.
+        shuffled.sort(Comparator.comparingInt(Candidate::priority));
+        return spread(shuffled, MIN_PLACEMENT_VIDEOS);
+    }
+
+    // Takes questions in the given order, in rounds, so no video gets a second before each has one.
+    private static List<Pick> spread(List<Candidate> sorted, int minVideos) {
         Set<String> videos = new HashSet<>();
         sorted.forEach(c -> videos.add(c.youtubeId()));
-        if (sorted.size() < CHECKPOINT_QUESTIONS || videos.size() < MIN_CHECKPOINT_VIDEOS) {
+        if (sorted.size() < CHECKPOINT_QUESTIONS || videos.size() < minVideos) {
             return List.of();
         }
         List<Pick> picked = new ArrayList<>();

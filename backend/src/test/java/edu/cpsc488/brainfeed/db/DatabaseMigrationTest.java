@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * A database made before the schema became one repeatable file (its history lists the old
@@ -37,6 +38,10 @@ class DatabaseMigrationTest {
         TestDatabase.exec("CREATE INDEX quiz_attempts_answered_at_idx ON " + SCHEMA + ".quiz_attempts (answered_at)");
         TestDatabase.exec("DROP INDEX " + SCHEMA + ".topics_created_by_idx, " + SCHEMA + ".admin_actions_admin_id_idx, "
                 + SCHEMA + ".banned_videos_banned_by_idx, " + SCHEMA + ".banned_topic_names_banned_by_idx");
+        // nor the daily goal and streak freezes (added 2026-12-07)
+        TestDatabase.exec("DROP TABLE " + SCHEMA + ".flashcard_review_days, " + SCHEMA + ".streak_freezes_used");
+        TestDatabase.exec("ALTER TABLE " + SCHEMA + ".users DROP COLUMN daily_goal");
+        TestDatabase.exec("ALTER TABLE " + SCHEMA + ".quiz_streaks DROP COLUMN freezes_held");
         TestDatabase.exec("DELETE FROM " + SCHEMA + ".flyway_schema_history");
         TestDatabase.exec("INSERT INTO " + SCHEMA + ".flyway_schema_history"
                 + " (installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)"
@@ -71,6 +76,10 @@ class DatabaseMigrationTest {
         assertEquals(4, count("SELECT count(*) FROM pg_indexes WHERE schemaname = '{s}' AND indexname IN "
                 + "('topics_created_by_idx', 'admin_actions_admin_id_idx', 'banned_videos_banned_by_idx', 'banned_topic_names_banned_by_idx')"));
         assertEquals(1, count("SELECT count(*) FROM {s}.flyway_schema_history WHERE script = 'R__schema.sql' AND success"));
+        assertEquals(2, count("SELECT count(*) FROM pg_tables WHERE schemaname = '{s}' AND tablename IN "
+                + "('flashcard_review_days', 'streak_freezes_used')"));
+        assertEquals(2, count("SELECT count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace "
+                + "WHERE n.nspname = '{s}' AND c.conname IN ('users_daily_goal_allowed', 'quiz_streaks_freezes_held_range')"));
     }
 
     @Test
@@ -79,6 +88,8 @@ class DatabaseMigrationTest {
         Database.migrate(oldDatabase);
 
         assertEquals(1, count("SELECT count(*) FROM {s}.users WHERE username = 'testuser'"));
+        // the existing account gets the default goal
+        assertEquals(5, count("SELECT daily_goal FROM {s}.users WHERE username = 'testuser'"));
         assertEquals(1, count("SELECT count(*) FROM {s}.topics WHERE name = 'Black Holes'"));
         // the seeded topics weren't added a second time
         assertEquals(topicsBefore, count("SELECT count(*) FROM {s}.topics"));
@@ -118,5 +129,27 @@ class DatabaseMigrationTest {
         assertEquals(2, count("SELECT array_length(conkey, 1) FROM pg_constraint WHERE conrelid = '{s}.topic_readings'::regclass AND contype = 'p'"));
         TestDatabase.exec("INSERT INTO " + SCHEMA + ".topic_readings (topic_id, source, item_key, title, extract) VALUES (2, 'arxiv', '1312.3824', 'Spinors', 'Text.')");
         assertEquals(3, count("SELECT count(DISTINCT id) FROM {s}.topic_readings"));
+    }
+
+    @Test
+    void anOldCheckpointsTableGetsKindsAndKeepsItsRows() {
+        // mastery_checkpoints as it was before placements: no kind, from_level 1-4 only
+        TestDatabase.exec("ALTER TABLE " + SCHEMA + ".mastery_checkpoints DROP COLUMN kind");
+        TestDatabase.exec("ALTER TABLE " + SCHEMA + ".mastery_checkpoints DROP CONSTRAINT IF EXISTS mastery_checkpoints_from_level_check");
+        TestDatabase.exec("ALTER TABLE " + SCHEMA + ".mastery_checkpoints ADD CONSTRAINT mastery_checkpoints_from_level_check"
+                + " CHECK (from_level BETWEEN 1 AND 4)");
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".mastery_checkpoints (user_id, topic_id, from_level, expires_at)"
+                + " SELECT id, 2, 1, now() + interval '30 minutes' FROM " + SCHEMA + ".users");
+
+        Database.migrate(oldDatabase);
+
+        assertEquals(1, count("SELECT count(*) FROM {s}.mastery_checkpoints WHERE kind = 'level' AND from_level = 1"));
+        TestDatabase.exec("UPDATE " + SCHEMA + ".mastery_checkpoints SET finished_at = now(), result = 'expired'");
+        TestDatabase.exec("INSERT INTO " + SCHEMA + ".mastery_checkpoints (user_id, topic_id, kind, from_level, expires_at)"
+                + " SELECT id, 2, 'placement', 0, now() + interval '30 minutes' FROM " + SCHEMA + ".users");
+        assertEquals(1, count("SELECT count(*) FROM {s}.mastery_checkpoints WHERE kind = 'placement'"));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec("INSERT INTO " + SCHEMA
+                + ".mastery_checkpoints (user_id, topic_id, kind, from_level, expires_at, finished_at, result)"
+                + " SELECT id, 2, 'level', 0, now() + interval '30 minutes', now(), 'expired' FROM " + SCHEMA + ".users"));
     }
 }

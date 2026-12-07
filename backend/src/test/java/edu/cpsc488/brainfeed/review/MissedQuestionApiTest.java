@@ -135,6 +135,28 @@ class MissedQuestionApiTest {
         assertEquals(4, question.get("options").size());
         assertEquals(2, question.get("yourChoice").asInt());
         assertTrue(question.get("missedAt").asText().endsWith("Z"), question.get("missedAt").asText());
+        // a miss made just now isn't due for 10 minutes; the list says so instead of hiding it
+        assertTrue(question.get("dueAt").asText().endsWith("Z"), question.get("dueAt").asText());
+        assertFalse(question.get("due").asBoolean());
+        assertEquals(0, body.get("due").asInt());
+    }
+
+    @Test
+    void theListCountsWhatsDueTheSameWayAsTheFeed() {
+        signUpAndMiss();
+        firstAnswer("{\"question\":1,\"choice\":3}");
+        ageMisses(11);
+        JsonNode body = server.json(server.get(LIST));
+        assertEquals(2, body.get("total").asInt());
+        assertEquals(2, body.get("due").asInt());
+        assertEquals(due("").size(), body.get("due").asInt());
+
+        // a wrong retry from the Review tab's "All" list pushes it back for both
+        server.json(retry("{\"question\":0,\"choice\":3}"));
+        body = server.json(server.get(LIST));
+        assertEquals(2, body.get("total").asInt());
+        assertEquals(1, body.get("due").asInt());
+        assertEquals(1, due("").size());
     }
 
     @Test

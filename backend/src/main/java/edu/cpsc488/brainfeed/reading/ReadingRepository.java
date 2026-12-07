@@ -55,10 +55,19 @@ public class ReadingRepository {
                           String authors, Integer year) {
     }
 
+    /**
+     * True when an admin hid the row's picture file (blocked_commons_files). {@link #image} reads it,
+     * so a picture saved before the block, or while it was being made, still isn't shown. Every
+     * query that calls {@link #image} selects it (r is topic_readings).
+     */
+    public static final String IMAGE_BLOCKED =
+            "EXISTS (SELECT 1 FROM blocked_commons_files b WHERE b.file_name = r.image_file) AS image_blocked";
+
     // The columns toReading needs, in every query that builds a Reading (r is topic_readings).
     static final String READING_COLUMNS = """
             r.id, r.topic_id, r.source, r.page_id, r.item_key, r.title, r.extract, r.item_license, r.authors,
-            r.published_year, r.image_url, r.image_width, r.image_height, r.image_license, r.image_artist, r.image_file""";
+            r.published_year, r.image_url, r.image_width, r.image_height, r.image_license, r.image_artist, r.image_file,
+            """ + IMAGE_BLOCKED;
 
     private final DataSource dataSource;
 
@@ -128,6 +137,7 @@ public class ReadingRepository {
     /**
      * Stores what a source found for a topic (or, with null, that nothing fits), and clears an
      * admin's refresh request. The row is updated in place, so its id and an admin's hide stay.
+     * A picture whose Commons file an admin hid is left off; the read itself is still saved.
      */
     void save(int topicId, Source source, ReadingSource.Found found) {
         // The SELECT ... WHERE EXISTS skips a topic that was deleted while we were asking the
@@ -148,6 +158,9 @@ public class ReadingRepository {
                 """;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (found != null && found.image() != null && blocked(conn, found.image().file())) {
+                found = found.withImage(null);
+            }
             ps.setInt(1, topicId);
             ps.setString(2, source.id());
             if (found == null) {
@@ -189,6 +202,16 @@ public class ReadingRepository {
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** True when an admin hid this Commons file (blocked_commons_files). */
+    private static boolean blocked(Connection conn, String file) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM blocked_commons_files WHERE file_name = ?")) {
+            ps.setString(1, file);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
         }
     }
 
@@ -307,12 +330,13 @@ public class ReadingRepository {
     }
 
     /**
-     * The row's picture, checked again on the way out (WikiImage.of), or null if it has none or
-     * it doesn't pass. Reads the image_* columns of {@link #READING_COLUMNS}.
+     * The row's picture, checked again on the way out (WikiImage.of), or null if it has none, it
+     * doesn't pass, or an admin hid its file. Reads the image_* columns of {@link #READING_COLUMNS}
+     * and {@link #IMAGE_BLOCKED}.
      */
     public static WikiImage image(ResultSet rs) throws SQLException {
         String url = rs.getString("image_url");
-        if (url == null) {
+        if (url == null || rs.getBoolean("image_blocked")) {
             return null;
         }
         return WikiImage.of(url, rs.getInt("image_width"), rs.getInt("image_height"), rs.getString("image_license"),

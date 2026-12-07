@@ -51,6 +51,14 @@ describe('feed api', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/feed?topics=1%2C2&seed=42&page=3');
   });
 
+  it('fetchFeed sends asOf back when it has one', async () => {
+    const fetchMock = fakeFetch({ videos: [], nextPage: null, asOf: 1765022400000 });
+    await fetchFeed([1], 42, 2, undefined, 1765022400000);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/feed?topics=1&seed=42&page=2&asOf=1765022400000');
+    await fetchFeed([1], 42, 0, undefined, null);
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/feed?topics=1&seed=42&page=0');
+  });
+
   it("fetchFeed sends a guest's votes, and nothing when there are none", async () => {
     const fetchMock = fakeFetch({ videos: [], nextPage: null });
     await fetchFeed([1], 42, 0, { disliked: ['video000001', 'video000002'], liked: ['video000003'] });

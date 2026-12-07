@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { answerCheckpoint, type Checkpoint, type CheckpointAnswerResult } from '../api/mastery';
-import CheckpointStepper from './CheckpointStepper';
+import CheckpointStepper, { resultText } from './CheckpointStepper';
 
 vi.mock('../api/mastery', () => ({ answerCheckpoint: vi.fn() }));
 
 const options = ['Left', 'Up', 'Right', 'Down'];
 function checkpoint(count = 5): Checkpoint {
   return {
-    id: 9, topicId: 25, topic: 'Algebra 2', fromLevel: 1, toLevel: 2, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
+    id: 9, topicId: 25, topic: 'Algebra 2', kind: 'level', fromLevel: 1, toLevel: 2, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
     questions: Array.from({ length: count }, (_, i) => ({
       position: i, youtubeId: `video00000${i}`, videoTitle: `Quadratics part ${i + 1}`,
       question: `What does k shift in part ${i + 1}?`, options, answer: null,
@@ -78,6 +78,18 @@ it('says when a fail means a wait', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Left' }));
   fireEvent.click(await screen.findByRole('button', { name: /See your result/ }));
   expect(screen.getByText('You got 3 of 5 right and needed 4. You can try again in an hour.')).toBeTruthy();
+});
+
+it('words a placement result for the jump to level 2 and the day between tries', async () => {
+  const placement: Checkpoint = { ...checkpoint(1), kind: 'placement', fromLevel: 0, toLevel: 2 };
+  vi.mocked(answerCheckpoint).mockResolvedValue(result({ total: 5, answered: 5, right: 5, finished: true, result: 'passed', level: 2 }));
+  show(placement);
+  fireEvent.click(screen.getByRole('button', { name: 'Up' }));
+  fireEvent.click(await screen.findByRole('button', { name: /See your result/ }));
+  expect(screen.getByText('You passed the placement. Algebra 2 is now level 2.')).toBeTruthy();
+
+  expect(resultText(result({ total: 5, right: 2, finished: true, result: 'failed', level: 0 }), placement))
+    .toBe('You got 2 of 5 right and needed 4. You can take another Algebra 2 placement tomorrow, or keep answering quiz questions to level up there.');
 });
 
 it('marks a question its quiz lost as not counting', async () => {

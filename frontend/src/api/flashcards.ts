@@ -2,6 +2,7 @@
 // reads, shown in the feed, and each signed-in user's own deck with its Leitner review schedule.
 
 import { request } from './client';
+import { notifyLearningAction } from '../lib/learningActions';
 import { isArticleUrl, isLicenseUrl, withSafeImage, type ReadingImage, type ReadingSourceId } from './readings';
 
 // Every front and back was written by an LLM, and titles come from wikis and papers: only ever
@@ -95,11 +96,13 @@ export function addToDeck(cardIds: number[]): Promise<{ added: number; total: nu
 }
 
 /** Records a review of a due card; the server moves it between boxes and says when it's due next. */
-export function reviewCard(cardId: number, result: ReviewResult): Promise<{ box: number; dueAt: string }> {
-  return request(`/api/me/flashcards/${encodeURIComponent(String(cardId))}/review`, {
+export async function reviewCard(cardId: number, result: ReviewResult): Promise<{ box: number; dueAt: string }> {
+  const reviewed = await request<{ box: number; dueAt: string }>(`/api/me/flashcards/${encodeURIComponent(String(cardId))}/review`, {
     method: 'POST',
     body: JSON.stringify({ result }),
   });
+  notifyLearningAction();
+  return reviewed;
 }
 
 /** Takes a card out of the deck. */

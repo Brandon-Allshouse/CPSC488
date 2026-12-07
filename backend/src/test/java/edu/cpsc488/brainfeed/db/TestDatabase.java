@@ -86,6 +86,7 @@ public final class TestDatabase {
         exec("DELETE FROM admin_actions");
         exec("DELETE FROM banned_topic_names");
         exec("DELETE FROM banned_videos");
+        exec("DELETE FROM blocked_commons_files");
         exec("DELETE FROM users");
         exec("DELETE FROM videos");
         exec("DELETE FROM youtube_searches");

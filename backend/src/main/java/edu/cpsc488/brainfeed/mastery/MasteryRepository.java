@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.mastery;
 
 import edu.cpsc488.brainfeed.db.Database;
+import edu.cpsc488.brainfeed.feed.FeedBoost;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository.StoredQuestion;
 
@@ -9,14 +10,18 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 
 /**
  * Topic levels and checkpoints in the {@code topic_mastery}, {@code mastery_checkpoints} and
@@ -25,18 +30,31 @@ import java.util.Optional;
  *
  * <p>Checkpoint answers never touch {@code quiz_attempts}, points, streaks or the leaderboard.
  *
- * <p>Every method runs in one transaction that first locks the user's row ({@code FOR NO KEY
- * UPDATE}), so one user's starts and answers take turns: a double click can't open two checkpoints
- * or answer one question twice. The partial unique index on open checkpoints backs that up.
+ * <p>A checkpoint is one of two kinds: {@code level} (from level L to L+1) or {@code placement} (a
+ * test-out for a followed topic at level 0 or 1 that goes straight to level 2). Both share the
+ * tables, the one-open rule, the daily limit and the answer path.
+ *
+ * <p>Every method that changes something runs in one transaction that first locks the user's row
+ * ({@code FOR NO KEY UPDATE}), so one user's starts and answers take turns: a double click can't
+ * open two checkpoints or answer one question twice. The partial unique index on open checkpoints
+ * backs that up.
  */
 public class MasteryRepository {
 
-    /** The user's checkpoint that's still open. */
-    public record OpenCheckpoint(long id, int topicId, String topic, int fromLevel, Instant expiresAt) {
+    /** mastery_checkpoints.kind of a checkpoint between two levels. */
+    public static final String LEVEL = "level";
+    /** mastery_checkpoints.kind of a placement. */
+    public static final String PLACEMENT = "placement";
+
+    /** The user's checkpoint that's still open. {@code kind} is {@link #LEVEL} or {@link #PLACEMENT}. */
+    public record OpenCheckpoint(long id, int topicId, String topic, String kind, int fromLevel, Instant expiresAt) {
     }
 
-    /** Every topic the user has a level in, in topic id order (seeded topics are in learning order), plus the open checkpoint. */
-    public record Overview(List<TopicProgress> topics, OpenCheckpoint open) {
+    /**
+     * Every topic the user has a level in, in topic id order (seeded topics are in learning order),
+     * the open checkpoint, and the followed topics a placement is offered in.
+     */
+    public record Overview(List<TopicProgress> topics, OpenCheckpoint open, List<Placement> placements) {
     }
 
     /** An answer already given in a checkpoint, with what the server said about it. */
@@ -52,7 +70,7 @@ public class MasteryRepository {
     }
 
     /** A checkpoint as the page needs it. The questions left out were dropped (their quiz is gone). */
-    public record Checkpoint(long id, int topicId, String topic, int fromLevel, Instant expiresAt,
+    public record Checkpoint(long id, int topicId, String topic, String kind, int fromLevel, Instant expiresAt,
                              List<Question> questions) {
     }
 
@@ -72,9 +90,12 @@ public class MasteryRepository {
 
     /** Why a start was refused. */
     public enum Refusal {
-        /** No level in that topic (never answered right there, or no such topic). */
+        /** No level in that topic (never answered right there, or no such topic); for a placement, not a followed topic. */
         NOT_FOUND,
-        /** Locked, waiting after a fail, at the top level, too few questions, or another checkpoint is open. */
+        /**
+         * Locked, waiting after a fail, at the top level, too few questions, or another checkpoint is
+         * open; for a placement also already past level 1 or one started in the last day.
+         */
         NOT_NOW,
         /** {@link MasteryRules#STARTS_PER_DAY} checkpoints started in the last 24 hours. */
         DAILY_LIMIT
@@ -111,19 +132,36 @@ public class MasteryRepository {
     }
 
     /** An open checkpoint row, locked for this transaction. */
-    private record Row(long id, int topicId, String topic, int fromLevel, Instant expiresAt) {
+    private record Row(long id, int topicId, String topic, String kind, int fromLevel, Instant expiresAt) {
+        boolean placement() {
+            return PLACEMENT.equals(kind);
+        }
+
+        // The level a pass leads to: the next one, or straight to 2 for a placement.
+        int toLevel() {
+            return placement() ? Math.max(fromLevel, MasteryRules.PLACEMENT_LEVEL) : fromLevel + 1;
+        }
     }
 
     private final DataSource dataSource;
+    // Placements draw at random, so the user can't predict or steer which questions come up.
+    private final Random random;
 
     /** Wired up in App. */
     public MasteryRepository(DataSource dataSource) {
+        this(dataSource, new SecureRandom());
+    }
+
+    /** Lets tests fix the placement draw. */
+    MasteryRepository(DataSource dataSource, Random random) {
         this.dataSource = dataSource;
+        this.random = random;
     }
 
     /**
-     * Every topic the user has a level in and their open checkpoint. A checkpoint whose time ran out
-     * is closed first, so a failed one's wait shows straight away.
+     * Every topic the user has a level in, their open checkpoint and the placements on offer. A
+     * checkpoint whose time ran out is closed first, so a failed one's wait shows straight away.
+     * Placements are listed for followed topics at level 0 or 1 with at least one quiz.
      */
     public Overview overview(long userId, Instant now) {
         return Database.inTransaction(dataSource, conn -> {
@@ -132,14 +170,24 @@ public class MasteryRepository {
             if (open.isPresent() && settle(conn, open.get(), now).outcome() != null) {
                 open = Optional.empty();
             }
-            Integer openTopic = open.map(Row::topicId).orElse(null);
+            Integer openLevelTopic = open.filter(r -> !r.placement()).map(Row::topicId).orElse(null);
+            Integer openPlacementTopic = open.filter(Row::placement).map(Row::topicId).orElse(null);
             List<TopicProgress> topics = new ArrayList<>();
+            Map<Integer, Integer> levels = new HashMap<>();
             for (TopicProgress.Row row : topicRows(conn, userId)) {
-                topics.add(TopicProgress.of(row, openTopic, now));
+                TopicProgress progress = TopicProgress.of(row, openLevelTopic, now);
+                topics.add(progress);
+                levels.put(progress.topicId(), progress.level());
+            }
+            List<Placement> placements = new ArrayList<>();
+            for (Placement.Row row : placementRows(conn, userId, levels)) {
+                if (row.level() <= MasteryRules.PLACEMENT_MAX_FROM_LEVEL && row.quizVideos() > 0) {
+                    placements.add(Placement.of(row, openPlacementTopic, now));
+                }
             }
             return new Overview(List.copyOf(topics), open
-                    .map(r -> new OpenCheckpoint(r.id(), r.topicId(), r.topic(), r.fromLevel(), r.expiresAt()))
-                    .orElse(null));
+                    .map(r -> new OpenCheckpoint(r.id(), r.topicId(), r.topic(), r.kind(), r.fromLevel(), r.expiresAt()))
+                    .orElse(null), List.copyOf(placements));
         });
     }
 
@@ -151,14 +199,9 @@ public class MasteryRepository {
     public Start start(long userId, int topicId, Instant now) {
         return Database.inTransaction(dataSource, conn -> {
             lockUser(conn, userId);
-            Optional<Row> open = openCheckpoint(conn, userId);
-            if (open.isPresent() && settle(conn, open.get(), now).outcome() == null) {
-                Row row = open.get();
-                if (row.topicId() == topicId) {
-                    return Start.started(load(conn, row), true);
-                }
-                return Start.refused(Refusal.NOT_NOW, "Finish your " + row.topic() + " checkpoint first. It closes in "
-                        + MasteryRules.minutes(MasteryRules.minutesLeft(row.expiresAt(), now)) + ".");
+            Optional<Start> resumed = resumeOrRefuse(conn, userId, topicId, LEVEL, now);
+            if (resumed.isPresent()) {
+                return resumed.get();
             }
 
             Optional<TopicProgress.Row> found = topicRows(conn, userId).stream()
@@ -177,9 +220,72 @@ public class MasteryRepository {
             if (picks.isEmpty()) {
                 return Start.refused(Refusal.NOT_NOW, TopicProgress.needsVideosHint(progress.topic()));
             }
-            Row row = insert(conn, userId, topicId, progress.topic(), progress.level(), now, picks);
+            Row row = insert(conn, userId, topicId, progress.topic(), LEVEL, progress.level(), now, picks);
             return Start.started(load(conn, row), false);
         });
+    }
+
+    /**
+     * Starts a placement in a followed topic where the user is at level 0 or 1, or gives back the
+     * open one for that topic. The questions come from any quizzes of the topic's videos (see
+     * {@link MasteryRules#pickPlacement}). One a day per topic, counted from when it started,
+     * whatever the result; it also counts toward the 10 starts a day.
+     */
+    public Start startPlacement(long userId, int topicId, Instant now) {
+        return Database.inTransaction(dataSource, conn -> {
+            lockUser(conn, userId);
+            Optional<Start> resumed = resumeOrRefuse(conn, userId, topicId, PLACEMENT, now);
+            if (resumed.isPresent()) {
+                return resumed.get();
+            }
+
+            Map<Integer, Integer> levels = new HashMap<>();
+            for (TopicProgress.Row row : topicRows(conn, userId)) {
+                levels.put(row.topicId(), TopicProgress.of(row, null, now).level());
+            }
+            Optional<Placement.Row> found = placementRows(conn, userId, levels).stream()
+                    .filter(r -> r.topicId() == topicId).findFirst();
+            if (found.isEmpty()) {
+                return Start.refused(Refusal.NOT_FOUND, null);
+            }
+            Placement.Row row = found.get();
+            if (row.level() > MasteryRules.PLACEMENT_MAX_FROM_LEVEL) {
+                return Start.refused(Refusal.NOT_NOW, "You're already at level " + row.level() + " in " + row.topic()
+                        + ", so there's nothing to place out of. Keep going with its checkpoints.");
+            }
+            Placement placement = Placement.of(row, null, now);
+            if (!placement.ready()) {
+                return Start.refused(Refusal.NOT_NOW, placement.hint());
+            }
+            if (startedSince(conn, userId, now.minus(Duration.ofDays(1))) >= MasteryRules.STARTS_PER_DAY) {
+                return Start.refused(Refusal.DAILY_LIMIT, null);
+            }
+            List<MasteryRules.Pick> picks = MasteryRules.pickPlacement(placementCandidates(conn, userId, topicId), random);
+            if (picks.isEmpty()) {
+                return Start.refused(Refusal.NOT_NOW, Placement.needsVideosHint(row.topic(), row.quizVideos()));
+            }
+            Row inserted = insert(conn, userId, topicId, row.topic(), PLACEMENT, row.level(), now, picks);
+            return Start.started(load(conn, inserted), false);
+        });
+    }
+
+    /**
+     * The open checkpoint, if any, decides first: the same topic and kind picks it up again, anything
+     * else waits for it. Empty when nothing is open (one that ran out is closed here).
+     */
+    private static Optional<Start> resumeOrRefuse(Connection conn, long userId, int topicId, String kind, Instant now)
+            throws SQLException {
+        Optional<Row> open = openCheckpoint(conn, userId);
+        if (open.isEmpty() || settle(conn, open.get(), now).outcome() != null) {
+            return Optional.empty();
+        }
+        Row row = open.get();
+        if (row.topicId() == topicId && row.kind().equals(kind)) {
+            return Optional.of(Start.started(load(conn, row), true));
+        }
+        String what = row.placement() ? " placement" : " checkpoint";
+        return Optional.of(Start.refused(Refusal.NOT_NOW, "Finish your " + row.topic() + what + " first. It closes in "
+                + MasteryRules.minutes(MasteryRules.minutesLeft(row.expiresAt(), now)) + "."));
     }
 
     /**
@@ -253,7 +359,7 @@ public class MasteryRepository {
     }
 
     private static int levelAfter(Row row, Outcome outcome) {
-        return outcome == Outcome.PASSED ? row.fromLevel() + 1 : row.fromLevel();
+        return outcome == Outcome.PASSED ? row.toLevel() : row.fromLevel();
     }
 
     /** Row-locks the user until commit, so their mastery changes happen one at a time. */
@@ -265,7 +371,7 @@ public class MasteryRepository {
     }
 
     private static final String CHECKPOINT_COLUMNS = """
-            SELECT c.id, c.topic_id, t.name, c.from_level, c.expires_at
+            SELECT c.id, c.topic_id, t.name, c.kind, c.from_level, c.expires_at
             FROM mastery_checkpoints c JOIN topics t ON t.id = c.topic_id
             """;
 
@@ -292,7 +398,8 @@ public class MasteryRepository {
             if (!rs.next()) {
                 return Optional.empty();
             }
-            return Optional.of(new Row(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getInt(4), instant(rs, 5)));
+            return Optional.of(new Row(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getString(4), rs.getInt(5),
+                    instant(rs, 6)));
         }
     }
 
@@ -304,7 +411,8 @@ public class MasteryRepository {
      * Grades the checkpoint if it's over: every question left answered, none left at all (all
      * dropped: no result either way), or out of time (unanswered ones count as wrong; one with no
      * answers at all just closes, with no wait). Then stores the result: a pass raises the level, a
-     * fail starts the wait.
+     * fail starts the hour's wait. A failed placement leaves the topic as it was: its own wait is the
+     * day between placements, counted from mastery_checkpoints.
      */
     private static Settled settle(Connection conn, Row row, Instant now) throws SQLException {
         int total;
@@ -344,14 +452,15 @@ public class MasteryRepository {
         }
         if (outcome == Outcome.PASSED) {
             raiseLevel(conn, row, now);
-        } else if (outcome == Outcome.FAILED) {
+        } else if (outcome == Outcome.FAILED && !row.placement()) {
             // The wait starts when it ended: now, or when the time ran out if that came first.
             recordFail(conn, row, timeUp ? row.expiresAt() : now);
         }
         return new Settled(progress, outcome);
     }
 
-    // GREATEST, so a level can only go up, even if something ever ran this twice.
+    // GREATEST, so a level can only go up, even if something ever ran this twice (or a placement
+    // passed somehow lands on a topic already past level 2).
     private static void raiseLevel(Connection conn, Row row, Instant now) throws SQLException {
         String sql = """
                 INSERT INTO topic_mastery (user_id, topic_id, level, level_reached_at)
@@ -363,7 +472,7 @@ public class MasteryRepository {
                     last_failed_at = NULL
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, Math.min(MasteryRules.MAX_LEVEL, row.fromLevel() + 1));
+            ps.setInt(1, Math.min(MasteryRules.MAX_LEVEL, row.toLevel()));
             ps.setObject(2, utc(now));
             ps.setLong(3, row.id());
             ps.executeUpdate();
@@ -499,6 +608,180 @@ public class MasteryRepository {
         }
     }
 
+    /**
+     * The topics the user follows, with everything under them two levels down like the feed, that
+     * they may see (listed, or followed themselves: someone else's typed topic still waiting for its
+     * review never shows). With how many quizzes each topic's videos have (anyone's: a placement
+     * draws from all of them) and when the user last started a placement there. {@code levels} is
+     * the user's level per topic (from {@link #topicRows}); missing means 0.
+     */
+    static List<Placement.Row> placementRows(Connection conn, long userId, Map<Integer, Integer> levels)
+            throws SQLException {
+        String sql = """
+                WITH followed AS (
+                    SELECT t.id FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
+                    WHERE (t.id IN (SELECT topic_id FROM user_interests WHERE user_id = ?)
+                           OR t.parent_id IN (SELECT topic_id FROM user_interests WHERE user_id = ?)
+                           OR p.parent_id IN (SELECT topic_id FROM user_interests WHERE user_id = ?))
+                      AND (t.listed OR EXISTS (SELECT 1 FROM user_interests ui WHERE ui.user_id = ? AND ui.topic_id = t.id))
+                ), quizzes AS (
+                    SELECT v.topic_id, count(*) AS videos, sum(jsonb_array_length(s.questions)) AS questions
+                    FROM followed f
+                    JOIN videos v ON v.topic_id = f.id
+                    JOIN video_study s ON s.youtube_id = v.youtube_id
+                    GROUP BY v.topic_id
+                ), placements AS (
+                    SELECT topic_id, max(started_at) AS last_started_at
+                    FROM mastery_checkpoints WHERE user_id = ? AND kind = 'placement'
+                    GROUP BY topic_id
+                )
+                SELECT t.id, t.name, p.id AS parent_id, p.name AS parent_name, g.id AS grand_id, g.name AS grand_name,
+                       COALESCE(q.videos, 0) AS quiz_videos, COALESCE(q.questions, 0) AS quiz_questions,
+                       pl.last_started_at
+                FROM followed f
+                JOIN topics t ON t.id = f.id
+                LEFT JOIN topics p ON p.id = t.parent_id
+                LEFT JOIN topics g ON g.id = p.parent_id
+                LEFT JOIN quizzes q ON q.topic_id = t.id
+                LEFT JOIN placements pl ON pl.topic_id = t.id
+                ORDER BY t.id
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            for (int i = 1; i <= 5; i++) {
+                ps.setLong(i, userId);
+            }
+            List<Placement.Row> rows = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int topicId = rs.getInt("id");
+                    rows.add(new Placement.Row(topicId, rs.getString("name"),
+                            (Integer) rs.getObject("parent_id"), rs.getString("parent_name"),
+                            (Integer) rs.getObject("grand_id"), rs.getString("grand_name"),
+                            levels.getOrDefault(topicId, 0), rs.getInt("quiz_videos"), rs.getInt("quiz_questions"),
+                            instant(rs, "last_started_at")));
+                }
+            }
+            return rows;
+        }
+    }
+
+    /**
+     * Every question of every quiz in the topic, marked seen (priority 1) when the user has answered
+     * it under its video or had it in an earlier checkpoint, else 0. A stored question that doesn't
+     * read as one is left out.
+     */
+    static List<MasteryRules.Candidate> placementCandidates(Connection conn, long userId, int topicId) throws SQLException {
+        String sql = """
+                SELECT s.youtube_id, (q.n - 1)::int AS question_index, q.value AS stored,
+                       EXISTS (SELECT 1 FROM quiz_attempts a
+                               WHERE a.user_id = ? AND a.youtube_id = s.youtube_id AND a.question_index = q.n - 1)
+                       OR EXISTS (SELECT 1 FROM mastery_checkpoint_questions cq
+                                  JOIN mastery_checkpoints c ON c.id = cq.checkpoint_id
+                                  WHERE c.user_id = ? AND cq.youtube_id = s.youtube_id AND cq.question_index = q.n - 1) AS seen
+                FROM videos v
+                JOIN video_study s ON s.youtube_id = v.youtube_id
+                CROSS JOIN LATERAL jsonb_array_elements(s.questions) WITH ORDINALITY AS q(value, n)
+                WHERE v.topic_id = ?
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, userId);
+            ps.setLong(2, userId);
+            ps.setInt(3, topicId);
+            List<MasteryRules.Candidate> candidates = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if (MissedQuestionRepository.parse(rs.getString("stored")).isEmpty()) {
+                        continue;
+                    }
+                    candidates.add(new MasteryRules.Candidate(rs.getString("youtube_id"), rs.getInt("question_index"),
+                            rs.getBoolean("seen") ? 1 : 0, null));
+                }
+            }
+            return candidates;
+        }
+    }
+
+    /**
+     * The topics a signed-in user's feed brings forward a little ({@link FeedBoosts}), from their
+     * mastery as it was at {@code asOf}: only answers and passes up to then count. Every feed page
+     * of one visit uses the same {@code asOf}, so answering quizzes while scrolling doesn't change
+     * the order of the pages still to come. Read-only and without the user lock, since the feed
+     * only reads. The wait after a fail doesn't matter here (it ends within the hour).
+     *
+     * <p>A level reached after {@code asOf} is replaced by the one before it, read from the passed
+     * checkpoints (a placement leads to 2, any other to from_level + 1) or, without one, level 1.
+     */
+    public List<FeedBoost> feedBoosts(long userId, Instant asOf) {
+        String sql = """
+                WITH answered AS (
+                    SELECT v.topic_id,
+                           min(a.answered_at) FILTER (WHERE a.correct) AS first_right_at,
+                           max(a.answered_at) FILTER (WHERE a.correct) AS last_right_at,
+                           count(DISTINCT a.youtube_id) FILTER (WHERE a.correct) AS videos_right
+                    FROM quiz_attempts a JOIN videos v ON v.youtube_id = a.youtube_id
+                    WHERE a.user_id = ? AND a.answered_at <= ?
+                    GROUP BY v.topic_id
+                ), quizzes AS (
+                    SELECT v.topic_id, count(*) AS videos, sum(jsonb_array_length(s.questions)) AS questions
+                    FROM (SELECT DISTINCT youtube_id FROM quiz_attempts WHERE user_id = ? AND answered_at <= ?) x
+                    JOIN videos v ON v.youtube_id = x.youtube_id
+                    JOIN video_study s ON s.youtube_id = x.youtube_id
+                    GROUP BY v.topic_id
+                ), passed AS (
+                    SELECT topic_id, max(CASE WHEN kind = 'placement' THEN 2 ELSE from_level + 1 END) AS level,
+                           max(finished_at) AS reached_at
+                    FROM mastery_checkpoints
+                    WHERE user_id = ? AND result = 'passed' AND finished_at <= ?
+                    GROUP BY topic_id
+                ), levels AS (
+                    SELECT COALESCE(m.topic_id, p.topic_id) AS topic_id,
+                           CASE WHEN m.level_reached_at <= ? THEN m.level ELSE p.level END AS level,
+                           CASE WHEN m.level_reached_at <= ? THEN m.level_reached_at ELSE p.reached_at END AS reached_at
+                    FROM (SELECT * FROM topic_mastery WHERE user_id = ?) m
+                    FULL JOIN passed p ON p.topic_id = m.topic_id
+                )
+                SELECT t.id, t.name, a.first_right_at, a.last_right_at, COALESCE(a.videos_right, 0) AS videos_right,
+                       l.level, l.reached_at, COALESCE(q.videos, 0) AS quiz_videos, COALESCE(q.questions, 0) AS quiz_questions,
+                       (SELECT count(*) FROM quiz_attempts r JOIN videos rv ON rv.youtube_id = r.youtube_id
+                        WHERE r.user_id = ? AND rv.topic_id = t.id AND r.correct AND r.answered_at <= ?
+                          AND r.answered_at >= COALESCE(l.reached_at, a.first_right_at)) AS right_since
+                FROM topics t
+                LEFT JOIN answered a ON a.topic_id = t.id
+                LEFT JOIN levels l ON l.topic_id = t.id
+                LEFT JOIN quizzes q ON q.topic_id = t.id
+                WHERE a.first_right_at IS NOT NULL OR l.level IS NOT NULL
+                ORDER BY t.id
+                """;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            OffsetDateTime at = utc(asOf);
+            ps.setLong(1, userId);
+            ps.setObject(2, at);
+            ps.setLong(3, userId);
+            ps.setObject(4, at);
+            ps.setLong(5, userId);
+            ps.setObject(6, at);
+            ps.setObject(7, at);
+            ps.setObject(8, at);
+            ps.setLong(9, userId);
+            ps.setLong(10, userId);
+            ps.setObject(11, at);
+            List<FeedBoost> boosts = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    TopicProgress.Row row = new TopicProgress.Row(rs.getInt("id"), rs.getString("name"), null, null, null, null,
+                            instant(rs, "first_right_at"), instant(rs, "last_right_at"), rs.getInt("videos_right"),
+                            rs.getObject("level") == null ? null : rs.getInt("level"), instant(rs, "reached_at"), null,
+                            rs.getInt("quiz_videos"), rs.getInt("quiz_questions"), rs.getInt("right_since"));
+                    FeedBoosts.of(TopicProgress.of(row, null, asOf)).ifPresent(boosts::add);
+                }
+            }
+            return boosts;
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     private static int startedSince(Connection conn, long userId, Instant since) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT count(*) FROM mastery_checkpoints WHERE user_id = ? AND started_at > ?")) {
@@ -513,19 +796,20 @@ public class MasteryRepository {
 
     // Questions go in with INSERT ... SELECT from video_study, so one whose quiz was deleted a
     // moment ago is skipped instead of failing on the foreign key; the grading copes with fewer.
-    private static Row insert(Connection conn, long userId, int topicId, String topic, int level, Instant now,
-                              List<MasteryRules.Pick> picks) throws SQLException {
+    private static Row insert(Connection conn, long userId, int topicId, String topic, String kind, int level,
+                              Instant now, List<MasteryRules.Pick> picks) throws SQLException {
         Instant expiresAt = now.plus(MasteryRules.CHECKPOINT_TIME);
         long id;
         try (PreparedStatement ps = conn.prepareStatement("""
-                INSERT INTO mastery_checkpoints (user_id, topic_id, from_level, started_at, expires_at)
-                VALUES (?, ?, ?, ?, ?) RETURNING id
+                INSERT INTO mastery_checkpoints (user_id, topic_id, kind, from_level, started_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
                 """)) {
             ps.setLong(1, userId);
             ps.setInt(2, topicId);
-            ps.setInt(3, level);
-            ps.setObject(4, utc(now));
-            ps.setObject(5, utc(expiresAt));
+            ps.setString(3, kind);
+            ps.setInt(4, level);
+            ps.setObject(5, utc(now));
+            ps.setObject(6, utc(expiresAt));
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 id = rs.getLong(1);
@@ -544,7 +828,7 @@ public class MasteryRepository {
             }
             ps.executeBatch();
         }
-        return new Row(id, topicId, topic, level, expiresAt);
+        return new Row(id, topicId, topic, kind, level, expiresAt);
     }
 
     /** The checkpoint's questions in order, with the answers already given. */
@@ -575,7 +859,8 @@ public class MasteryRepository {
                 }
             }
         }
-        return new Checkpoint(row.id(), row.topicId(), row.topic(), row.fromLevel(), row.expiresAt(), List.copyOf(questions));
+        return new Checkpoint(row.id(), row.topicId(), row.topic(), row.kind(), row.fromLevel(), row.expiresAt(),
+                List.copyOf(questions));
     }
 
     private static OffsetDateTime utc(Instant instant) {

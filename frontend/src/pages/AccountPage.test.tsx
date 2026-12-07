@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount } from '../api/auth';
+import { fetchGoal, type GoalStatus } from '../api/goal';
 import { fetchLeaderboardVisibility } from '../api/leaderboard';
 import { fetchMfaStatus } from '../api/mfa';
 import { ApiError } from '../api/client';
@@ -11,6 +12,9 @@ vi.mock('../api/auth', () => ({ deleteAccount: vi.fn() }));
 // The leaderboard card loads its setting on its own; it's tested in LeaderboardVisibilityCard.test.tsx.
 vi.mock('../api/leaderboard', () => ({ fetchLeaderboardVisibility: vi.fn(), setLeaderboardVisibility: vi.fn() }));
 beforeEach(() => vi.mocked(fetchLeaderboardVisibility).mockResolvedValue(true));
+// The daily goal card loads on its own too; DailyGoalCard.test.tsx covers it.
+vi.mock('../api/goal', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api/goal')>()), fetchGoal: vi.fn(), setDailyGoal: vi.fn() }));
+beforeEach(() => vi.mocked(fetchGoal).mockResolvedValue(goalStatus));
 // The two-step card loads its status; TwoStepCard.test.tsx covers it. Off unless a test says otherwise.
 vi.mock('../api/mfa', () => ({ fetchMfaStatus: vi.fn() }));
 beforeEach(() => vi.mocked(fetchMfaStatus).mockResolvedValue({ enabled: false, recoveryCodesLeft: 0 }));
@@ -24,6 +28,18 @@ async function renderWithTwoStep() {
   await screen.findAllByLabelText('Two-step code');
 }
 
+const goalStatus: GoalStatus = {
+  today: '2026-12-07',
+  dailyGoal: 10,
+  choices: [{ actions: 3, name: 'Casual' }, { actions: 5, name: 'Regular' }, { actions: 10, name: 'Serious' }, { actions: 20, name: 'Intense' }],
+  doneToday: 2,
+  met: false,
+  streak: 4,
+  freezesHeld: 0,
+  maxFreezes: 2,
+  freezeEveryDays: 7,
+  freezesUsed: [],
+};
 const testUser = { id: 1, email: 'test@sru.edu', username: 'testuser', createdAt: '2026-10-05T00:00:00Z', admin: false };
 const handlers = {
   onBack: vi.fn(),
@@ -54,6 +70,13 @@ describe('AccountPage', () => {
     const show = screen.getByRole('checkbox', { name: 'Show me on the leaderboard' }) as HTMLInputElement;
     await waitFor(() => expect(show.disabled).toBe(false));
     expect(show.checked).toBe(true);
+  });
+
+  it('has the daily goal setting', async () => {
+    render(<AccountPage user={testUser} {...handlers} />);
+    const serious = screen.getByRole('radio', { name: /Serious/ }) as HTMLInputElement;
+    await waitFor(() => expect(serious.checked).toBe(true));
+    expect(screen.getByText(/What counts:/)).toBeTruthy();
   });
 
   it('shows who is signed in, as plain text', () => {

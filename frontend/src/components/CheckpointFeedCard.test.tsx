@@ -27,7 +27,7 @@ it('runs the checkpoint right in the card', async () => {
   vi.mocked(startCheckpoint).mockResolvedValue({
     resumed: false,
     checkpoint: {
-      id: 9, topicId: 25, topic: 'Algebra 2', fromLevel: 1, toLevel: 2, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
+      id: 9, topicId: 25, topic: 'Algebra 2', kind: 'level', fromLevel: 1, toLevel: 2, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
       questions: [{ position: 0, youtubeId: 'video000001', videoTitle: 'Quadratics', question: 'What does k shift?', options: ['Left', 'Up', 'Right', 'Down'], answer: null }],
     },
   });

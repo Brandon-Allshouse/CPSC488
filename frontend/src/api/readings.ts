@@ -106,6 +106,11 @@ export function isImageUrl(url: unknown): url is string {
   return typeof url === 'string' && url.length <= 2000 && IMAGE_URL.test(url);
 }
 
+/** True only for a file's page on Wikimedia Commons, as the backend builds it from the file name. */
+export function isFilePageUrl(url: unknown): url is string {
+  return typeof url === 'string' && FILE_PAGE.test(url);
+}
+
 function isSide(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 4000;
 }

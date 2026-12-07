@@ -54,9 +54,9 @@ beforeEach(() => {
   vi.mocked(fetchSavedVideos).mockReset().mockResolvedValue([]);
   vi.mocked(fetchStudyNotes).mockReset().mockResolvedValue([]);
   vi.mocked(fetchLearningProgress).mockReset().mockResolvedValue({ items: [], summary: { total: 0, planned: 0, inProgress: 0, completed: 0, dueForReview: 0, completionPercent: 0 }, reviewIntervalDays: 7 });
-  vi.mocked(fetchMissedQuestions).mockReset().mockResolvedValue({ total: 0, topics: [] });
+  vi.mocked(fetchMissedQuestions).mockReset().mockResolvedValue({ total: 0, due: 0, topics: [] });
   vi.mocked(fetchDeck).mockReset().mockResolvedValue({ total: 0, due: 0, max: 500, boxes: [0, 0, 0, 0, 0], nextDueAt: null, cards: [] });
-  vi.mocked(fetchMastery).mockReset().mockResolvedValue({ maxLevel: 5, summary: { topics: 0, atLevelTwo: 0, ready: 0, needsPractice: 0 }, openCheckpoint: null, subjects: [] });
+  vi.mocked(fetchMastery).mockReset().mockResolvedValue({ maxLevel: 5, summary: { topics: 0, atLevelTwo: 0, ready: 0, needsPractice: 0 }, openCheckpoint: null, placements: [], subjects: [] });
   handlers.onRemoveNotebookVideo.mockReset().mockResolvedValue(undefined);
   handlers.onCreatePlaylist.mockResolvedValue(undefined);
   handlers.onDeletePlaylist.mockResolvedValue(undefined);

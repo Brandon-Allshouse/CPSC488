@@ -207,7 +207,7 @@ public class FlashcardRepository {
         String sql = """
                 SELECT f.id, f.front, f.back, t.id AS topic_id, t.name AS topic_name, r.source, r.page_id,
                        r.item_key, r.title, r.item_license, r.image_url, r.image_width, r.image_height,
-                       r.image_license, r.image_artist, r.image_file
+                       r.image_license, r.image_artist, r.image_file, %s
                 FROM flashcards f
                 JOIN flashcard_sets s ON s.id = f.set_id
                 JOIN topic_readings r ON r.id = s.reading_id AND r.title = s.title
@@ -215,7 +215,7 @@ public class FlashcardRepository {
                 WHERE %s AND %s
                 ORDER BY hashtextextended(f.id::text, ?) DESC, f.id
                 LIMIT ? OFFSET ?
-                """.formatted(SHOWN, IN_TOPICS);
+                """.formatted(ReadingRepository.IMAGE_BLOCKED, SHOWN, IN_TOPICS);
         List<FeedCard> cards = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {

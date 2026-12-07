@@ -14,7 +14,7 @@ function topic(topicId: number, name: string, status: MasteryStatus): TopicMaste
 }
 
 const overview: MasteryOverview = {
-  maxLevel: 5, summary: { topics: 3, atLevelTwo: 0, ready: 1, needsPractice: 0 }, openCheckpoint: null,
+  maxLevel: 5, summary: { topics: 3, atLevelTwo: 0, ready: 1, needsPractice: 0 }, openCheckpoint: null, placements: [],
   subjects: [{
     subjectId: 1, subject: 'Math', own: null, topicsAtLevelTwo: 0,
     topics: [topic(25, 'Algebra 2', 'ready'), topic(28, 'Calculus', 'locked'), topic(30, 'Statistics', 'open')],

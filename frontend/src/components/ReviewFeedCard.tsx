@@ -96,7 +96,7 @@ function ReviewFeedCard({ question, onOpenVideo }: Props) {
                 key={index}
                 type="button"
                 className={cn(
-                  'review-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
+                  'review-option flex flex-wrap cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
                   isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
                   result && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
                   result && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
@@ -108,7 +108,7 @@ function ReviewFeedCard({ question, onOpenVideo }: Props) {
                 {sending && isChoice && <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />}
                 {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
                 {result && isChoice && !isAnswer && <XCircle aria-label="Your answer" className="mt-0.5 size-4 shrink-0 text-destructive" />}
-                <span className="min-w-0 flex-1 break-words">{option}</span>
+                <span className="min-w-[7rem] flex-1 break-words">{option}</span>
                 {index === question.yourChoice && <Badge variant="outline" className="shrink-0">Your first answer</Badge>}
               </button>
             );

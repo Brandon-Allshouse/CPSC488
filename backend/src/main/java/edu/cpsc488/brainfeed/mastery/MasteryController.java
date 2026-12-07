@@ -31,6 +31,8 @@ import java.util.function.Function;
  *   <li>GET /api/me/mastery: every topic with a level, grouped by subject, and the open checkpoint.</li>
  *   <li>POST /api/me/mastery/topics/{topicId}/checkpoint: starts the next checkpoint, or gives back
  *       the open one for that topic.</li>
+ *   <li>POST /api/me/mastery/topics/{topicId}/placement: starts a placement in a followed topic at
+ *       level 0 or 1, or gives back the open one for that topic.</li>
  *   <li>POST /api/me/mastery/checkpoints/{checkpointId}/answers: checks one answer on the server.</li>
  * </ul>
  * All need a login. The user always comes from the session and the time from the server's clock.
@@ -46,6 +48,8 @@ public class MasteryController {
     static final int ANSWERS_PER_IP_PER_MINUTE = 120;
 
     static final String NO_LEVEL = "You don't have a level in that topic yet. Answer a question right in one of its videos first.";
+    // Also what a topic id that doesn't exist (or that this user can't see) gets, so ids can't be probed.
+    static final String NOT_FOLLOWED = "You can only take a placement in a topic you follow. Add it on the Interests page first.";
     // One message for someone else's checkpoint, a made-up id and one that's over, so ids can't be probed.
     static final String NOT_OPEN = "That checkpoint isn't open any more. Start it again from Mastery.";
     static final String ALREADY_ANSWERED = "You already answered that question.";
@@ -83,6 +87,7 @@ public class MasteryController {
     public void register(RoutesConfig routes) {
         routes.get("/api/me/mastery", this::handleOverview);
         routes.post("/api/me/mastery/topics/{topicId}/checkpoint", this::handleStart);
+        routes.post("/api/me/mastery/topics/{topicId}/placement", this::handlePlacement);
         routes.post("/api/me/mastery/checkpoints/{checkpointId}/answers", this::handleAnswer);
     }
 
@@ -110,10 +115,24 @@ public class MasteryController {
     private void handleStart(Context ctx) {
         User user = requireUser(ctx, startLimit);
         int topicId = parseId(ctx.pathParam("topicId"), Integer.MAX_VALUE, "Invalid topic id.").intValue();
-        MasteryRepository.Start start = repository.start(user.id(), topicId, clock.instant());
+        respond(ctx, user, repository.start(user.id(), topicId, clock.instant()), NO_LEVEL);
+    }
+
+    /**
+     * POST /api/me/mastery/topics/{topicId}/placement: starts or resumes the topic's placement. It
+     * shares the start limits, the daily count and the one-open rule with checkpoints.
+     */
+    private void handlePlacement(Context ctx) {
+        User user = requireUser(ctx, startLimit);
+        int topicId = parseId(ctx.pathParam("topicId"), Integer.MAX_VALUE, "Invalid topic id.").intValue();
+        respond(ctx, user, repository.startPlacement(user.id(), topicId, clock.instant()), NOT_FOLLOWED);
+    }
+
+    /** The start's body, or the error for why it was refused. */
+    private static void respond(Context ctx, User user, MasteryRepository.Start start, String notFound) {
         if (start.refusal() != null) {
             switch (start.refusal()) {
-                case NOT_FOUND -> throw ApiException.notFound(NO_LEVEL);
+                case NOT_FOUND -> throw ApiException.notFound(notFound);
                 case NOT_NOW -> throw ApiException.conflict(start.message());
                 case DAILY_LIMIT -> {
                     SecurityLog.failure("mastery_checkpoint_daily_limit", ctx, user.id(), "daily checkpoint limit");
@@ -186,12 +205,36 @@ public class MasteryController {
             openBody.put("id", open.id());
             openBody.put("topicId", open.topicId());
             openBody.put("topic", open.topic());
-            openBody.put("toLevel", open.fromLevel() + 1);
+            openBody.put("kind", open.kind());
+            openBody.put("toLevel", toLevel(open.kind(), open.fromLevel()));
             openBody.put("expiresAt", open.expiresAt());
             body.put("openCheckpoint", openBody);
         }
         body.put("subjects", subjects);
+        body.put("placements", overview.placements().stream().map(MasteryController::placement).toList());
         return body;
+    }
+
+    /** One placement on offer. */
+    static Map<String, Object> placement(Placement p) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("topicId", p.topicId());
+        body.put("topic", p.topic());
+        body.put("subject", p.subject());
+        body.put("parent", p.parent());
+        body.put("level", p.level());
+        body.put("toLevel", MasteryRules.PLACEMENT_LEVEL);
+        body.put("status", p.status());
+        body.put("hint", p.hint());
+        body.put("retryAt", p.retryAt());
+        body.put("videos", p.videos());
+        body.put("videosNeeded", p.videosNeeded());
+        return body;
+    }
+
+    /** Where a pass leads: the next level, or level 2 for a placement. */
+    static int toLevel(String kind, int fromLevel) {
+        return MasteryRepository.PLACEMENT.equals(kind) ? MasteryRules.PLACEMENT_LEVEL : fromLevel + 1;
     }
 
     /** One topic in the overview. */
@@ -231,8 +274,9 @@ public class MasteryController {
         body.put("id", checkpoint.id());
         body.put("topicId", checkpoint.topicId());
         body.put("topic", checkpoint.topic());
+        body.put("kind", checkpoint.kind());
         body.put("fromLevel", checkpoint.fromLevel());
-        body.put("toLevel", checkpoint.fromLevel() + 1);
+        body.put("toLevel", toLevel(checkpoint.kind(), checkpoint.fromLevel()));
         body.put("expiresAt", checkpoint.expiresAt());
         body.put("passMark", MasteryRules.CHECKPOINT_QUESTIONS - MasteryRules.MAX_WRONG_TO_PASS);
         body.put("questions", questions);

@@ -71,6 +71,10 @@ class MasteryApiTest {
         return "/api/me/mastery/topics/" + topicId + "/checkpoint";
     }
 
+    static String placementPath(int topicId) {
+        return "/api/me/mastery/topics/" + topicId + "/placement";
+    }
+
     static String answerPath(long checkpointId) {
         return "/api/me/mastery/checkpoints/" + checkpointId + "/answers";
     }
@@ -109,6 +113,7 @@ class MasteryApiTest {
     void guestsGet401() {
         assertEquals(401, server.get(OVERVIEW).statusCode());
         assertEquals(401, server.send("POST", startPath(algebra), null).statusCode());
+        assertEquals(401, server.send("POST", placementPath(algebra), null).statusCode());
         assertEquals(401, server.send("POST", answerPath(1), answerBody(0, 1)).statusCode());
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM mastery_checkpoints"));
     }
@@ -286,6 +291,106 @@ class MasteryApiTest {
             server.send("POST", "/api/me/mastery/topics/abc/checkpoint", null);
         }
         assertEquals(429, server.send("POST", startPath(algebra), null).statusCode());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM mastery_checkpoints"));
+    }
+
+    // ---- Placements
+
+    /** Signs up, follows Algebra 2 and gives it a third quiz video, so a placement can start. */
+    private void signUpAndFollowAlgebra() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        TestDatabase.exec("INSERT INTO user_interests (user_id, topic_id) SELECT id, ? FROM users WHERE username = 'testuser'",
+                algebra);
+        MasteryTestData.quizVideo("video000003", "Algebra 2");
+    }
+
+    @Test
+    void aPassedPlacementGoesStraightToLevelTwoWithoutScoring() {
+        signUpAndFollowAlgebra();
+        JsonNode offered = overview().get("placements").get(0);
+        assertEquals(algebra, offered.get("topicId").asInt());
+        assertEquals("ready", offered.get("status").asText());
+        assertEquals(0, offered.get("level").asInt());
+        assertEquals(2, offered.get("toLevel").asInt());
+
+        HttpResponse<String> started = server.send("POST", placementPath(algebra), null);
+        assertEquals(200, started.statusCode(), started.body());
+        assertFalse(started.body().contains("answerIndex"));
+        assertFalse(started.body().contains("Photosynthesis uses sunlight."));
+        JsonNode checkpoint = server.json(started).get("checkpoint");
+        assertEquals("placement", checkpoint.get("kind").asText());
+        assertEquals(0, checkpoint.get("fromLevel").asInt());
+        assertEquals(2, checkpoint.get("toLevel").asInt());
+        assertEquals(5, checkpoint.get("questions").size());
+        assertEquals("placement", overview().get("openCheckpoint").get("kind").asText());
+
+        JsonNode last = null;
+        for (JsonNode question : checkpoint.get("questions")) {
+            HttpResponse<String> response = server.send("POST", answerPath(checkpoint.get("id").asLong()),
+                    answerBody(question.get("position").asInt(), ANSWER_BY_QUESTION.get(question.get("question").asText())));
+            assertEquals(200, response.statusCode(), response.body());
+            last = server.json(response);
+        }
+        assertEquals("passed", last.get("result").asText());
+        assertEquals(2, last.get("level").asInt());
+
+        JsonNode after = overview();
+        assertEquals(2, after.get("subjects").get(0).get("topics").get(0).get("level").asInt());
+        assertEquals(0, after.get("placements").size());
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM quiz_attempts"));
+    }
+
+    @Test
+    void aSecondPlacementTheSameDayIsA409() {
+        signUpAndFollowAlgebra();
+        JsonNode checkpoint = server.json(server.send("POST", placementPath(algebra), null)).get("checkpoint");
+        for (JsonNode question : checkpoint.get("questions")) {
+            server.send("POST", answerPath(checkpoint.get("id").asLong()), answerBody(question.get("position").asInt(), WRONG));
+        }
+        HttpResponse<String> again = server.send("POST", placementPath(algebra), null);
+        assertEquals(409, again.statusCode());
+        assertTrue(server.json(again).get("error").asText().startsWith("You can take another Algebra 2 placement in"));
+        assertEquals("wait", overview().get("placements").get(0).get("status").asText());
+    }
+
+    @Test
+    void aPlacementInATopicIDontFollowIsA404() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        MasteryTestData.quizVideo("video000003", "Algebra 2");
+        HttpResponse<String> response = server.send("POST", placementPath(algebra), null);
+        assertEquals(404, response.statusCode());
+        assertEquals(MasteryController.NOT_FOLLOWED, server.json(response).get("error").asText());
+        // a made-up topic gets the same answer
+        assertEquals(response.body(), server.send("POST", placementPath(999999), null).body());
+        assertEquals(0, overview().get("placements").size());
+    }
+
+    @Test
+    void tooFewVideosForAPlacementIsA409SayingWhy() {
+        server.send("POST", "/api/auth/register", REGISTER);
+        TestDatabase.exec("INSERT INTO user_interests (user_id, topic_id) SELECT id, ? FROM users WHERE username = 'testuser'",
+                algebra);
+        HttpResponse<String> response = server.send("POST", placementPath(algebra), null);
+        assertEquals(409, response.statusCode());
+        assertEquals(Placement.needsVideosHint("Algebra 2", 2), server.json(response).get("error").asText());
+    }
+
+    @Test
+    void badPlacementIdsAreA400() {
+        signUpAndFollowAlgebra();
+        for (String topic : new String[]{"abc", "0", "-1", "1.5", "99999999999", "%201"}) {
+            assertEquals(400, server.send("POST", "/api/me/mastery/topics/" + topic + "/placement", null).statusCode(), topic);
+        }
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM mastery_checkpoints"));
+    }
+
+    @Test
+    void placementStartsShareTheStartLimit() {
+        signUpAndFollowAlgebra();
+        for (int i = 0; i < MasteryController.STARTS_PER_USER_PER_MINUTE; i++) {
+            server.send("POST", "/api/me/mastery/topics/abc/checkpoint", null);
+        }
+        assertEquals(429, server.send("POST", placementPath(algebra), null).statusCode());
         assertEquals(0, TestDatabase.number("SELECT count(*) FROM mastery_checkpoints"));
     }
 }

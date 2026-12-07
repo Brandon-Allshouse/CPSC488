@@ -113,6 +113,8 @@ export default function SaveMenu({ youtubeId, idPrefix, notebook, playlists, onT
         aria-expanded={open}
         aria-controls={menuId}
         aria-pressed={isSaved}
+        // The feed's S shortcut presses this button (lib/feedShortcuts.ts).
+        data-shortcut="save"
         onClick={() => setOpen((current) => !current)}
       >
         <Bookmark aria-hidden="true" className={cn('size-[18px]', isSaved && 'fill-current')} />

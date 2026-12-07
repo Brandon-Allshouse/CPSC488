@@ -2,7 +2,7 @@
 // Every one of them returns 403 unless the logged-in user is an admin.
 
 import { ApiError, downloadFile, HttpStatus, request } from './client';
-import { isArticleUrl, type ReadingSourceId } from './readings';
+import { isArticleUrl, isFilePageUrl, withSafeImage, type ReadingImage, type ReadingSourceId } from './readings';
 
 // The 403 message every /api/admin request gets from an admin who hasn't turned on two-step
 // verification. Must match AdminController.TWO_STEP_REQUIRED on the backend word for word, since
@@ -74,7 +74,9 @@ export interface AdminAction {
     | 'refresh_reading'
     | 'hide_reading'
     | 'unhide_reading'
-    | 'rewrite_flashcards';
+    | 'rewrite_flashcards'
+    | 'hide_picture'
+    | 'allow_picture';
   target: string;
   reason: string | null;
   // where the admin did it from
@@ -275,6 +277,23 @@ export interface AdminReading {
   topicHidden: boolean;
   /** waiting for ReadingRefresher's next run */
   refreshRequested: boolean;
+  /** the reading's Commons picture with its credit, or null; checked like the feed's (withSafeImage) */
+  image?: ReadingImage | null;
+}
+
+// A Commons file an admin hid from Quick reads (GET /api/admin/blocked-pictures). The file name
+// came from Commons and the rest from admins: plain text only. filePage is null if it isn't a
+// Commons link we'd build ourselves.
+export interface BlockedPicture {
+  id: number;
+  file: string;
+  filePage: string | null;
+  /** the reading it was hidden on, like "Photosynthesis - Wikipedia" */
+  hiddenFrom: string | null;
+  reason: string;
+  /** null once that admin's account is deleted */
+  blockedBy: string | null;
+  blockedAt: string;
 }
 
 /** The ?source= filter on the admin Quick reads list. */
@@ -318,11 +337,33 @@ export async function searchReadings(
     source: source === 'all' ? undefined : source,
   });
   const { readings } = await request<{ readings: AdminReading[] }>(path);
-  // Same check as the feed's Quick reads: a bad link is dropped, so it can't become a javascript:
-  // or off-site link on the admin page.
+  // Same checks as the feed's Quick reads: a bad link is dropped, so it can't become a javascript:
+  // or off-site link on the admin page, and so is a picture that isn't from Commons.
   return readings.map((reading) =>
-    reading.url === null || isArticleUrl(reading.url, reading.source) ? reading : { ...reading, url: null },
+    withSafeImage(reading.url === null || isArticleUrl(reading.url, reading.source) ? reading : { ...reading, url: null }),
   );
+}
+
+/**
+ * Hides the Commons picture on the topic's Quick read from `source`, everywhere that file shows,
+ * and keeps refreshes from bringing it back. The reading stays. The reason goes in the admin log.
+ */
+export async function hidePicture(topicId: number, source: ReadingSourceId, reason: string): Promise<void> {
+  await request<void>(withParams(`/api/admin/readings/${topicId}/picture-hidden`, { source }), {
+    method: 'PUT',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** The Commons files admins hid, newest first. */
+export async function fetchBlockedPictures(): Promise<BlockedPicture[]> {
+  const { pictures } = await request<{ pictures: BlockedPicture[] }>('/api/admin/blocked-pictures');
+  return pictures.map((picture) => (isFilePageUrl(picture.filePage) ? picture : { ...picture, filePage: null }));
+}
+
+/** Lets a hidden Commons file show again; readings get it back the next time they're looked up. */
+export async function allowPicture(id: number): Promise<void> {
+  await request<void>(`/api/admin/blocked-pictures/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 // ?source=wikibooks for one source's reading; without it the action covers the whole topic.

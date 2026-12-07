@@ -1,6 +1,7 @@
 // The video summary and quiz endpoints (see the README's "Study API" and "How scoring works").
 
 import { request } from './client';
+import { notifyLearningAction } from '../lib/learningActions';
 
 // Matches the questions in GET /study. The answer isn't included: the backend only says which
 // option is right after you answer (answerVideoQuestion), so it can't be read from the network tab.
@@ -43,8 +44,10 @@ export async function fetchVideoStudy(youtubeId: string): Promise<VideoStudy> {
 
 /** Sends one answer (question 0-4, choice 0-3) and gets back whether it was right. */
 export async function answerVideoQuestion(youtubeId: string, question: number, choice: number): Promise<AnswerResult> {
-  return request<AnswerResult>(`/api/videos/${encodeURIComponent(youtubeId)}/study/answers`, {
+  const result = await request<AnswerResult>(`/api/videos/${encodeURIComponent(youtubeId)}/study/answers`, {
     method: 'POST',
     body: JSON.stringify({ question, choice }),
   });
+  notifyLearningAction();
+  return result;
 }

@@ -50,3 +50,14 @@ export function comesBack(dueAt: string | null, now = Date.now()): string | null
   const days = Math.max(1, Math.round((time - now) / (24 * 60 * 60 * 1000)));
   return days === 1 ? 'tomorrow' : `in ${days} days`;
 }
+
+/**
+ * When a question that isn't due yet comes back, for the Review tab: "in a few minutes" for a
+ * fresh miss (due 10 minutes after it), otherwise like comesBack ("tomorrow", "in 3 days").
+ */
+export function comesBackLabel(dueAt: string, now = Date.now()): string | null {
+  const time = Date.parse(dueAt);
+  if (Number.isNaN(time)) return null;
+  if (time - now < 60 * 60 * 1000) return 'in a few minutes';
+  return comesBack(dueAt, now);
+}

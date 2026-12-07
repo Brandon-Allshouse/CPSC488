@@ -409,6 +409,42 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    void aPictureAnAdminHidIsNeverSavedOrShownAgain() {
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        long id = readings.forTopics(Set.of(math), 1, 30).getFirst().id();
+        TestDatabase.exec("INSERT INTO blocked_commons_files (file_name, reason) VALUES ('Photosynthesis en.svg', 'Vandalized')");
+        // a picture stored before the block isn't shown, in the feed or by id
+        assertNull(readings.forTopics(Set.of(math), 1, 30).getFirst().image());
+        assertNull(readings.byId(id).orElseThrow().image());
+
+        // the next refresh finds the same file again: the read is saved, the picture isn't
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL"));
+        assertEquals("Mathematics", readings.byId(id).orElseThrow().title());
+        // another topic whose page has the same picture doesn't get it either
+        readings.save(algebra, Source.WIKIBOOKS, article(2, "Algebra").withImage(picture()));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL"));
+
+        // allowed again: the next refresh brings it back
+        TestDatabase.exec("DELETE FROM blocked_commons_files");
+        readings.save(math, Source.WIKIPEDIA, article(1, "Mathematics").withImage(picture()));
+        assertEquals(picture(), readings.byId(id).orElseThrow().image());
+    }
+
+    @Test
+    void theDatabaseRefusesABadBlockedFileName() {
+        String insert = "INSERT INTO blocked_commons_files (file_name, reason) VALUES (?, ?)";
+        for (String bad : new String[]{"", "a/b.jpg", "File:b.jpg", "a_b.jpg", "a\nb.jpg", "a[1].jpg", "x".repeat(241)}) {
+            assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, bad, "Vandalized"), bad);
+        }
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", ""));
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", "x".repeat(201)));
+        TestDatabase.exec(insert, "A.jpg", "Vandalized");
+        // one row per file
+        assertThrows(RuntimeException.class, () -> TestDatabase.exec(insert, "A.jpg", "Again"));
+    }
+
+    @Test
     void anOpenAlexWorkHasItsOwnLicenseAuthorsAndYear() {
         readings.save(algebra, Source.OPENALEX, ReadingSource.Found.work("W3005917828", "A wish list for photosynthesis research",
                 TEXT, "Xin-Guang Zhu, Donald R. Ort and others", 2020, "cc-by-sa"));

@@ -130,6 +130,49 @@ class MissedQuestionScheduleRepositoryTest {
         assertEquals(1, repository.list(me).total());
     }
 
+    MissedQuestionRepository.Question listed(String youtubeId, int question) {
+        return repository.list(me).topics().stream().flatMap(t -> t.questions().stream())
+                .filter(q -> q.youtubeId().equals(youtubeId) && q.questionIndex() == question)
+                .findFirst().orElseThrow();
+    }
+
+    @Test
+    void theListSaysWhenEachQuestionIsDueByTheSameRulesAsTheFeed() {
+        addQuizVideo(OTHER_VIDEO, "Math");
+        miss(me, VIDEO, 0, 5);
+        miss(me, VIDEO, 1, 30);
+        miss(me, OTHER_VIDEO, 0, 30);
+        repository.retry(me, OTHER_VIDEO, 0, 3);
+
+        MissedQuestionRepository.MissedQuestions list = repository.list(me);
+        assertEquals(3, list.total());
+        assertEquals(1, list.due());
+
+        // a fresh miss is due 10 minutes after it was made
+        MissedQuestionRepository.Question fresh = listed(VIDEO, 0);
+        assertFalse(fresh.due());
+        assertEquals(ReviewSchedule.FIRST_REVIEW_AFTER, Duration.between(fresh.missedAt(), fresh.dueAt()));
+        // an older one is due now
+        MissedQuestionRepository.Question old = listed(VIDEO, 1);
+        assertTrue(old.due());
+        assertEquals(ReviewSchedule.FIRST_REVIEW_AFTER, Duration.between(old.missedAt(), old.dueAt()));
+        // a wrong retry pushed this one back a day, exactly where the schedule says
+        MissedQuestionRepository.Question pushed = listed(OTHER_VIDEO, 0);
+        assertFalse(pushed.due());
+        assertEquals(TestDatabase.number("SELECT floor(extract(epoch FROM due_at))::bigint FROM missed_question_schedule"),
+                pushed.dueAt().getEpochSecond());
+
+        // the list's "due" ones are exactly the feed's due list
+        List<String> dueInList = repository.list(me).topics().stream().flatMap(t -> t.questions().stream())
+                .filter(MissedQuestionRepository.Question::due)
+                .map(q -> q.youtubeId() + ":" + q.questionIndex()).toList();
+        assertEquals(dueKeys(me, 20), dueInList);
+
+        daysPass(1);
+        assertTrue(listed(OTHER_VIDEO, 0).due());
+        assertEquals(2, repository.list(me).due());
+    }
+
     @Test
     void theCountStopsAtTheCap() {
         miss(me, VIDEO, 0, 30);

@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CircleAlert, Clock, GraduationCap, Layers, Loader2, RotateCcw, Sparkles, Target } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, Clock, GraduationCap, Layers, Loader2, RotateCcw, Sparkles, Target, Zap } from 'lucide-react';
 import { isSessionExpired, messageFromServer } from '../api/client';
-import { fetchMastery, startCheckpoint, type Checkpoint, type MasteryOverview, type SubjectMastery, type TopicMastery } from '../api/mastery';
+import {
+  fetchMastery,
+  startCheckpoint,
+  startPlacement,
+  type Checkpoint,
+  type CheckpointKind,
+  type MasteryOverview,
+  type PlacementOffer,
+  type SubjectMastery,
+  type TopicMastery,
+} from '../api/mastery';
 import CheckpointStepper from './CheckpointStepper';
 import StatTile from './StatTile';
 import { Alert } from '@/components/ui/alert';
@@ -14,10 +24,14 @@ interface Props {
   onSessionExpired: () => void;
 }
 
+// The placement list can be long for someone who follows whole subjects, so it starts short.
+export const PLACEMENTS_SHOWN = 6;
+
 /**
  * "Mastery" on Your videos: a level from 1 to 5 in each topic you've answered quiz questions in,
- * grouped by subject, with progress toward the next checkpoint and a button to take it. The
- * checkpoint itself runs in place of the list. The parent keys this by account id.
+ * grouped by subject, with progress toward the next checkpoint and a button to take it, plus
+ * placements ("Already know a topic?") for followed topics at level 0 or 1. A checkpoint or
+ * placement runs in place of the list. The parent keys this by account id.
  */
 export default function MasteryPanel({ onSessionExpired }: Props) {
   const [data, setData] = useState<MasteryOverview | null>(null);
@@ -27,7 +41,8 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
   const [checkpoint, setCheckpoint] = useState<Checkpoint | null>(null);
   // The topic whose checkpoint is being started, and why the last start was refused.
   const [starting, setStarting] = useState<number | null>(null);
-  const [startError, setStartError] = useState<{ topicId: number; message: string } | null>(null);
+  const [startError, setStartError] = useState<{ topicId: number; kind: CheckpointKind; message: string } | null>(null);
+  const [allPlacements, setAllPlacements] = useState(false);
   const pending = useRef(false);
   const mounted = useRef(true);
 
@@ -52,19 +67,20 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
     return () => { cancelled = true; };
   }, [reload]);
 
-  // Starts (or picks up) a topic's checkpoint. One at a time.
-  async function start(topicId: number) {
+  // Starts (or picks up) a topic's checkpoint or placement. One at a time.
+  async function start(topicId: number, kind: CheckpointKind = 'level') {
     if (pending.current) return;
     pending.current = true;
     setStarting(topicId);
     setStartError(null);
     try {
-      const started = await startCheckpoint(topicId);
+      const started = await (kind === 'placement' ? startPlacement(topicId) : startCheckpoint(topicId));
       if (mounted.current) setCheckpoint(started.checkpoint);
     } catch (failure) {
       if (!mounted.current) return;
+      const fallback = kind === 'placement' ? "Couldn't start the placement. Try again." : "Couldn't start the checkpoint. Try again.";
       if (isSessionExpired(failure)) onSessionExpired();
-      else setStartError({ topicId, message: messageFromServer(failure) ?? "Couldn't start the checkpoint. Try again." });
+      else setStartError({ topicId, kind, message: messageFromServer(failure) ?? fallback });
     } finally {
       pending.current = false;
       if (mounted.current) setStarting(null);
@@ -79,10 +95,12 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
 
   if (checkpoint) {
     return (
-      <section aria-label="Checkpoint" className="mastery space-y-4">
+      <section aria-label={checkpoint.kind === 'placement' ? 'Placement' : 'Checkpoint'} className="mastery space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold break-words">
-            {`${checkpoint.topic}: level ${checkpoint.toLevel} checkpoint`}
+            {checkpoint.kind === 'placement'
+              ? `${checkpoint.topic}: placement for level ${checkpoint.toLevel}`
+              : `${checkpoint.topic}: level ${checkpoint.toLevel} checkpoint`}
           </h3>
           <Button variant="outline" size="sm" onClick={closeCheckpoint}>
             <ArrowLeft aria-hidden="true" />
@@ -128,14 +146,19 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
           <div className="flex flex-col gap-1">
             <progress
               className="mastery-progress h-2 w-full overflow-hidden rounded-full [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
-              // Both counts toward the next checkpoint, each capped at what's needed, so the bar
-              // only fills once both are there.
-              value={Math.min(topic.rightAnswers, topic.rightNeeded) + Math.min(topic.videos, topic.videosNeeded)}
-              max={topic.rightNeeded + topic.videosNeeded}
-              aria-label={`Progress toward the level ${topic.nextLevel} checkpoint in ${topic.topic}`}
+              // Right answers only. Mixing in the video count made a bar a third full with no
+              // right answers yet, so the videos are a line of text under it instead.
+              value={Math.min(topic.rightAnswers, topic.rightNeeded)}
+              max={topic.rightNeeded}
+              aria-label={`Right answers toward the level ${topic.nextLevel} checkpoint in ${topic.topic}`}
             />
-            <p className="text-xs text-muted-foreground">
-              {`${Math.min(topic.rightAnswers, topic.rightNeeded)} of ${topic.rightNeeded} right answers · ${Math.min(topic.videos, topic.videosNeeded)} of ${topic.videosNeeded} videos`}
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+              <span>{`${Math.min(topic.rightAnswers, topic.rightNeeded)} of ${topic.rightNeeded} right answers`}</span>
+              <span className={cn('mastery-videos inline-flex items-center gap-1', topic.videos >= topic.videosNeeded && 'text-success')}>
+                {topic.videos >= topic.videosNeeded && <Check aria-hidden="true" className="size-3.5" />}
+                {`Right answers in ${Math.min(topic.videos, topic.videosNeeded)} of ${topic.videosNeeded} videos`}
+                {topic.videos >= topic.videosNeeded && <span className="sr-only"> (done)</span>}
+              </span>
             </p>
           </div>
         )}
@@ -148,8 +171,64 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
             </Button>
           )}
         </div>
-        {startError?.topicId === topic.topicId && <p role="alert" className="text-sm text-destructive">{startError.message}</p>}
+        {startError?.topicId === topic.topicId && startError.kind === 'level' && (
+          <p role="alert" className="text-sm text-destructive">{startError.message}</p>
+        )}
       </li>
+    );
+  }
+
+  // One placement on offer: the topic, where it stands, what's missing and the button.
+  function renderPlacement(placement: PlacementOffer) {
+    const headingId = `mastery-placement-${placement.topicId}`;
+    const label = placement.parent ? `${placement.topic} · ${placement.parent}` : placement.topic;
+    return (
+      <li key={placement.topicId} className="mastery-placement flex flex-col gap-2 rounded-lg border p-3" aria-labelledby={headingId}>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Topic names can be typed by users: plain JSX text only. */}
+          <p id={headingId} className="min-w-0 font-medium break-words">{label}</p>
+          <span className="text-sm text-muted-foreground">{placement.subject}</span>
+          <span className="ml-auto text-sm text-muted-foreground">{placement.level === 0 ? 'No level yet' : 'Level 1'}</span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">{placement.hint}</p>
+          {(placement.status === 'ready' || placement.status === 'open') && (
+            <Button size="sm" variant="outline" disabled={starting !== null} onClick={() => void start(placement.topicId, 'placement')}>
+              {starting === placement.topicId ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Zap aria-hidden="true" />}
+              {placement.status === 'open' ? 'Continue placement' : 'Take placement'}
+            </Button>
+          )}
+        </div>
+        {startError?.topicId === placement.topicId && startError.kind === 'placement' && (
+          <p role="alert" className="text-sm text-destructive">{startError.message}</p>
+        )}
+      </li>
+    );
+  }
+
+  function renderPlacements(placements: PlacementOffer[]) {
+    // Ready and open ones first; the rest keep the catalog order.
+    const order = (p: PlacementOffer) => (p.status === 'open' ? 0 : p.status === 'ready' ? 1 : 2);
+    const sorted = [...placements].sort((a, b) => order(a) - order(b));
+    const shown = allPlacements ? sorted : sorted.slice(0, PLACEMENTS_SHOWN);
+    return (
+      <Card role="region" aria-labelledby="mastery-placements-heading" className="mastery-placements">
+        <CardHeader className="gap-1">
+          <h3 id="mastery-placements-heading" className="text-lg font-semibold">Already know a topic?</h3>
+          <p className="text-sm text-muted-foreground">
+            Take a placement: 5 questions from videos in a topic you follow. Get 4 right to go straight to level 2.
+            One try a day per topic, and it doesn't change your points.
+          </p>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-3">{shown.map(renderPlacement)}</ul>
+          {sorted.length > PLACEMENTS_SHOWN && (
+            <Button variant="ghost" size="sm" className="self-start" onClick={() => setAllPlacements((all) => !all)}>
+              {allPlacements ? 'Show fewer' : `Show all ${sorted.length}`}
+            </Button>
+          )}
+        </CardContent>
+      </Card>
     );
   }
 
@@ -205,9 +284,11 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
             <Alert className="mastery-open">
               <Target aria-hidden="true" />
               <span>
-                {`Your ${data.openCheckpoint.topic} checkpoint for level ${data.openCheckpoint.toLevel} is open until ${new Date(data.openCheckpoint.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}
+                {data.openCheckpoint.kind === 'placement'
+                  ? `Your ${data.openCheckpoint.topic} placement is open until ${new Date(data.openCheckpoint.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
+                  : `Your ${data.openCheckpoint.topic} checkpoint for level ${data.openCheckpoint.toLevel} is open until ${new Date(data.openCheckpoint.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}
               </span>
-              <Button size="sm" variant="outline" disabled={starting !== null} onClick={() => void start(data.openCheckpoint!.topicId)}>
+              <Button size="sm" variant="outline" disabled={starting !== null} onClick={() => void start(data.openCheckpoint!.topicId, data.openCheckpoint!.kind)}>
                 Continue
               </Button>
             </Alert>
@@ -219,6 +300,7 @@ export default function MasteryPanel({ onSessionExpired }: Props) {
           ) : (
             data.subjects.map((subject) => renderSubject(subject, data.maxLevel))
           )}
+          {data.placements.length > 0 && renderPlacements(data.placements)}
         </>
       )}
     </section>

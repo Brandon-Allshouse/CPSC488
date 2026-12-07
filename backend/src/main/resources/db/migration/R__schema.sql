@@ -583,8 +583,9 @@ CREATE INDEX IF NOT EXISTS quiz_attempts_youtube_id_idx ON quiz_attempts (youtub
 CREATE INDEX IF NOT EXISTS quiz_attempts_missed_idx ON quiz_attempts (user_id, answered_at DESC, id DESC) WHERE NOT correct;
 
 -- Days in a row (UTC) with at least one correct first answer. Stored so the leaderboard doesn't
--- have to scan everyone's history. A streak whose last_day is before yesterday has ended; the
--- leaderboard shows it as 0.
+-- have to scan everyone's history. A streak whose last_day is before yesterday has ended (the
+-- leaderboard shows it as 0) unless the freezes held cover the days missed since: freezes_held,
+-- added under "Changes to existing tables", and progress/StreakFreezes.
 CREATE TABLE IF NOT EXISTS quiz_streaks (
     user_id      BIGINT  PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
     current_days INTEGER NOT NULL CHECK (current_days >= 1),
@@ -747,6 +748,26 @@ CREATE TABLE IF NOT EXISTS topic_readings (
 
 -- No index on fetched_at: the refresher's pick sorts on more than that and joins every topic
 -- anyway, and the table only has one row per topic.
+
+-- Wikimedia Commons files an admin hid from Quick reads (SECURITY.md gap 26). A new upload to the
+-- same file name changes what the card shows, so hiding a picture takes it off every reading that
+-- has it and blocks the file name: ReadingRepository.save leaves the picture off when a refresh
+-- finds it again, and every read of a picture checks this table too. Keyed by the name exactly as
+-- topic_readings.image_file stores it (same CHECK). id is for the admin page's "Allow picture
+-- again", so a file name never has to go in a URL. hidden_from says which reading it was hidden
+-- on ("Photosynthesis - Wikipedia"), for the admin list; the full story is in admin_actions.
+CREATE TABLE IF NOT EXISTS blocked_commons_files (
+    file_name   TEXT        PRIMARY KEY
+        CHECK (char_length(file_name) BETWEEN 1 AND 240 AND file_name !~ '[[:cntrl:]#<>|{}/:_]|\[|\]'),
+    id          BIGINT      GENERATED ALWAYS AS IDENTITY UNIQUE,
+    hidden_from TEXT        CHECK (char_length(hidden_from) BETWEEN 1 AND 120 AND hidden_from !~ '[[:cntrl:]]'),
+    reason      TEXT        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 200),
+    blocked_by  BIGINT      REFERENCES users (id) ON DELETE SET NULL,
+    blocked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- for deleting an admin's account, like banned_videos_banned_by_idx
+CREATE INDEX IF NOT EXISTS blocked_commons_files_blocked_by_idx ON blocked_commons_files (blocked_by) WHERE blocked_by IS NOT NULL;
 
 
 -- =================================================================================================
@@ -987,12 +1008,13 @@ DELETE FROM topic_readings WHERE source = 'wikipedia' AND topic_id IN (SELECT id
 
 -- Kinds of admin action added since admin_actions first shipped: rewriting a reported quiz,
 -- dismissing its reports, refreshing, hiding or unhiding a topic's Quick read, and approving a
--- typed topic the AI review held back, and rewriting a bad flashcard set.
+-- typed topic the AI review held back, rewriting a bad flashcard set, and hiding a Quick read's
+-- Commons picture or allowing it again (blocked_commons_files).
 ALTER TABLE admin_actions DROP CONSTRAINT IF EXISTS admin_actions_action_check;
 ALTER TABLE admin_actions ADD CONSTRAINT admin_actions_action_check CHECK (action IN (
     'ban_user', 'unban_user', 'ban_video', 'unban_video', 'remove_topic',
     'rewrite_quiz', 'dismiss_quiz_reports', 'refresh_reading', 'hide_reading', 'unhide_reading',
-    'approve_topic', 'rewrite_flashcards'));
+    'approve_topic', 'rewrite_flashcards', 'hide_picture', 'allow_picture'));
 
 -- An admin hid every Quick read of this topic, from all sources (SECURITY.md gap 22): none is
 -- shown until they unhide it. On the topic, not on topic_readings, because a topic's Wikipedia row
@@ -1021,6 +1043,28 @@ ALTER TABLE topics ADD COLUMN IF NOT EXISTS listed BOOLEAN
 -- "Show me on the leaderboard" on the Account page (SECURITY.md gap 15). A hidden user isn't on
 -- the board anyone else sees; they still see their own place (LeaderboardRepository).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS show_on_leaderboard BOOLEAN NOT NULL DEFAULT true;
+
+-- The daily goal picked on the Account page: learning actions per UTC day (goal/DailyGoal has the
+-- four choices and docs/api.md "Daily goal API" says what counts). Everyone starts on Regular (5).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_goal SMALLINT NOT NULL DEFAULT 5;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'users'::regclass AND conname = 'users_daily_goal_allowed') THEN
+        ALTER TABLE users ADD CONSTRAINT users_daily_goal_allowed CHECK (daily_goal IN (3, 5, 10, 20));
+    END IF;
+END $$;
+
+-- Streak freezes the user is holding (progress/StreakFreezes): one is earned each time the streak
+-- reaches a multiple of 7 days, at most 2 held. A missed day spends one, so the streak goes on.
+ALTER TABLE quiz_streaks ADD COLUMN IF NOT EXISTS freezes_held SMALLINT NOT NULL DEFAULT 0;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = 'quiz_streaks'::regclass AND conname = 'quiz_streaks_freezes_held_range') THEN
+        ALTER TABLE quiz_streaks ADD CONSTRAINT quiz_streaks_freezes_held_range CHECK (freezes_held BETWEEN 0 AND 2);
+    END IF;
+END $$;
 
 
 -- =================================================================================================
@@ -1115,7 +1159,8 @@ CREATE TABLE IF NOT EXISTS mastery_checkpoints (
     id          BIGSERIAL   PRIMARY KEY,
     user_id     BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     topic_id    INT         NOT NULL REFERENCES topics (id) ON DELETE CASCADE,
-    -- the level it leads up from; there's nothing past 5
+    -- the level it leads up from; there's nothing past 5. Replaced below the table once placements
+    -- came (mastery_checkpoints_from_level_check), since those start from 0.
     from_level  SMALLINT    NOT NULL CHECK (from_level BETWEEN 1 AND 4),
     started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at  TIMESTAMPTZ NOT NULL,
@@ -1132,6 +1177,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS mastery_checkpoints_one_open ON mastery_checkp
 CREATE INDEX IF NOT EXISTS mastery_checkpoints_user_started_idx ON mastery_checkpoints (user_id, started_at);
 -- for the cascade when a topic is removed
 CREATE INDEX IF NOT EXISTS mastery_checkpoints_topic_id_idx ON mastery_checkpoints (topic_id);
+
+-- Placement checkpoints ("Already know a topic?", MasteryRules.PLACEMENT_LEVEL): a test-out for a
+-- followed topic at level 0 or 1 whose pass goes straight to level 2. kind tells the two apart;
+-- every checkpoint from before placements is a level one, which the default fills in. A placement
+-- starts from level 0 (no level yet) or 1, so the from_level CHECK written inline above (1-4) is
+-- replaced with one that knows the kind.
+ALTER TABLE mastery_checkpoints ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'level'
+    CONSTRAINT mastery_checkpoints_kind_valid CHECK (kind IN ('level', 'placement'));
+ALTER TABLE mastery_checkpoints DROP CONSTRAINT IF EXISTS mastery_checkpoints_from_level_check;
+ALTER TABLE mastery_checkpoints ADD CONSTRAINT mastery_checkpoints_from_level_check CHECK (
+    (kind = 'level' AND from_level BETWEEN 1 AND 4) OR (kind = 'placement' AND from_level BETWEEN 0 AND 1));
 
 -- A checkpoint's questions point into a video's quiz (like quiz_attempts) and hold the answer once
 -- given. The answer key stays in video_study and is read when grading, never copied here. It
@@ -1156,6 +1212,33 @@ CREATE TABLE IF NOT EXISTS mastery_checkpoint_questions (
 
 -- for the cascade when a quiz is deleted (the primary key starts with checkpoint_id)
 CREATE INDEX IF NOT EXISTS mastery_checkpoint_questions_youtube_id_idx ON mastery_checkpoint_questions (youtube_id);
+
+
+-- =================================================================================================
+-- Daily goal and streak freezes
+-- =================================================================================================
+
+-- Today's learning actions (goal/LearningActions) are counted from rows other tables already keep
+-- with a time: right first answers (quiz_attempts), cleared Review retries (missed_question_clears)
+-- and right checkpoint answers (mastery_checkpoint_questions). A flashcard review only moves its
+-- card's box and keeps the latest time, so reviews are counted here, in the same transaction as the
+-- review (DeckRepository.review). Only today's row matters: older ones are deleted on the next
+-- review. Private; deleted with the account.
+CREATE TABLE IF NOT EXISTS flashcard_review_days (
+    user_id BIGINT  NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- a UTC day, like the streak
+    day     DATE    NOT NULL,
+    reviews INTEGER NOT NULL CHECK (reviews >= 1),
+    PRIMARY KEY (user_id, day)
+);
+
+-- The days a streak freeze was spent on (progress/StreakFreezes), so the page can say "Freeze used
+-- on Dec 5". The primary key makes a day impossible to freeze twice. Deleted with the account.
+CREATE TABLE IF NOT EXISTS streak_freezes_used (
+    user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    day     DATE   NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
 
 
 -- =================================================================================================

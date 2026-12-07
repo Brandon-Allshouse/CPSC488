@@ -40,8 +40,13 @@ class MissedQuestionHelpersTest {
     }
 
     static MissedQuestionRepository.Row row(int topicId, String topic, String subject, String youtubeId) {
+        return row(topicId, topic, subject, youtubeId, true);
+    }
+
+    static MissedQuestionRepository.Row row(int topicId, String topic, String subject, String youtubeId, boolean due) {
         return new MissedQuestionRepository.Row(topicId, topic, subject, new MissedQuestionRepository.Question(
-                youtubeId, "Video", "Test Channel", 0, "Q?", List.of("a", "b", "c", "d"), 1, Instant.EPOCH));
+                youtubeId, "Video", "Test Channel", 0, "Q?", List.of("a", "b", "c", "d"), 1, Instant.EPOCH,
+                Instant.EPOCH.plusSeconds(600), due));
     }
 
     @Test
@@ -62,7 +67,21 @@ class MissedQuestionHelpersTest {
     void groupingNothingGivesAnEmptyList() {
         var grouped = MissedQuestionRepository.group(List.of());
         assertEquals(0, grouped.total());
+        assertEquals(0, grouped.due());
         assertTrue(grouped.topics().isEmpty());
+    }
+
+    @Test
+    void groupingCountsHowManyAreDueNow() {
+        var grouped = MissedQuestionRepository.group(List.of(
+                row(25, "Algebra 2", "Math", "video000003", false),
+                row(2, "Math", null, "video000002", true),
+                row(25, "Algebra 2", "Math", "video000001", true)));
+        assertEquals(3, grouped.total());
+        assertEquals(2, grouped.due());
+        // not-yet-due questions stay in the list, in their place
+        assertEquals(List.of("video000003", "video000001"), grouped.topics().get(0).questions().stream()
+                .map(MissedQuestionRepository.Question::youtubeId).toList());
     }
 
     @Test

@@ -11,6 +11,9 @@ import io.javalin.http.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -81,9 +84,26 @@ public class FeedController {
     /**
      * nextPage is null when there are no more videos. fetching is true while videos for some of the
      * picked topics are still being found on YouTube, so the frontend should check again soon.
+     * asOf is the moment a signed-in viewer's mastery boosts are worked out at (epoch milliseconds,
+     * null for guests): the frontend sends it back with the next pages so they don't shift.
      */
-    record FeedPage(List<Video> videos, Integer nextPage, boolean fetching) {
+    record FeedPage(List<Video> videos, Integer nextPage, boolean fetching, Long asOf) {
     }
+
+    /**
+     * Which topics a signed-in viewer's feed brings forward a little, from their topic mastery as
+     * it was at {@code asOf} (MasteryRepository.feedBoosts). An interface so the feed package
+     * doesn't depend on mastery, which already uses it.
+     */
+    public interface MasteryBoosts {
+        /** The viewer's boosted topics, at most one entry per topic. */
+        List<FeedBoost> boosts(long userId, Instant asOf);
+    }
+
+    // asOf can't be older than this. A tab left open longer just gets a fresh one, which may move
+    // the pages after it once; anything older (or in the future) is ignored the same way, so a
+    // tampered value can only pick a moment in the viewer's own last day.
+    static final Duration MAX_AS_OF_AGE = Duration.ofDays(1);
 
     /** Starts finding videos for topics that have none yet (see FeedRefresher). */
     public interface MissingVideoFetcher {
@@ -110,6 +130,8 @@ public class FeedController {
 
     private final MissingVideoFetcher fetcher;
     private final StudyPrefetcher prefetcher;
+    private final MasteryBoosts boosts;
+    private final Clock clock;
     private final RequestLimit feedLimit = RequestLimit.perIp("feed_rate_limited", FEED_PER_IP_PER_MINUTE, SLOW_DOWN);
     private final RequestLimit readLimit = RequestLimit.perIp("feed_reads_rate_limited", READS_PER_IP_PER_MINUTE, SLOW_DOWN);
     private final RequestLimit writeLimit = RequestLimit.perIpAndUser("feed_writes_rate_limited",
@@ -121,14 +143,28 @@ public class FeedController {
         this(topics, videos, auth, fetcher, (ids, ip) -> { });
     }
 
-    /** Wired up in App: {@code fetcher} is the FeedRefresher (or a no-op without a YouTube key). */
+    /** Without mastery boosts: every viewer gets the plain (thumbs-weighted) shuffle. */
     public FeedController(TopicRepository topics, VideoRepository videos, AuthController auth,
                           MissingVideoFetcher fetcher, StudyPrefetcher prefetcher) {
+        this(topics, videos, auth, fetcher, prefetcher, (userId, asOf) -> List.of(), Clock.systemUTC());
+    }
+
+    /** Wired up in App: {@code fetcher} is the FeedRefresher (or a no-op without a YouTube key). */
+    public FeedController(TopicRepository topics, VideoRepository videos, AuthController auth,
+                          MissingVideoFetcher fetcher, StudyPrefetcher prefetcher, MasteryBoosts boosts) {
+        this(topics, videos, auth, fetcher, prefetcher, boosts, Clock.systemUTC());
+    }
+
+    /** Lets tests set the clock that asOf is checked against. */
+    FeedController(TopicRepository topics, VideoRepository videos, AuthController auth, MissingVideoFetcher fetcher,
+                   StudyPrefetcher prefetcher, MasteryBoosts boosts, Clock clock) {
         this.topics = topics;
         this.videos = videos;
         this.auth = auth;
         this.fetcher = fetcher;
         this.prefetcher = prefetcher;
+        this.boosts = boosts;
+        this.clock = clock;
     }
 
     /** Adds the topic, interest, feedback and feed routes. */
@@ -200,8 +236,10 @@ public class FeedController {
     }
 
     /**
-     * GET /api/feed?topics=1,2,3&seed=123&page=0, plus &disliked=id,id&liked=id,id from guests.
-     * Videos the viewer disliked are left out and their channels come up less (see VideoRepository.page).
+     * GET /api/feed?topics=1,2,3&seed=123&page=0, plus &asOf=millis from signed-in viewers after the
+     * first page and &disliked=id,id&liked=id,id from guests. Videos the viewer disliked are left
+     * out and their channels come up less; a signed-in viewer also gets a few videos brought
+     * forward from topics where their mastery could use them (see VideoRepository.page).
      */
     private void handleFeed(Context ctx) {
         feedLimit.checkIp(ctx);
@@ -211,12 +249,45 @@ public class FeedController {
         FeedVotes votes = feedVotes(viewerId, ctx.queryParam("disliked"), ctx.queryParam("liked"));
 
         // ask for one extra video so we know if there's another page after this one
-        List<Video> found = videos.page(topicIds, votes, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+        List<Video> found;
+        Instant asOf = null;
+        if (viewerId == null) {
+            found = videos.page(topicIds, votes, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+        } else {
+            asOf = asOf(ctx.queryParam("asOf"), clock.instant());
+            found = videos.page(topicIds, votes, masteryBoosts(viewerId, asOf), asOf, query.seed(),
+                    query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+        }
         // only on the first page: that is where a new pick shows up, and scrolling shouldn't re-check
         boolean fetching = query.page() == 0 && fetcher.fetchMissing(topicIds);
-        FeedPage page = toPage(found, query.page(), fetching);
+        FeedPage page = toPage(found, query.page(), fetching, asOf);
         prefetchStudy(page.videos(), ctx.ip());
         ctx.json(page);
+    }
+
+    // Boosts are extra too: if working them out fails, the page is the plain shuffle. The pages
+    // after it could then shift once, which the frontend copes with by skipping repeats.
+    private List<FeedBoost> masteryBoosts(long viewerId, Instant asOf) {
+        try {
+            return boosts.boosts(viewerId, asOf);
+        } catch (RuntimeException e) {
+            log.warn("Couldn't work out the mastery boosts for a feed page", e);
+            return List.of();
+        }
+    }
+
+    /**
+     * The moment a signed-in viewer's boosts are worked out at: the asOf they sent back if it's a
+     * time in the last day, otherwise now (cut to milliseconds, so it comes back exactly). Only
+     * something that isn't a whole number is a 400.
+     */
+    static Instant asOf(String param, Instant now) {
+        Instant current = Instant.ofEpochMilli(now.toEpochMilli());
+        long millis = NumberInput.wholeNumber(param, "asOf", current.toEpochMilli());
+        if (millis > current.toEpochMilli() || millis < current.minus(MAX_AS_OF_AGE).toEpochMilli()) {
+            return current;
+        }
+        return Instant.ofEpochMilli(millis);
     }
 
     // Summaries are extra: if lining them up fails (say the database hiccups), the feed still loads.
@@ -295,9 +366,14 @@ public class FeedController {
 
     /** Cuts the extra lookahead video off and works out the next page number. */
     static FeedPage toPage(List<Video> found, int page, boolean fetching) {
+        return toPage(found, page, fetching, null);
+    }
+
+    /** The same, carrying the asOf the page was worked out at (null for guests). */
+    static FeedPage toPage(List<Video> found, int page, boolean fetching, Instant asOf) {
         boolean hasMore = found.size() > PAGE_SIZE && page < MAX_PAGE;
         List<Video> shown = found.subList(0, Math.min(found.size(), PAGE_SIZE));
-        return new FeedPage(shown, hasMore ? page + 1 : null, fetching);
+        return new FeedPage(shown, hasMore ? page + 1 : null, fetching, asOf == null ? null : asOf.toEpochMilli());
     }
 
     // Only looks up the ids that were sent, not the whole catalog (up to 2,000 topics), since this

@@ -298,4 +298,115 @@ class ModerationRepositoryTest {
         assertTrue(admins.refreshReading(admin, null, math));
         assertEquals(2, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE refresh_requested"));
     }
+
+    static final String PICTURE_URL = "https://upload.wikimedia.org/wikipedia/commons/1/11/Chloroplast-new.jpg";
+
+    /** A Wikipedia reading with a Commons picture, as the refresher would store it. */
+    static void readingWithPicture(int topicId, String source, long pageId, String file) {
+        TestDatabase.exec("""
+                INSERT INTO topic_readings (topic_id, source, page_id, title, extract, image_url, image_width, image_height,
+                                            image_license, image_artist, image_file)
+                VALUES (?, ?, ?, 'Chloroplast', 'Chloroplasts make food.', ?, 748, 501, 'CC BY-SA 3.0', 'Test Artist', ?)
+                """, topicId, source, pageId, PICTURE_URL, file);
+    }
+
+    static long pictures() {
+        return TestDatabase.number("SELECT count(*) FROM topic_readings WHERE image_file IS NOT NULL");
+    }
+
+    @Test
+    void adminsSeeTheReadingsPictureAndItsCredit() {
+        int math = TestDatabase.topicId("Math");
+        readingWithPicture(math, "wikipedia", 1, "Chloroplast-new.jpg");
+        AdminRepository.AdminReading row = admins.readings(AdminController.likePattern("Math"), AdminRepository.ReadingStatus.ALL,
+                Source.WIKIPEDIA, 50).get(0);
+        assertEquals(PICTURE_URL, row.image().url());
+        assertEquals("Test Artist", row.image().artist());
+        assertEquals("CC BY-SA 3.0", row.image().license());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg", row.image().filePage());
+        // a reading with no picture has none
+        saveReading(TestDatabase.topicId("Space"), 2L, "Outer space");
+        assertNull(admins.readings(AdminController.likePattern("Space"), AdminRepository.ReadingStatus.ALL,
+                Source.WIKIPEDIA, 50).get(0).image());
+    }
+
+    @Test
+    void hidingAPictureTakesItOffEveryReadingWithThatFileAndBlocksIt() {
+        int math = TestDatabase.topicId("Math");
+        int algebra = TestDatabase.topicId("Algebra 2");
+        readingWithPicture(math, "wikipedia", 1, "Chloroplast-new.jpg");
+        readingWithPicture(algebra, "wikibooks", 2, "Chloroplast-new.jpg");
+        readingWithPicture(algebra, "wikipedia", 3, "Leaf.jpg");
+
+        // no picture there: nothing changes and nothing is logged
+        assertFalse(admins.hidePicture(admin, null, math, Source.WIKIBOOKS, "Vandalized"));
+        assertFalse(admins.hidePicture(admin, null, 999_999, Source.WIKIPEDIA, "Vandalized"));
+        assertEquals(0, TestDatabase.number("SELECT count(*) FROM admin_actions"));
+
+        assertTrue(admins.hidePicture(admin, "203.0.113.5", math, Source.WIKIPEDIA, "Vandalized"));
+        // gone from both readings that had it; the other picture and the readings themselves stay
+        assertEquals(1, pictures());
+        assertEquals(3, TestDatabase.number("SELECT count(*) FROM topic_readings WHERE title IS NOT NULL"));
+        List<AdminRepository.BlockedPicture> blocked = admins.blockedPictures(50);
+        assertEquals(1, blocked.size());
+        assertEquals("Chloroplast-new.jpg", blocked.get(0).file());
+        assertEquals("https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg", blocked.get(0).filePage());
+        assertEquals("Math - Wikipedia", blocked.get(0).hiddenFrom());
+        assertEquals("Vandalized", blocked.get(0).reason());
+        assertEquals("testadmin", blocked.get(0).blockedBy());
+        AdminRepository.AdminAction hide = admins.recentActions(10).get(0);
+        assertEquals("hide_picture", hide.action());
+        assertEquals("File:Chloroplast-new.jpg", hide.target());
+        assertEquals("Vandalized", hide.reason());
+        assertEquals("203.0.113.5", hide.ip());
+        // already gone from this reading
+        assertFalse(admins.hidePicture(admin, null, math, Source.WIKIPEDIA, "Again"));
+
+        assertFalse(admins.allowPicture(admin, null, blocked.get(0).id() + 1000));
+        assertTrue(admins.allowPicture(admin, null, blocked.get(0).id()));
+        assertTrue(admins.blockedPictures(50).isEmpty());
+        AdminRepository.AdminAction allow = admins.recentActions(10).get(0);
+        assertEquals("allow_picture", allow.action());
+        assertEquals("File:Chloroplast-new.jpg", allow.target());
+        assertNull(allow.reason());
+        assertFalse(admins.allowPicture(admin, null, blocked.get(0).id()));
+        // allowing doesn't put it back by itself; the next lookup does
+        assertEquals(1, pictures());
+    }
+
+    @Test
+    void hidingTheSameFileAgainOnlyChangesTheReason() {
+        int math = TestDatabase.topicId("Math");
+        int algebra = TestDatabase.topicId("Algebra 2");
+        readingWithPicture(math, "wikipedia", 1, "Chloroplast-new.jpg");
+        assertTrue(admins.hidePicture(admin, null, math, Source.WIKIPEDIA, "Vandalized"));
+        // stored in the moment before the block, say
+        readingWithPicture(algebra, "wikipedia", 2, "Chloroplast-new.jpg");
+        assertTrue(admins.hidePicture(admin, null, algebra, Source.WIKIPEDIA, "Still vandalized"));
+        List<AdminRepository.BlockedPicture> blocked = admins.blockedPictures(50);
+        assertEquals(1, blocked.size());
+        assertEquals("Still vandalized", blocked.get(0).reason());
+        assertEquals(0, pictures());
+    }
+
+    @Test
+    void aLongFileNameIsCutToFitTheLog() {
+        assertEquals("File:Leaf.jpg", AdminRepository.pictureTarget("Leaf.jpg"));
+        String target = AdminRepository.pictureTarget("A".repeat(200) + ".jpg");
+        assertEquals(100, target.length());
+        assertTrue(target.endsWith("…"));
+    }
+
+    @Test
+    void aDeletedAdminsBlocksStay() {
+        int math = TestDatabase.topicId("Math");
+        long other = TestDatabase.addUser("otheradmin");
+        TestDatabase.makeAdmin(other);
+        readingWithPicture(math, "wikipedia", 1, "Chloroplast-new.jpg");
+        assertTrue(admins.hidePicture(other, null, math, Source.WIKIPEDIA, "Vandalized"));
+        TestDatabase.exec("DELETE FROM users WHERE id = ?", other);
+        List<AdminRepository.BlockedPicture> blocked = admins.blockedPictures(50);
+        assertEquals(1, blocked.size());
+        assertNull(blocked.get(0).blockedBy());
+    }
 }

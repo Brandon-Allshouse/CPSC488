@@ -251,6 +251,14 @@ export default function CheckpointStepper({ checkpoint, onFinished, onClose, clo
 
 /** The line on the result screen. */
 export function resultText(result: CheckpointAnswerResult, checkpoint: Checkpoint): string {
+  if (checkpoint.kind === 'placement') {
+    if (result.result === 'passed') {
+      return `You passed the placement. ${checkpoint.topic} is now level ${result.level}.`;
+    }
+    if (result.result === 'failed') {
+      return `You got ${result.right} of ${result.total} right and needed ${Math.max(0, result.total - 1)}. You can take another ${checkpoint.topic} placement tomorrow, or keep answering quiz questions to level up there.`;
+    }
+  }
   if (result.result === 'passed') {
     return `You passed. ${checkpoint.topic} is now level ${result.level}.`;
   }

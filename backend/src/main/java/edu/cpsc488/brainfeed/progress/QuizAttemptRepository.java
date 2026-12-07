@@ -53,7 +53,9 @@ public class QuizAttemptRepository {
      *
      * <p>Runs in one transaction that first locks the user's row with {@code FOR NO KEY UPDATE}, so
      * one user's answers take turns: a double click or two tabs can't both be "first", and the
-     * streak is updated from a consistent state. The unique constraint backs that up.
+     * streak is updated from a consistent state. The unique constraint backs that up. Freezes for
+     * days missed since the last answer are spent first ({@link StreakFreezes#apply}), so a right
+     * answer today carries a frozen streak on instead of starting over.
      */
     public Optional<Recorded> record(long userId, String youtubeId, int questionIndex, int choice, boolean correct) {
         Instant now = clock.instant();
@@ -61,6 +63,7 @@ public class QuizAttemptRepository {
         int points = correct ? POINTS_PER_CORRECT_ANSWER : 0;
         return Database.inTransaction(dataSource, conn -> {
             lockUser(conn, userId);
+            StreakFreezes.apply(conn, userId, today);
             boolean inserted = insert(conn, userId, youtubeId, questionIndex, choice, correct, points, now);
             if (!inserted) {
                 if (!alreadyAnswered(conn, userId, youtubeId, questionIndex)) {
@@ -119,7 +122,9 @@ public class QuizAttemptRepository {
 
     /**
      * Counts today toward the streak: same day keeps it, the day after the last one adds a day, and
-     * a gap starts over at 1. If the clock ever goes backwards the streak is left alone.
+     * a gap starts over at 1. If the clock ever goes backwards the streak is left alone. A day that
+     * takes the streak to a multiple of 7 earns a freeze, up to 2 held. Only a new day can earn one,
+     * so more answers the same day (or parallel ones, which take turns on the user lock) can't.
      */
     private static int extendStreak(Connection conn, long userId, LocalDate today) throws SQLException {
         String sql = """
@@ -129,12 +134,19 @@ public class QuizAttemptRepository {
                         WHEN quiz_streaks.last_day >= EXCLUDED.last_day THEN quiz_streaks.current_days
                         WHEN quiz_streaks.last_day = EXCLUDED.last_day - 1 THEN quiz_streaks.current_days + 1
                         ELSE 1 END,
+                    freezes_held = CASE
+                        WHEN quiz_streaks.last_day = EXCLUDED.last_day - 1
+                             AND (quiz_streaks.current_days + 1) % ? = 0
+                            THEN LEAST(quiz_streaks.freezes_held + 1, ?)
+                        ELSE quiz_streaks.freezes_held END,
                     last_day = GREATEST(quiz_streaks.last_day, EXCLUDED.last_day)
                 RETURNING current_days
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setLong(1, userId);
             ps.setObject(2, today);
+            ps.setInt(3, StreakFreezes.EARN_EVERY_DAYS);
+            ps.setInt(4, StreakFreezes.MAX_HELD);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 return rs.getInt(1);

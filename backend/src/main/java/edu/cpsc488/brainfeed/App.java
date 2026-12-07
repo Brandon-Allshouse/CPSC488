@@ -51,6 +51,8 @@ import edu.cpsc488.brainfeed.learning.LearningProgressService;
 import edu.cpsc488.brainfeed.history.WatchHistoryController;
 import edu.cpsc488.brainfeed.history.WatchHistoryRepository;
 import edu.cpsc488.brainfeed.llm.Llm;
+import edu.cpsc488.brainfeed.goal.GoalController;
+import edu.cpsc488.brainfeed.goal.GoalRepository;
 import edu.cpsc488.brainfeed.mastery.MasteryController;
 import edu.cpsc488.brainfeed.mastery.MasteryRepository;
 import edu.cpsc488.brainfeed.llm.OllamaClient;
@@ -306,12 +308,14 @@ public class App {
         ReadingRepository readingRepository = new ReadingRepository(dataSource);
         startReadingRefresher(settings, readingRepository, workers);
         startPrivacyJobs(dataSource, workers);
+        MasteryRepository mastery = new MasteryRepository(dataSource);
 
         return List.of(
                 auth::register,
                 new MfaController(auth, mfa)::register,
-                // Serving a feed page lines up summaries for its first videos (StudyGenerator.prefetch).
-                new FeedController(topics, videos, auth, fetcher, studyGenerator::prefetch)::register,
+                // Serving a feed page lines up summaries for its first videos (StudyGenerator.prefetch),
+                // and a signed-in viewer's topic mastery brings a few videos forward.
+                new FeedController(topics, videos, auth, fetcher, studyGenerator::prefetch, mastery::feedBoosts)::register,
                 new SavedVideoController(new SavedVideoRepository(dataSource), auth)::register,
                 new StudyNoteController(new StudyNoteRepository(dataSource), auth)::register,
                 new LearningProgressController(
@@ -330,7 +334,9 @@ public class App {
                 // Retrying missed questions never writes to quiz_attempts, so it can't change scores.
                 new MissedQuestionController(new MissedQuestionRepository(dataSource), auth)::register,
                 // Topic levels and checkpoints. Checkpoint answers don't score either.
-                new MasteryController(new MasteryRepository(dataSource), auth)::register,
+                new MasteryController(mastery, auth)::register,
+                // The daily goal counts learning actions already stored by the routes above.
+                new GoalController(new GoalRepository(dataSource), auth)::register,
                 new TopicFinderController(new TopicFinder(aiTopics), reviewer, fetcher, auth)::register,
                 new ReadingController(readingRepository)::register,
                 // Flashcards from Quick reads for the feed, shared by everyone; saving them to a

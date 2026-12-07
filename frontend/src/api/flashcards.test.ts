@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notifyLearningAction } from '../lib/learningActions';
 import { ApiError, request } from './client';
 import {
   addToDeck,
@@ -122,5 +123,19 @@ describe('flashcards API', () => {
   it('passes errors like a full deck through unchanged', async () => {
     vi.mocked(request).mockRejectedValue(new ApiError(409, 'Your flashcards are full.'));
     await expect(addToDeck([1])).rejects.toEqual(new ApiError(409, 'Your flashcards are full.'));
+  });
+});
+
+// The daily goal ring reloads after each learning action (lib/learningActions).
+vi.mock('../lib/learningActions', () => ({ notifyLearningAction: vi.fn() }));
+
+describe('daily goal nudge', () => {
+  it('tells the daily goal after a review the server accepted, not after one that failed', async () => {
+    vi.mocked(request).mockResolvedValue({});
+    await reviewCard(7, 'got_it');
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
+    vi.mocked(request).mockRejectedValue(new Error('offline'));
+    await expect(reviewCard(7, 'got_it')).rejects.toThrow('offline');
+    expect(notifyLearningAction).toHaveBeenCalledTimes(1);
   });
 });

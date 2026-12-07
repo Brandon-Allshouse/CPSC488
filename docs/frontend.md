@@ -105,6 +105,14 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   videos. "Today" comes from the watch history, which only keeps 25 videos, so it shows "25+" when
   the history is full, and it follows removals and "Clear history" on the Watch history page. Built
   in `lib/activity.ts`; there's no stats endpoint yet.
+- **Daily goal** (top of Your progress, `DailyGoalProgress.tsx`): a ring with "4 of 5 today", then
+  "Daily goal met. Nice work." once it's reached, the streak ("6-day streak"), the streak freezes
+  held and when the next one comes, "Freeze used on Dec 5" after a freeze was spent, "Days end at
+  midnight UTC." and a "Change goal" link to the Account page. The numbers all come from
+  `GET /api/me/goal`; the ring never counts anything itself. It loads again whenever an answer,
+  Review retry, checkpoint answer or flashcard review goes through: those API functions call
+  `notifyLearningAction()` (`lib/learningActions.ts`), a window event the ring listens for. Guests
+  don't get it; their sign-in box says logging in lets them set a daily goal.
 - **Thumbs up / down** on each video. A dislike shows "Got it. This video won't come back in your
   feed, and you'll see less from (channel)." The card stays put so the dislike can be undone, and
   the next pages leave it out. Guests can vote too: their newest 50 likes and 50 dislikes are kept
@@ -168,7 +176,11 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   is wrong; it says "Thanks for the report" (or that your earlier report was updated), and asks
   guests to log in. Focus moves to the first reason when it opens, back to "Report" on Cancel or
   Escape, and to the thanks line after sending. Built in `StudyBox.tsx` and `ReportQuiz.tsx`.
-- **Your videos → Review** (signed in only): your missed quiz questions by topic. Pick an option
+- **Your videos → Review** (signed in only): your missed quiz questions by topic. "Due now (N)"
+  (where it opens when anything is due) shows the ones the feed's Review cards would ask now, and
+  "All (N)" every one still on the list; a not-due one there says when it comes back ("Comes back
+  in a few minutes", "tomorrow", "in 3 days") and can still be retried. Whether a question is due
+  comes from the backend (`dueAt`, `due`), never the browser's clock. Pick an option
   to retry, read the explanation, and press Next after a right answer to move on. A wrong retry
   stays on the list and unlocks again next time the tab loads, so you can't just click the answer
   you were shown. A wrong retry also says when the question comes back in the feed ("tomorrow",
@@ -210,13 +222,20 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   level 2 or higher, checkpoints ready and topics that need practice, then one card per subject
   ("2 of 5 topics at level 2 or higher") listing its topics. A subject with videos of its own is
   listed first as "Math (general)", and a third-level topic shows its parent ("CISSP · Security
-  Certifications"). Each topic shows "Level 2 of 5" with five small blocks, a progress bar toward
-  the next checkpoint (a native `<progress>`, so no inline styles) with "4 of 6 right answers · 2
-  of 3 videos", the backend's one-line hint, and badges for "Checkpoint ready", "Needs practice"
-  and "Top level". "Take checkpoint" (or "Continue checkpoint" for the open one, which also gets a
+  Certifications"). Each topic shows "Level 2 of 5" with five small blocks, a progress bar of the
+  right answers toward the next checkpoint (a native `<progress>`, so no inline styles) with "4 of
+  6 right answers" and, as text, "Right answers in 2 of 3 videos" (green with a check once met; the
+  bar used to mix both counts, which showed a third full with no right answers), the backend's
+  one-line hint, and badges for "Checkpoint ready", "Needs practice" and "Top level". "Take checkpoint" (or "Continue checkpoint" for the open one, which also gets a
   line at the top) swaps the list for the checkpoint; "Back to Mastery" reloads the levels. A
   refused start (locked, waiting after a fail, another checkpoint open) shows the backend's
   message under that topic.
+- **Placements** (same panel, "Already know a topic?"): followed topics at level 0 or 1 that have
+  quizzes, ready and open ones first, 6 at a time with "Show all N". Each shows its subject, "No
+  level yet" or "Level 1", the backend's hint (what's missing, or when the next try opens) and
+  "Take placement" / "Continue placement". It runs in the same `CheckpointStepper` under "Genetics:
+  placement for level 2"; the result reads "You passed the placement. Genetics is now level 2." or
+  says another try opens tomorrow.
 - **Checkpoints** (`CheckpointStepper.tsx`): the same one-question-at-a-time stepper as the video
   quiz: "Question 2 of 5", the question, "From: (video title)", four options, then the backend's
   verdict and explanation and "Next question". Above it, "Answered 2 of 5 · 1 right · 4 right to
@@ -226,6 +245,11 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   and "You passed. Algebra 2 is now level 3." or "You got 3 of 5 right and needed 4. You can try
   again in an hour." A checkpoint that ran out of time shows the backend's message and a way back.
   Under it: when it closes, and that checkpoints don't change points.
+- **Mastery chips on videos** (`VideoCard.tsx`): a video the signed-in viewer's mastery brought
+  forward carries a small chip next to its topic with the backend's reason ("Practice: Algebra 2",
+  "Toward level 3"), as plain text. `useFeedPages` keeps the `asOf` the first page returned and
+  sends it with every later page, so the boosts don't move while scrolling (see "Mastery in the
+  feed" in api.md).
 - **Checkpoint cards** (`CheckpointFeedCard.tsx`): for signed-in users, each topic with a
   checkpoint ready (or open) gets one "Checkpoint ready: Algebra 2" card in the feed, after the 9th
   video of every 10 (9, 19...; the 8th already has a Flashcards card and the 10th a Quick read, so
@@ -307,13 +331,18 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   and whether it's hidden ("Hidden (whole topic)" for a topic hidden as a whole); "Refresh" has that
   source look it up again within about 10 minutes, "Hide" (with a reason; only for a stored reading)
   stops showing that one source's read until "Unhide", even across refreshes. "Unhide all" undoes a
-  whole-topic hide. All of it is shown as plain text, and a link is only shown if it matches its
-  source's pattern (same check as the feed).
+  whole-topic hide. A wiki reading's Commons picture shows small with its credit (`CommonsPicture`,
+  checked like the feed's), and "Hide picture" (with a reason) takes that file off every Quick read
+  and keeps refreshes from bringing it back. "Hidden pictures (N)" lists the hidden files (name
+  linked to its Commons page, the picture itself isn't loaded again), where it was hidden, why and
+  by whom, with "Allow picture again". All of it is shown as plain text, and a link is only shown if
+  it matches its source's pattern (same check as the feed).
   Tables say "Loading…" until the first answers arrive, and only one ban, unban, hide or refresh
   runs at a time, so a double click sends one request.
 - **Account** (Profile menu and sidebar, signed-in users only): your username, email and when you
-  joined, "Show me on the leaderboard" (on by default, saved as soon as it's clicked;
-  `LeaderboardVisibilityCard.tsx`), "Change username", "Change password", "Two-step verification" (`TwoStepCard.tsx`) and
+  joined, "Daily goal" (Casual 3, Regular 5, Serious 10 or Intense 20 a day, saved as soon as one
+  is clicked, with what counts and how streak freezes work; `DailyGoalCard.tsx`), "Show me on the
+  leaderboard" (on by default, saved as soon as it's clicked; `LeaderboardVisibilityCard.tsx`), "Change username", "Change password", "Two-step verification" (`TwoStepCard.tsx`) and
   "Delete account". Changing the username or
   password needs your current password; the new username shows in the header straight away, and a
   new password signs you out on your other devices but keeps you signed in here
@@ -344,7 +373,15 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   line asking them to log in. If you turned "Show me on the
   leaderboard" off, you still see your place (and yourself in the top 20), with a line saying only
   you can see it. Built in `LeaderboardPage.tsx`.
-- **Keyboard:** ↓ or J for the next video, ↑ or K for the previous one. The Profile menu closes with
+- **Keyboard:** ↓ or J for the next card, ↑ or K for the previous one, and on the video in view
+  L to like, D for "didn't like" (again to undo either), S to open its save menu and Q to start
+  (or jump to) its summary and quiz. ? opens the list of shortcuts (`ShortcutsDialog`, also from
+  the keyboard button under the feed's ↑/↓ buttons). The rules are in `lib/feedShortcuts.ts`:
+  nothing fires while typing in a field, with Ctrl, Alt, Meta or Shift held (Shift is fine for ?),
+  inside an open dialog or menu, or while a modal is open. L, D, S and Q press the card's own
+  buttons (marked `data-shortcut` in `VideoCard` and `SaveMenu`), so they do exactly what a click
+  does; a short note under the feed says what happened, "Log in to save videos." for a guest's S,
+  and that the shortcut is for videos on any other card. The Profile menu closes with
   Escape or a click outside it. With "reduce motion" turned on in the OS, these and the other
   scroll jumps happen at once instead of gliding (`lib/motion.ts`).
 
@@ -443,9 +480,10 @@ Copy the component's code from ui.shadcn.com (the "Manual" install tab) into
 `src/components/ui/`. Imports like `@/lib/utils` already work. Two rules:
 
 - **Avoid components that pop up or position themselves** (Dropdown Menu, Popover, Tooltip,
-  Select, Dialog) unless you really need one. They use Radix, which positions things with inline
+  Select) unless you really need one. They use Radix, which positions things with inline
   styles and is hard to test. Our menus use a styled `<details>` element instead (see
-  `FeedHeader.tsx`).
+  `FeedHeader.tsx`). For a modal, use `ui/dialog.tsx`: a small dialog in shadcn's style without
+  Radix that keeps Tab inside it, closes with Escape or a click outside, and gives focus back.
 - **New npm packages need a check first:** run `npm audit`, and don't install a version released in
   the last two weeks. Brand-new releases are where supply-chain attacks hide.
 
@@ -460,7 +498,7 @@ Copy the component's code from ui.shadcn.com (the "Manual" install tab) into
 | 2+ box model properties changed | `margin` on `body` in `styles/index.css`; `padding`, `border`, `border-radius` and `margin` through Tailwind (`p-4`, `border`, `rounded-xl`, `mt-2`) on every card and button |
 | Unobtrusive JavaScript | `index.html` has no inline scripts or `on...=` attributes. All behavior is attached from TypeScript modules, and the production Content-Security-Policy blocks inline scripts and handlers anyway |
 | 10+ functions | 100+ in `src/` (not counting tests), e.g. `handleSubmit`, `switchMode`, `toggle`, `loadPage`, `scrollFeed`, `changeFeedback`, `changePlaylists`, `runAction`, `parseYoutubeId`, `closeMenu`, `cn` |
-| 20+ event listeners | 60+: `onClick`, `onChange` and `onSubmit` handlers on every page; `keydown` listeners for the feed's ↑/↓/J/K shortcuts and for closing the Profile menu and the Save menu with Escape; `pointerdown`/`mousedown` listeners for closing those menus by clicking outside; and two `IntersectionObserver`s (infinite scroll, pausing off-screen videos) |
+| 20+ event listeners | 60+: `onClick`, `onChange` and `onSubmit` handlers on every page; `keydown` listeners for the feed's shortcuts (↑/↓/J/K, L, D, S, Q, ?) and for closing the Profile menu, the Save menu and the shortcuts dialog with Escape; `pointerdown`/`mousedown` listeners for closing those menus by clicking outside; and two `IntersectionObserver`s (infinite scroll, pausing off-screen videos) |
 | Images, CSS and JS in separate folders | Images in `src/assets/`, CSS in `src/styles/`, and the code in `src/pages/`, `src/components/`, `src/hooks/`, `src/api/` and `src/lib/` (plus the `main.tsx` and `App.tsx` entry files) |
 
 TypeScript counts as JavaScript here; it compiles to plain JavaScript.

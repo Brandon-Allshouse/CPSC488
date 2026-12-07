@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Bookmark, Eye, GraduationCap, Heart, History, Home, Layers, LogIn, NotebookPen, Pencil, ShieldCheck, Trophy, UserRound } from 'lucide-react';
 import type { User } from '../api/auth';
 import brainLogo from '../assets/brainfeed-logo.png';
+import DailyGoalProgress from './DailyGoalProgress';
 import { Button } from '@/components/ui/button';
 import { monthYear } from '@/lib/activity';
 import { cn } from '@/lib/utils';
@@ -154,6 +155,7 @@ export default function FeedSidebar({
               <p className="text-xs text-muted-foreground">Learning since {monthYear(user.createdAt)}</p>
             )}
           </div>
+          <DailyGoalProgress onChangeGoal={onShowAccount} />
           <dl className="grid grid-cols-3 gap-2 text-center">
             <ActivityNumber icon={<Eye />} label="Today" value={activity.watchedToday} />
             <ActivityNumber icon={<Bookmark />} label="Saved" value={String(activity.saved)} />
@@ -166,7 +168,7 @@ export default function FeedSidebar({
         <section className="mx-1 flex flex-col gap-2 rounded-xl border border-primary/30 bg-primary-soft p-4" aria-label="Sign in">
           <p className="text-sm font-semibold">Keep what you learn</p>
           <p className="text-sm text-muted-foreground">
-            Log in to save videos, write study notes and pick up where you left off.
+            Log in to save videos, write study notes, set a daily goal and pick up where you left off.
           </p>
           <Button size="sm" className="mt-1" onClick={onLogin}>
             <LogIn aria-hidden="true" />

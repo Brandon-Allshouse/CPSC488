@@ -2,10 +2,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { fetchMastery, startCheckpoint, type MasteryOverview, type TopicMastery } from '../api/mastery';
-import MasteryPanel from './MasteryPanel';
+import { fetchMastery, startCheckpoint, startPlacement, type MasteryOverview, type PlacementOffer, type TopicMastery } from '../api/mastery';
+import MasteryPanel, { PLACEMENTS_SHOWN } from './MasteryPanel';
 
-vi.mock('../api/mastery', () => ({ fetchMastery: vi.fn(), startCheckpoint: vi.fn(), answerCheckpoint: vi.fn() }));
+vi.mock('../api/mastery', () => ({
+  fetchMastery: vi.fn(), startCheckpoint: vi.fn(), startPlacement: vi.fn(), answerCheckpoint: vi.fn(),
+}));
 
 function topic(over: Partial<TopicMastery>): TopicMastery {
   return {
@@ -18,7 +20,7 @@ function topic(over: Partial<TopicMastery>): TopicMastery {
 const overview: MasteryOverview = {
   maxLevel: 5,
   summary: { topics: 4, atLevelTwo: 2, ready: 1, needsPractice: 1 },
-  openCheckpoint: null,
+  openCheckpoint: null, placements: [],
   subjects: [
     {
       subjectId: 1, subject: 'Math', topicsAtLevelTwo: 1,
@@ -57,12 +59,29 @@ it('shows each subject with its topics, levels and progress', async () => {
   expect(within(math).getByText('Math (general)')).toBeTruthy();
   const algebra = topicRow('Algebra 2');
   expect(within(algebra).getByText('Level 1 of 5')).toBeTruthy();
-  expect(within(algebra).getByText('2 of 3 right answers · 1 of 2 videos')).toBeTruthy();
+  expect(within(algebra).getByText('2 of 3 right answers')).toBeTruthy();
+  expect(within(algebra).getByText('Right answers in 1 of 2 videos')).toBeTruthy();
+  // the bar is right answers only
   const bar = within(algebra).getByRole('progressbar');
-  expect(bar.getAttribute('value')).toBe('3');
-  expect(bar.getAttribute('max')).toBe('5');
+  expect(bar.getAttribute('value')).toBe('2');
+  expect(bar.getAttribute('max')).toBe('3');
+  expect(within(algebra).queryByText('(done)')).toBeNull();
   expect(within(algebra).getByText(/Get 1 more right answer/)).toBeTruthy();
   expect(within(algebra).queryByRole('button', { name: 'Take checkpoint' })).toBeNull();
+});
+
+it('keeps the bar empty with no right answers even when the videos are there, and ticks the videos', async () => {
+  const fresh = structuredClone(overview);
+  fresh.subjects[0].topics[0] = topic({ rightAnswers: 0, rightNeeded: 6, videos: 3, videosNeeded: 3, level: 2, nextLevel: 3 });
+  vi.mocked(fetchMastery).mockResolvedValue(fresh);
+  show();
+  await screen.findByRole('region', { name: 'Math' });
+  const algebra = topicRow('Algebra 2');
+  expect(within(algebra).getByRole('progressbar').getAttribute('value')).toBe('0');
+  expect(within(algebra).getByRole('progressbar').getAttribute('max')).toBe('6');
+  expect(within(algebra).getByText('0 of 6 right answers')).toBeTruthy();
+  const videos = within(algebra).getByText('Right answers in 3 of 3 videos');
+  expect(videos.closest('.mastery-videos')!.textContent).toContain('(done)');
 });
 
 it('shows the totals as tiles', async () => {
@@ -88,7 +107,7 @@ it('takes a checkpoint in place of the list and reloads after', async () => {
   vi.mocked(startCheckpoint).mockResolvedValue({
     resumed: false,
     checkpoint: {
-      id: 9, topicId: 28, topic: 'Calculus', fromLevel: 3, toLevel: 4, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
+      id: 9, topicId: 28, topic: 'Calculus', kind: 'level', fromLevel: 3, toLevel: 4, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
       questions: [{ position: 0, youtubeId: 'video000001', videoTitle: 'Limits', question: 'What is a limit?', options: ['a', 'b', 'c', 'd'], answer: null }],
     },
   });
@@ -114,7 +133,7 @@ it('shows why a checkpoint could not start', async () => {
 
 it('offers to continue an open checkpoint', async () => {
   const withOpen = structuredClone(overview);
-  withOpen.openCheckpoint = { id: 9, topicId: 28, topic: 'Calculus', toLevel: 4, expiresAt: '2026-12-06T12:30:00Z' };
+  withOpen.openCheckpoint = { id: 9, topicId: 28, topic: 'Calculus', kind: 'level', toLevel: 4, expiresAt: '2026-12-06T12:30:00Z' };
   withOpen.subjects[0].topics[1].status = 'open';
   vi.mocked(fetchMastery).mockResolvedValue(withOpen);
   show();
@@ -149,4 +168,98 @@ it('shows topic names as plain text', async () => {
   const { container } = show();
   expect(await screen.findByText('<b>Bold topic</b>')).toBeTruthy();
   expect(container.querySelector('b')).toBeNull();
+});
+
+function placement(over: Partial<PlacementOffer>): PlacementOffer {
+  return {
+    topicId: 40, topic: 'Genetics', subject: 'Biology', parent: null, level: 0, toLevel: 2, status: 'ready',
+    hint: 'Answer 5 questions from videos in Genetics. Get 4 right to go straight to level 2.', retryAt: null,
+    videos: 4, videosNeeded: 3, ...over,
+  };
+}
+
+function withPlacements(placements: PlacementOffer[]): MasteryOverview {
+  return { ...structuredClone(overview), placements };
+}
+
+function placementRow(name: string) {
+  return within(screen.getByRole('region', { name: 'Already know a topic?' })).getByText(name).closest('li') as HTMLElement;
+}
+
+it('offers placements in followed topics and says what a missing one needs', async () => {
+  vi.mocked(fetchMastery).mockResolvedValue(withPlacements([
+    placement({ topicId: 41, topic: 'Ecology', status: 'needs_videos', videos: 1, hint: 'A placement needs quizzes from 3 videos in Ecology, and only 1 video has one so far.' }),
+    placement({}),
+  ]));
+  show();
+  const region = await screen.findByRole('region', { name: 'Already know a topic?' });
+  expect(within(region).getByText(/One try a day per topic/)).toBeTruthy();
+  // ready ones come first
+  expect(within(region).getAllByRole('listitem').map((li) => li.querySelector('p')!.textContent)).toEqual(['Genetics', 'Ecology']);
+  expect(within(placementRow('Genetics')).getByText('No level yet')).toBeTruthy();
+  expect(within(placementRow('Genetics')).getByRole('button', { name: 'Take placement' })).toBeTruthy();
+  expect(within(placementRow('Ecology')).getByText(/only 1 video has one so far/)).toBeTruthy();
+  expect(within(placementRow('Ecology')).queryByRole('button')).toBeNull();
+});
+
+it('runs a placement in place of the list with its own heading', async () => {
+  vi.mocked(fetchMastery).mockResolvedValue(withPlacements([placement({})]));
+  vi.mocked(startPlacement).mockResolvedValue({
+    resumed: false,
+    checkpoint: {
+      id: 12, topicId: 40, topic: 'Genetics', kind: 'placement', fromLevel: 0, toLevel: 2, expiresAt: '2026-12-06T12:30:00Z', passMark: 4,
+      questions: [{ position: 0, youtubeId: 'video000001', videoTitle: 'DNA basics', question: 'What carries genes?', options: ['a', 'b', 'c', 'd'], answer: null }],
+    },
+  });
+  show();
+  await screen.findByRole('region', { name: 'Already know a topic?' });
+  fireEvent.click(within(placementRow('Genetics')).getByRole('button', { name: 'Take placement' }));
+  expect(startPlacement).toHaveBeenCalledWith(40);
+  expect(startCheckpoint).not.toHaveBeenCalled();
+  expect(await screen.findByText('What carries genes?')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Genetics: placement for level 2' })).toBeTruthy();
+});
+
+it('shows why a placement could not start under that topic', async () => {
+  vi.mocked(fetchMastery).mockResolvedValue(withPlacements([placement({})]));
+  vi.mocked(startPlacement).mockRejectedValue(new ApiError(409, 'Finish your Calculus checkpoint first. It closes in 12 minutes.'));
+  show();
+  await screen.findByRole('region', { name: 'Already know a topic?' });
+  fireEvent.click(within(placementRow('Genetics')).getByRole('button', { name: 'Take placement' }));
+  expect((await within(placementRow('Genetics')).findByRole('alert')).textContent).toContain('Finish your Calculus checkpoint first.');
+});
+
+it('continues an open placement from the banner', async () => {
+  const open = withPlacements([placement({ status: 'open', hint: 'Your Genetics placement is open. Pick up where you left off.' })]);
+  open.openCheckpoint = { id: 12, topicId: 40, topic: 'Genetics', kind: 'placement', toLevel: 2, expiresAt: '2026-12-06T12:30:00Z' };
+  vi.mocked(fetchMastery).mockResolvedValue(open);
+  vi.mocked(startPlacement).mockRejectedValue(new ApiError(409, 'Gone.'));
+  show();
+  expect(await screen.findByText(/Your Genetics placement is open until/)).toBeTruthy();
+  expect(within(placementRow('Genetics')).getByRole('button', { name: 'Continue placement' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(startPlacement).toHaveBeenCalledWith(40);
+});
+
+it('shows a few placements first and the rest on request', async () => {
+  const many = Array.from({ length: PLACEMENTS_SHOWN + 2 }, (_, i) => placement({ topicId: 100 + i, topic: `Topic ${i + 1}` }));
+  vi.mocked(fetchMastery).mockResolvedValue(withPlacements(many));
+  show();
+  const region = await screen.findByRole('region', { name: 'Already know a topic?' });
+  expect(within(region).getAllByRole('listitem')).toHaveLength(PLACEMENTS_SHOWN);
+  fireEvent.click(within(region).getByRole('button', { name: `Show all ${PLACEMENTS_SHOWN + 2}` }));
+  expect(within(region).getAllByRole('listitem')).toHaveLength(PLACEMENTS_SHOWN + 2);
+});
+
+it('leaves the placement section out when nothing is on offer', async () => {
+  show();
+  await screen.findByRole('region', { name: 'Math' });
+  expect(screen.queryByRole('region', { name: 'Already know a topic?' })).toBeNull();
+});
+
+it('shows placement topic names as plain text', async () => {
+  vi.mocked(fetchMastery).mockResolvedValue(withPlacements([placement({ topic: '<i>Odd topic</i>' })]));
+  const { container } = show();
+  expect(await screen.findByText('<i>Odd topic</i>')).toBeTruthy();
+  expect(container.querySelector('i')).toBeNull();
 });

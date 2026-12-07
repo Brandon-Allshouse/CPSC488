@@ -196,6 +196,10 @@ class FlashcardRepositoryTest {
         assertEquals(748, card.image().width());
         assertEquals("Test Artist", card.image().artist());
         assertEquals("https://commons.wikimedia.org/wiki/File:Chloroplast-new.jpg", card.image().filePage());
+        // an admin hid that file: the card goes without it
+        TestDatabase.exec("INSERT INTO blocked_commons_files (file_name, reason) VALUES ('Chloroplast-new.jpg', 'Vandalized')");
+        assertNull(sets.forTopics(List.of(math), 1, 40, 0).get(0).image());
+        TestDatabase.exec("DELETE FROM blocked_commons_files");
 
         long work = TestDatabase.number("INSERT INTO topic_readings (topic_id, source, item_key, title, extract, item_license, authors) "
                 + "VALUES (?, 'openalex', 'W3005917828', 'Outer space', ?, 'public-domain', 'Ada Lovelace') RETURNING id", space, TEXT);
