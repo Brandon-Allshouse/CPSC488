@@ -90,7 +90,7 @@ day and 20 per IP per 15 minutes (`429`). Passwords count against the login limi
 | GET    | `/api/me/video-feedback` | none (login required)         | `200 { likedVideos, dislikedVideos }`                    |
 | PUT    | `/api/me/video-feedback/{youtubeId}` | `{ feedback: "liked" or "disliked" }` (login required) | `204`; saves the user's choice. `409` for a new vote when the user already has 1,000 likes and dislikes |
 | DELETE | `/api/me/video-feedback/{youtubeId}` | none (login required)          | `204`; clears the user's choice                          |
-| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, signed in add `&asOf=millis` after the first page, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching, asOf }`; see below. `seed` is any whole number and `page` 0-100, both 0 when left out or blank. `asOf` must be a whole number (else `400`); see "Mastery in the feed" |
+| GET    | `/api/feed`         | `?topics=1,2&seed=123&page=0`, optional `&length=any\|short\|long`, signed in add `&asOf=millis` after the first page, guests add `&disliked=id,id&liked=id,id` | `200 { videos, nextPage, fetching, asOf }`; see below. `seed` is any whole number and `page` 0-100, both 0 when left out or blank. `length` is `any` when left out or blank, and anything other than exactly `any`, `short` or `long` is `400 Length must be any, short or long.`; see "Length filter". `asOf` must be a whole number (else `400`); see "Mastery in the feed" |
 | GET    | `/api/readings`     | `?topics=1,2&seed=123` (seed optional) | `200 { readings: [{ id, topicId, topicName, source, sourceName, title, extract, url, license, licenseUrl }] }`; see "Quick reads" |
 
 Topics come in up to three levels. A subject (Math) has `parentId: null`; a sub-subject (Algebra 2)
@@ -111,7 +111,8 @@ A `video` is `{ youtubeId, title, channelTitle, topicId, publishedAt, durationSe
 is null for videos saved before lengths were looked up (they get one at their topic's next refresh).
 `boost` is null except on a signed-in viewer's videos that their mastery brought forward (see
 "Mastery in the feed").
-Videos can be any length: short clips and full lessons are mixed. Pages hold 10 videos. The
+Videos can be any length: short clips and full lessons are mixed, unless `length` asks for one kind
+(see "Length filter"). Pages hold 10 videos. The
 feed comes in a shuffled order, and the same `seed` always gives the same order (as long as the
 viewer's votes stay the same, see below), so keep it while scrolling. Videos are served from our database (each topic is re-searched about once a week by
 `FeedRefresher`, see [architecture.md](architecture.md#youtube-quota)), so browsing never spends
@@ -185,6 +186,50 @@ this and always get the plain (thumbs-weighted) shuffle.
   move anything in the pages still to come (the next visit sees the new state). Quiz answers and
   passes keep their time, so this needs no extra storage; watch history isn't used because it's
   rewritten on every replay. An `asOf` from the future or older than a day is replaced with now.
+  A video the viewer has already seen (see "Fresh first") is never pulled up.
+
+### Fresh first
+
+A signed-in viewer's feed shows the videos they've already had after everything else
+(`VideoRepository.SEEN`): videos they pressed play on (their watch history, the newest 25) and
+videos whose quiz they answered every question of. Both are read as of `asOf`, like the boosts.
+Guests are unchanged: we keep no history for them.
+
+- **Last, not left out.** The seen videos keep their own place in the shuffle and simply come after
+  all the unseen ones, so a small topic never runs dry; a viewer who has seen everything gets the
+  usual shuffle. A softer rule (a weight like disliked channels) would still let a just-watched
+  video come back in the first pages now and then, which is what this is meant to stop, and it
+  costs nothing in a big catalog since the seen videos are a few dozen out of thousands.
+- **A half-answered quiz doesn't count**, so a video the viewer left halfway still comes up to be
+  finished. A quiz that later gets more questions counts as unfinished again.
+- **Stable pages.** A play or an answer while scrolling is newer than `asOf`, so nothing joins the
+  seen set mid-session, which is what could make pages skip a video. Things can only leave it
+  (replaying a video moves its play time past `asOf`, history keeps the newest 25, and it can be
+  cleared): that moves one already-seen video forward and at most repeats a card, which the
+  frontend already drops.
+- Only the session's own user's rows are read; another user's history never changes your order.
+
+### Length filter
+
+`length=short` keeps videos up to a minute long (`VideoLength.SHORT_MAX_SECONDS`, 60 seconds; a
+minute is what people picture when they ask for Shorts, though YouTube now allows up to 3), and
+`length=long` keeps the ones over a minute. Videos whose length we don't know yet only show up
+under `any`. The filter only leaves videos out, so the order of the ones left is the same shuffle,
+thumbs, boosts and fresh first included. The feed page remembers the choice in the browser
+(`lib/feedLength.ts`) and starts again from page 0 when it changes.
+
+### Variety
+
+Each page is then reordered (`FeedVariety`) so no two videos from the same channel play back to
+back, and no more than two in a row come from the same sub-topic, whenever the page has a way
+around it. Only the order inside a page changes, never which videos are on it, so paging is
+exactly as stable as before. To hold across page boundaries too, a page's last video stays last,
+and the backend also reads the video just before the page (the previous page's last) so the next
+page doesn't open with its channel or topic. Each slot takes the earliest video that breaks no
+rule and still leaves a way to place the rest, so the shuffle mostly stays as it was. When a page
+can't keep every rule (6 of 10 from one channel, say), the topic rule is loosened first and then
+the channel is spread out as well as it goes. It's at most 10 videos per page, a few
+microseconds of work.
 - **Cost**: measured on 20,000 videos with 200 votes and 1,200 answers: about 23 ms for a boosted
   page against 8 ms for the plain one, plus about 9 ms to work out the boosts. Nothing is stored.
 
@@ -312,7 +357,7 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 | Method | Path                              | Body | Success response |
 |--------|-----------------------------------|------|------------------|
 | GET    | `/api/videos/{youtubeId}/study`   | none | `200 { status, summary?, questions?, source? }`. `400` for an invalid id, `404` if the video isn't in our database |
-| POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist, or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
+| POST   | `/api/videos/{youtubeId}/study/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, signedIn, counted, pointsEarned, streak }`. `400` for a bad id, a question or option that doesn't exist (2 or 3 on a true/false question), or anything but whole numbers; `404` if the video has no quiz; `429` past 30 answers a minute per account or 120 per IP |
 | GET    | `/api/leaderboard`                | none | `200 { weekStart, week: { top, you }, allTime: { top, you }, hidden }`. `top` is up to 20 `{ rank, username, points, correct, streak }`; `you` is the caller's own row (`rank` null with no points), null for guests. `hidden` is true when the caller turned "Show me on the leaderboard" off (always false for guests). `429` past 30 a minute per IP |
 | GET    | `/api/me/leaderboard-visibility`  | none | `200 { showOnLeaderboard }`, true unless you turned it off. `401` for guests, `429` past 600 a minute per IP |
 | PUT    | `/api/me/leaderboard-visibility`  | `{ showOnLeaderboard }` | `200 { showOnLeaderboard }`. Must be JSON `true` or `false` (`"false"`, `0` and `null` are a `400`). `401` for guests, `429` past 120 changes a minute per account (600 per IP) |
@@ -320,8 +365,17 @@ A video's summary and quiz. Public like the feed, so guests get them too.
 
 `status` is one of:
 
-- `ready`: `summary` (a string) and `questions` (1-5 of `{ question, options }`, where `options`
-  has 4 strings) are included. New quizzes have 3-5 questions (5 asked for; fewer when the
+- `ready`: `summary` (a string) and `questions` (1-5 of `{ type, question, options }`) are
+  included. `type` is one of:
+  - `multiple_choice`: `options` has 4 strings.
+  - `true_false`: `question` is a statement and `options` is always `["True", "False"]`, so
+    `choice` is 0 (True) or 1 (False); 2 or 3 is a `400`.
+  - `fill_blank`: `question` is a sentence with exactly one `____` (four underscores) where the
+    missing word goes, and `options` is a word bank of 4 short words or terms.
+
+  Every kind is answered the same way, by the index of the picked option. Quizzes saved before
+  types existed have only multiple-choice questions and come back with `type: "multiple_choice"`.
+  New quizzes have 3-5 questions (5 asked for; fewer when the
   model's other questions failed the checks), and `question` in `answers` is 0-4. A quiz written
   before quizzes had 5 questions comes back with its 1-2 questions while 3 more are written in the
   background, under the same limits as the feed prefetch; the next request gets all of them, with
@@ -385,9 +439,9 @@ good; a wrong one leaves it on the list and pushes its next review back (below).
 
 | Method | Path | Body | Success response |
 |--------|------|------|------------------|
-| GET    | `/api/me/missed-questions` | none | `200 { total, due, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt, dueAt, due }] }] }`. `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned and `due` how many of them are due now. Each question's `dueAt` is when it's due for review and `due` whether that's now, worked out by the same rule (and the database's clock) as `/api/me/review/due`, so the Review tab's "Due now" filter shows exactly what the feed's Review cards would ask. Never includes the answer or explanation. `429` past 600 a minute per IP |
-| GET    | `/api/me/review/due?limit=1-20` | none | `200 { questions: [{ youtubeId, videoTitle, creator, questionIndex, question, options, yourChoice, missedAt, misses }] }`: up to `limit` (default 5) missed questions due now, for the feed's Review cards. `misses` counts wrong retries so far. Oldest due first, but one per video before a second from the same video. Never includes the answer or explanation. `400` for a limit that isn't a whole number 1-20; `429` past 600 a minute per IP |
-| POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared, dueAt }` (`cleared` equals `correct`; `dueAt` is when a wrongly retried question is due again, null once cleared). `400` for a bad id or anything but whole numbers 0-4 / 0-3 (unknown fields too); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
+| GET    | `/api/me/missed-questions` | none | `200 { total, due, topics: [{ topicId, topic, subject, questions: [{ youtubeId, videoTitle, creator, questionIndex, type, question, options, yourChoice, missedAt, dueAt, due }] }] }`. `type` is `multiple_choice`, `true_false` or `fill_blank`, as in the [Study API](#study-api). `subject` is the parent subject's name, or null when the topic is a subject itself. Topics are ordered by their newest miss, questions newest first. At most the 200 newest misses; `total` counts what's returned and `due` how many of them are due now. Each question's `dueAt` is when it's due for review and `due` whether that's now, worked out by the same rule (and the database's clock) as `/api/me/review/due`, so the Review tab's "Due now" filter shows exactly what the feed's Review cards would ask. Never includes the answer or explanation. `429` past 600 a minute per IP |
+| GET    | `/api/me/review/due?limit=1-20` | none | `200 { questions: [{ youtubeId, videoTitle, creator, questionIndex, type, question, options, yourChoice, missedAt, misses }] }`: up to `limit` (default 5) missed questions due now, for the feed's Review cards. `misses` counts wrong retries so far. Oldest due first, but one per video before a second from the same video. Never includes the answer or explanation. `400` for a limit that isn't a whole number 1-20; `429` past 600 a minute per IP |
+| POST   | `/api/me/missed-questions/{youtubeId}/answers` | `{ question, choice }` | `200 { correct, answerIndex, explanation, cleared, dueAt }` (`cleared` equals `correct`; `dueAt` is when a wrongly retried question is due again, null once cleared). `400` for a bad id or anything but whole numbers 0-4 / 0-3 (unknown fields too), or 2-3 on a true/false question (nothing is pushed back); `404` if that question isn't on your list right now (never missed, already cleared, someone else's, or the quiz is gone, all with the same message); `429` past 30 retries a minute per account or 120 per IP |
 
 Misses are read straight from `quiz_attempts`; only the clears are stored, in
 `missed_question_clears`. When several right retries for one question arrive at once, one gets
@@ -453,9 +507,9 @@ come from the server's clock.
 | Method | Path | Body | Success response |
 |--------|------|------|------------------|
 | GET    | `/api/me/mastery` | none | `200 { maxLevel, summary: { topics, atLevelTwo, ready, needsPractice }, openCheckpoint, subjects, placements }`. `subjects` are in name order: `{ subjectId, subject, own, topics, topicsAtLevelTwo }`, where `own` is the subject's own entry (or null) and `topics` its sub-subjects in catalog order (a third-level topic like CISSP is listed under its top subject with `parent` set). Each topic is `{ topicId, topic, parent, level, nextLevel, rightAnswers, rightNeeded, videos, videosNeeded, status, hint, retryAt, needsPractice, lastPracticed }`; `status` is `ready`, `open`, `locked`, `needs_videos`, `cooldown` or `top`, `hint` one plain sentence about it, `nextLevel` null at level 5, `retryAt` set while a failed checkpoint's hour runs. `openCheckpoint` is `{ id, topicId, topic, kind, toLevel, expiresAt }` or null (`kind` is `level` or `placement`). Only topics with a level are listed. `placements` lists followed topics at level 0 or 1 that have at least one quiz: `{ topicId, topic, subject, parent, level, toLevel, status, hint, retryAt, videos, videosNeeded }`, `status` `ready`, `open`, `needs_videos` or `wait` (one started in the last day; `retryAt` says when). `429` past 600 a minute per IP |
-| POST   | `/api/me/mastery/topics/{topicId}/checkpoint` | none | `200 { resumed, checkpoint: { id, topicId, topic, kind, fromLevel, toLevel, expiresAt, passMark, questions } }`. Starts the topic's next checkpoint, or returns the open one for this topic (`resumed: true`). `questions` are `{ position, youtubeId, videoTitle, question, options, answer }`, where `answer` is null until answered and then `{ choice, correct, answerIndex, explanation }`; unanswered questions never include the right option. `400` for an id that isn't a whole number from 1 up; `404` if you have no level in that topic; `409` with a message saying why when it can't start now (locked, waiting after a fail, top level, too few questions, or another topic's checkpoint is open); `429` past 10 starts in 24 hours, or 30 requests a minute per account (120 per IP) |
+| POST   | `/api/me/mastery/topics/{topicId}/checkpoint` | none | `200 { resumed, checkpoint: { id, topicId, topic, kind, fromLevel, toLevel, expiresAt, passMark, questions } }`. Starts the topic's next checkpoint, or returns the open one for this topic (`resumed: true`). `questions` are `{ position, youtubeId, videoTitle, type, question, options, answer }` (`type` as in the [Study API](#study-api)), where `answer` is null until answered and then `{ choice, correct, answerIndex, explanation }`; unanswered questions never include the right option. `400` for an id that isn't a whole number from 1 up; `404` if you have no level in that topic; `409` with a message saying why when it can't start now (locked, waiting after a fail, top level, too few questions, or another topic's checkpoint is open); `429` past 10 starts in 24 hours, or 30 requests a minute per account (120 per IP) |
 | POST   | `/api/me/mastery/topics/{topicId}/placement` | none | `200 { resumed, checkpoint }`, the same shape with `kind: "placement"`, `fromLevel` 0 or 1 and `toLevel` 2. Starts a placement, or returns the open one for this topic. `400` for a bad id; `404` if you don't follow the topic (also for one that doesn't exist or you can't see); `409` with a message when you're past level 1, one was started in the last day, there aren't quizzes on 3 videos yet, or another checkpoint or placement is open; `429` like checkpoint starts (shared limits and daily count) |
-| POST   | `/api/me/mastery/checkpoints/{checkpointId}/answers` | `{ question, choice }` | `200 { dropped, correct, answerIndex, explanation, total, answered, right, finished, result, level }`. `question` is the `position` (0-4), `choice` 0-3, both JSON whole numbers. `dropped` is true when that question's quiz was replaced (then `correct`, `answerIndex` and `explanation` are null); `total` is how many questions are still in it. Once the last one is answered `finished` is true and `result` is `passed`, `failed` or `void`; `level` is the topic's level after this answer. `400` for a bad id or body (strings, decimals, out of range, unknown fields); `404` if the checkpoint isn't yours, doesn't exist, is finished or ran out of time (one message for all); `409` if that question is already answered; `429` past 30 answers a minute per account or 120 per IP |
+| POST   | `/api/me/mastery/checkpoints/{checkpointId}/answers` | `{ question, choice }` | `200 { dropped, correct, answerIndex, explanation, total, answered, right, finished, result, level }`. `question` is the `position` (0-4), `choice` 0-3, both JSON whole numbers. `dropped` is true when that question's quiz was replaced (then `correct`, `answerIndex` and `explanation` are null); `total` is how many questions are still in it. Once the last one is answered `finished` is true and `result` is `passed`, `failed` or `void`; `level` is the topic's level after this answer. `400` for a bad id or body (strings, decimals, out of range, unknown fields), or 2-3 on a true/false question (the question stays open); `404` if the checkpoint isn't yours, doesn't exist, is finished or ran out of time (one message for all); `409` if that question is already answered; `429` past 30 answers a minute per account or 120 per IP |
 
 Starts and answers each run in one transaction that locks the user's row, so a double click can't
 open two checkpoints or answer a question twice; a partial unique index (one open checkpoint per
@@ -484,6 +538,24 @@ builds. The schedule is only ever set by the server (`flashcards/Leitner`); a re
 box or a date. A deck is private: every query is scoped to the session's user, and someone else's
 card id is a `404` like a missing one. Deleting the account deletes the deck.
 
+## Quick checks API
+
+Multiple-choice practice questions about the topics a feed is built from, written by the LLM from
+the Quick reads (`quickcheck/`). Sets of 2-3 questions are written in the background by
+`QuickCheckWriter` (one set per Quick read, shared by everyone), never on request, so these routes
+only read what's there. Public like `/api/flashcards`, so guests can answer too. Practice only:
+answers never give points, a streak or a leaderboard place. How the questions are written is in
+[ai-features.md](ai-features.md#quick-checks).
+
+| Method | Path | Body | Success response |
+|--------|------|------|------------------|
+| GET    | `/api/quick-checks?topics=1,2&seed=&limit=` | none | `200 { signedIn, checks }`: up to `limit` (1-20, default 10) questions about these topics and their sub-topics (the same topics as `/api/readings`), at most one per Quick read, in an order fixed by `seed`. A question is `{ id, question, options, topicId, topicName, source, sourceName, license, licenseUrl, title, url }`: always 4 `options`, and the Quick read it was written from. **Never** the answer or the explanation. For a signed-in caller, questions they answered in the last 30 days are left out. Only questions from current sets of readings the feed would show. `400` for the same topic and seed mistakes as the feed, or a limit out of range; `429` past 600 a minute per IP or 120 per account |
+| POST   | `/api/quick-checks/{checkId}/answer` | `{ choice }` | `200 { correct, answerIndex, explanation, signedIn, countsTowardGoal }`. The server checks `choice` against the saved question and only then sends the right option and the explanation. For a signed-in caller the first answer to each question is kept (later answers only mark it as seen again), and `countsTowardGoal` is true only when that first answer was right: it adds one learning action to today's daily goal, once ever per question. Guests get the same check, and nothing is saved. `400` unless `choice` is a JSON whole number 0-3 (`"1"`, `1.5`, `null`, unknown fields like `correct` or `userId` are refused) or for an id that isn't plain digits from 1; `404` for a question that doesn't exist, was rewritten, or whose reading or topic is hidden (never with its answer); `429` past 30 answers a minute per account or 120 per IP, counted before the input is checked |
+
+Every question, option and explanation was written by the LLM and every title by a wiki or a paper,
+so the frontend shows them as plain text only, and drops a question whose link or license isn't one
+the backend builds.
+
 ## Daily goal API
 
 The daily goal and the streak with its freezes (`goal/GoalController`), shown in the feed sidebar's
@@ -504,6 +576,8 @@ action happened, `goal/LearningActions`; nothing the browser sends can add to it
 - a right answer to a checkpoint question (`mastery_checkpoint_questions`, `correct`)
 - a review of a due flashcard in My flashcards, "Got it" or "Still learning" (`flashcard_review_days`,
   added to in the same transaction as the review)
+- a right **first** answer to a feed Quick check (`quick_check_answers`, `correct`; only a
+  signed-in user's first answer to each question is stored, and it never changes)
 
 Wrong answers, wrong retries, retakes of a question already answered, early flashcard reviews (`409`,
 not due) and watching videos don't count. Each question or due card can only count once, so the
@@ -564,7 +638,7 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | GET    | `/api/admin/topics`                     | none              | `200 { topics }`, up to 200 AI-added topics: `{ id, name, subject, addedBy, createdAt, picks, status }`. `status` is `held` (the AI review couldn't clear it), `waiting` (not reviewed yet) or `listed` (everyone sees it); held, then waiting, come first, then the rest newest first |
 | DELETE | `/api/admin/topics/{id}`                | `{ reason }`      | `204`; removes an AI-added topic (a subject takes its topics with it), its videos, and blocks the name. `404` for seeded topics |
 | POST   | `/api/admin/topics/{id}/approve`        | none              | `204`; lets everyone see a `held` or `waiting` topic. It counts as reviewed, so the AI review won't run on it afterwards. Logged as `approve_topic`. `404` if there's no AI-added topic with that id or everyone already sees it |
-| GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` include `answerIndex` and `explanation`; `details` is the newest 5 things reporters typed. Reporters aren't named |
+| GET    | `/api/admin/quiz-reports`               | none              | `200 { quizzes }`, up to 50 reported videos, most reports first: `{ youtubeId, title, reports, lastReportedAt, reasons: { wrongAnswer, confusing, notAboutVideo, other }, details, summary, questions, source, writtenAt }`. `questions` are `{ question, options, answerIndex, explanation, type }`, with the answer; `details` is the newest 5 things reporters typed. Reporters aren't named |
 | POST   | `/api/admin/quiz-reports/{youtubeId}/rewrite` | `{ reason }` | `204`; deletes the summary and quiz and its reports, so it's written again the next time someone opens the video. Points stay (see "How scoring works"). `404` if the video has no quiz |
 | DELETE | `/api/admin/quiz-reports/{youtubeId}`   | `{ reason }`      | `204`; clears the video's reports and keeps its quiz. `404` if it has none |
 | GET    | `/api/admin/readings`                   | `?q=topic&status=&source=` | `200 { readings }`, up to 50 rows, one per topic and source, for topics whose name matches: hidden first, then by topic and source. `{ topicId, topic, subject, source, sourceName, readingId, title, extract, url, fetchedAt, hidden, topicHidden, refreshRequested, image }`. `image` is the reading's Commons picture with its credit, the same shape as in `/api/readings` (null when it has none), so admins see what "Hide picture" hides. `title`, `extract` and `url` are null when nothing fits; `readingId` is null with no stored row; `hidden` is true when readers can't see it (this reading hidden, or the whole topic, which `topicHidden` says). `status`: `all` (default: stored readings plus every source of a topic hidden as a whole), `shown`, `hidden`, `refresh` (refresh asked for) or `missing` (not hidden, nothing found or never looked up by that source, which `all` leaves out). `source`: `all` (default), `wikipedia`, `wikibooks`, `wikiversity`, `arxiv` or `openalex`; anything else is a `400` |
@@ -576,11 +650,13 @@ refusals are written to the security log as `admin_access` (`AdminController.che
 | DELETE | `/api/admin/blocked-pictures/{id}`      | none              | `204`; the file may show again. Nothing is put back right away: a reading gets it at its next lookup (Refresh does that within about 10 minutes). Logged as `allow_picture`. `400` for an id that isn't a whole number from 1, `404` if it isn't blocked; `429` like hiding |
 | GET    | `/api/admin/flashcards`                 | `?q=title`        | `200 { sets }`, the 50 newest flashcard sets whose title matches, each `{ id, readingId, title, topic, sourceName, model, createdAt, savedBy, cards: [{ id, front, back }] }`. `savedBy` counts the people with any of its cards in their deck |
 | POST   | `/api/admin/flashcards/{setId}/rewrite` | `{ reason }`      | `204`; deletes the set, and everyone's saved copies of its cards, so the background writer writes it again on one of its next runs. Logged as `rewrite_flashcards` with the title and set id. `400` for a bad id or reason, `404` if there's no such set |
+| GET    | `/api/admin/quick-checks`               | `?q=title`        | `200 { sets }`, the 50 newest Quick check sets whose title matches, each `{ id, readingId, title, topic, sourceName, model, createdAt, answeredBy, questions: [{ id, question, options, answerIndex, explanation }] }`, answers included so admins can judge them. `answeredBy` counts the people who answered any of its questions |
+| POST   | `/api/admin/quick-checks/{setId}/rewrite` | `{ reason }`    | `204`; deletes the set and everyone's answers to it, so the background writer writes it again on one of its next runs. Logged as `rewrite_quick_checks` with the title and set id, plus an `admin_rewrite_quick_checks` security log line with only the set id. `400` for a bad id or reason, `404` if there's no such set |
 
 A user in `users` is `{ id, username, email, createdAt, admin, bannedAt, banReason, signupIp,
 lastLoginIp, lastLoginAt }`. The IPs can be `null` (an account that never logged in has no login
 IP), and they're never included in any non-admin response. A reason (1-200 characters, one line) is
-required for every ban, topic removal, quiz rewrite, report dismissal, Quick read or picture hide and flashcard rewrite. Banning a video works for any YouTube id, even one the feed hasn't fetched
+required for every ban, topic removal, quiz rewrite, report dismissal, Quick read or picture hide, and flashcard or Quick check rewrite. Banning a video works for any YouTube id, even one the feed hasn't fetched
 yet.
 
 **List filters.** The filters above run in the database, so they apply to every row, not just the
@@ -592,8 +668,8 @@ text. Missing or empty means no filter, so plain `GET`s work as before. Anything
 | `users?status=` | `all`, `active`, `banned`, `admin` | `"Status must be all, active, banned or admin."` |
 | `readings?status=` | `all`, `shown`, `hidden`, `refresh`, `missing` | `"Status must be all, shown, hidden, refresh or missing."` |
 | `videos?topic=` | a topic id from 1 to 2147483647 (spaces around it are ignored; an id with no topic finds nothing) | `"Topic must be a topic id (a whole number from 1 up)."` |
-| `actions?action=` | `all`, `ban_user`, `unban_user`, `ban_video`, `unban_video`, `remove_topic`, `approve_topic`, `rewrite_quiz`, `dismiss_quiz_reports`, `refresh_reading`, `hide_reading`, `unhide_reading`, `rewrite_flashcards`, `hide_picture`, `allow_picture` | `"Unknown action."` |
-| `q` (all four, and `flashcards?q=`) | up to 100 characters; `%`, `_` and `\` are searched for as plain text | `"Search is too long."` |
+| `actions?action=` | `all`, `ban_user`, `unban_user`, `ban_video`, `unban_video`, `remove_topic`, `approve_topic`, `rewrite_quiz`, `dismiss_quiz_reports`, `refresh_reading`, `hide_reading`, `unhide_reading`, `rewrite_flashcards`, `hide_picture`, `allow_picture`, `rewrite_quick_checks` | `"Unknown action."` |
+| `q` (all four, and `flashcards?q=`, `quick-checks?q=`) | up to 100 characters; `%`, `_` and `\` are searched for as plain text | `"Search is too long."` |
 
 Values are case-sensitive (`banned`, not `Banned`). The CSV export (`/api/admin/actions/export`)
 takes no filters and always has every action.

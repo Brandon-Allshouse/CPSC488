@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 function show() { return render(<MissedQuestionsPanel onOpenVideo={openVideo} onSessionExpired={expire} />); }
-function question(text: string) { return screen.getByRole('group', { name: text }); }
+function question(text: string | RegExp) { return screen.getByRole('group', { name: text }); }
 function toReview() { return screen.getByText('To review').parentElement!.textContent; }
 
 it('groups questions under topic headings in server order', async () => {
@@ -60,6 +60,28 @@ it('marks the answer you picked the first time', async () => {
   const first = within(question('What is the vertex form?')).getByRole('button', { name: /ax\+b/ });
   expect(within(first).getByText('Your first answer')).toBeTruthy();
   expect(within(question('What is the vertex form?')).getAllByText('Your first answer')).toHaveLength(1);
+});
+
+it('shows true/false and fill-in-the-blank questions their own way', async () => {
+  const typed = structuredClone(list);
+  typed.topics[0].questions[0] = { ...typed.topics[0].questions[0], type: 'true_false', question: 'The vertex form shows the turning point.', options: ['True', 'False'], yourChoice: 1 };
+  typed.topics[0].questions[1] = { ...typed.topics[0].questions[1], type: 'fill_blank', question: 'k shifts the graph ____.' };
+  vi.mocked(fetchMissedQuestions).mockResolvedValue(typed);
+  vi.mocked(retryMissedQuestion).mockResolvedValue({ ...wrong, answerIndex: 1 });
+  const { container } = show();
+  await screen.findByText('The vertex form shows the turning point.');
+  const trueFalse = question('The vertex form shows the turning point.');
+  expect(within(trueFalse).getByRole('group', { name: 'True or false' }).querySelectorAll('button')).toHaveLength(2);
+  expect(within(trueFalse).getByRole('button', { name: /False/ }).textContent).toContain('Your first answer');
+
+  const blank = question(/k shifts the graph/);
+  expect(within(blank).getByRole('group', { name: 'Word bank' })).toBeTruthy();
+  fireEvent.click(within(blank).getByRole('button', { name: /^Left/ }));
+  expect(retryMissedQuestion).toHaveBeenCalledWith('video000001', 2, 0);
+  await screen.findByText('Not quite.');
+  const filled = container.querySelector('.quiz-blank');
+  expect(filled?.querySelector('s')?.textContent).toBe('Left');
+  expect(filled?.textContent).toContain('Up');
 });
 
 it('opens the video in the feed from its title', async () => {

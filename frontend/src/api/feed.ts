@@ -56,6 +56,12 @@ export interface FeedPage {
   asOf?: number | null;
 }
 
+/**
+ * The feed's length filter: any length, Shorts (up to a minute) or long (over a minute). Videos
+ * whose length we don't know only show under any. Matches VideoLength.java.
+ */
+export type VideoLength = 'any' | 'short' | 'long';
+
 /** A thumbs up or down on a video; no vote at all is null. */
 export type VideoFeedback = 'liked' | 'disliked';
 
@@ -97,6 +103,7 @@ export async function saveMyInterests(topicIds: number[]): Promise<number[]> {
  * One page of the feed. Keep the same `seed` (and, signed in, the `asOf` the first page returned)
  * while scrolling so pages don't repeat; a new seed gives a new shuffle. Signed-in users' thumbs are applied by the backend; a guest's (kept in the
  * browser, see lib/guestVotes.ts) are passed as `guestVotes` so disliked videos are left out.
+ * `length` is only sent when it isn't 'any', which is also what the backend assumes without it.
  */
 export async function fetchFeed(
   topicIds: number[],
@@ -104,8 +111,10 @@ export async function fetchFeed(
   page: number,
   guestVotes?: { disliked: string[]; liked: string[] },
   asOf?: number | null,
+  length: VideoLength = 'any',
 ): Promise<FeedPage> {
   const params = new URLSearchParams({ topics: topicIds.join(','), seed: String(seed), page: String(page) });
+  if (length !== 'any') params.set('length', length);
   if (asOf != null) params.set('asOf', String(asOf));
   if (guestVotes?.disliked.length) params.set('disliked', guestVotes.disliked.join(','));
   if (guestVotes?.liked.length) params.set('liked', guestVotes.liked.join(','));

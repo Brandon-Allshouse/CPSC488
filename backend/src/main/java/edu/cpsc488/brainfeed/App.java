@@ -37,6 +37,10 @@ import edu.cpsc488.brainfeed.flashcards.FlashcardAdminController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardController;
 import edu.cpsc488.brainfeed.flashcards.FlashcardWriter;
 import edu.cpsc488.brainfeed.flashcards.FlashcardRepository;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckAdminController;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckController;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckRepository;
+import edu.cpsc488.brainfeed.quickcheck.QuickCheckWriter;
 import edu.cpsc488.brainfeed.reading.ReadingController;
 import edu.cpsc488.brainfeed.reading.ReadingRefresher;
 import edu.cpsc488.brainfeed.reading.ReadingRepository;
@@ -285,8 +289,9 @@ public class App {
         FeedController.MissingVideoFetcher fetcher = startFeedRefresher(youtubeKey, topics, videos, workers);
         // One model client for summaries and topic reviews; null when OLLAMA_URL isn't set.
         Llm llm = llm(settings);
-        // One worker thread for everything the model writes from a video or reading (summaries and
-        // flashcards): Ollama answers one request at a time on a CPU, so they just take turns.
+        // One worker thread for everything the model writes from a video or reading (summaries,
+        // flashcards and Quick checks): Ollama answers one request at a time on a CPU, so they
+        // just take turns.
         ExecutorService llmWriter = worker(workers, "study-writer");
         StudyGenerator.Descriptions descriptions = descriptions(youtubeKey);
         StudyGenerator.Transcripts transcripts = transcripts();
@@ -297,6 +302,12 @@ public class App {
         scheduledWorker(workers, "flashcard-scheduler").scheduleWithFixedDelay(
                 new FlashcardWriter(flashcardSets, llm, llmWriter), FlashcardWriter.FIRST_RUN_AFTER.toSeconds(),
                 FlashcardWriter.RUN_EVERY.toSeconds(), TimeUnit.SECONDS);
+        QuickCheckRepository quickChecks = new QuickCheckRepository(dataSource);
+        // Quick check questions are written the same way, on the same worker, in between the
+        // flashcard runs (see QuickCheckWriter.FIRST_RUN_AFTER).
+        scheduledWorker(workers, "quick-check-scheduler").scheduleWithFixedDelay(
+                new QuickCheckWriter(quickChecks, llm, llmWriter), QuickCheckWriter.FIRST_RUN_AFTER.toSeconds(),
+                QuickCheckWriter.RUN_EVERY.toSeconds(), TimeUnit.SECONDS);
         DeckRepository decks = new DeckRepository(dataSource);
         // Typed topics are added instantly; the model reviews each one afterwards on its own thread
         // (moves it, improves its search, removes harmful ones). See topics/TopicFinder.
@@ -343,7 +354,11 @@ public class App {
                 // deck and reviewing need a login. Admins can have a bad set written again.
                 new FlashcardController(flashcardSets, decks, auth)::register,
                 new DeckController(decks, auth)::register,
-                new FlashcardAdminController(flashcardSets, admin)::register);
+                new FlashcardAdminController(flashcardSets, admin)::register,
+                // Quick check questions from Quick reads: practice only, answers checked on the
+                // server. Admins can have a bad set written again.
+                new QuickCheckController(quickChecks, auth)::register,
+                new QuickCheckAdminController(quickChecks, admin)::register);
     }
 
     /** Sign-up, login, sessions and the password rules. */

@@ -43,7 +43,10 @@ public class StudyController {
     static final String NO_QUIZ_YET = "This video has no quiz yet.";
     public static final String ANSWERING_TOO_FAST = "You're answering very fast. Wait a minute and try again.";
 
-    /** The answer body: {"question": 0-4, "choice": 0-3}. Read as JSON nodes so "1", 1.5 and null are refused. */
+    /**
+     * The answer body: {"question": 0-4, "choice": 0-3, or 0-1 on a true/false question}. Read as
+     * JSON nodes so "1", 1.5 and null are refused.
+     */
     record AnswerRequest(JsonNode question, JsonNode choice) {
     }
 
@@ -89,7 +92,7 @@ public class StudyController {
         if (result.material() != null) {
             body.put("summary", result.material().summary());
             body.put("questions", result.material().questions().stream()
-                    .map(q -> Map.of("question", q.question(), "options", q.options()))
+                    .map(q -> Map.of("type", q.type().value(), "question", q.question(), "options", q.options()))
                     .toList());
             // "transcript" or "description", so the page can say what the quiz is based on
             body.put("source", result.material().source().value());
@@ -119,7 +122,10 @@ public class StudyController {
         ctx.json(body);
     }
 
-    /** The saved question being answered. 404 without a quiz, 400 for a question or option it doesn't have. */
+    /**
+     * The saved question being answered. 404 without a quiz, 400 for a question or option it
+     * doesn't have: a true/false question has only options 0 and 1, so 2 or 3 is refused there.
+     */
     private StudyMaterial.Question findQuestion(String youtubeId, int questionIndex, int choice) {
         StudyMaterial material = repository.find(youtubeId)
                 .orElseThrow(() -> ApiException.notFound(NO_QUIZ_YET));

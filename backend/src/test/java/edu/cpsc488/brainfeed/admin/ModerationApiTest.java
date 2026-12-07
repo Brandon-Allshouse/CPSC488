@@ -89,6 +89,8 @@ class ModerationApiTest {
         assertEquals("It's sunlight", quiz.get("details").get(0).asText());
         assertEquals("Plants make food.", quiz.get("summary").asText());
         assertEquals(1, quiz.get("questions").get(0).get("answerIndex").asInt());
+        // saved without a type, so it's shown as multiple choice
+        assertEquals("multiple_choice", quiz.get("questions").get(0).get("type").asText());
         // reporters aren't named
         assertFalse(response.body().contains("testuser"));
     }

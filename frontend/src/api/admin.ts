@@ -2,6 +2,7 @@
 // Every one of them returns 403 unless the logged-in user is an admin.
 
 import { ApiError, downloadFile, HttpStatus, request } from './client';
+import type { QuestionType } from '../lib/questionTypes';
 import { isArticleUrl, isFilePageUrl, withSafeImage, type ReadingImage, type ReadingSourceId } from './readings';
 
 // The 403 message every /api/admin request gets from an admin who hasn't turned on two-step
@@ -76,7 +77,8 @@ export interface AdminAction {
     | 'unhide_reading'
     | 'rewrite_flashcards'
     | 'hide_picture'
-    | 'allow_picture';
+    | 'allow_picture'
+    | 'rewrite_quick_checks';
   target: string;
   reason: string | null;
   // where the admin did it from
@@ -251,7 +253,8 @@ export interface ReportedQuiz {
   /** The newest few things reporters typed, newest first. */
   details: string[];
   summary: string;
-  questions: { question: string; options: string[]; answerIndex: number; explanation: string }[];
+  // type: see StudyQuestion.type; missing means multiple choice
+  questions: { type?: QuestionType; question: string; options: string[]; answerIndex: number; explanation: string }[];
   source: 'transcript' | 'description' | null;
   writtenAt: string;
 }

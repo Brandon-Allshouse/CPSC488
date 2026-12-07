@@ -1,5 +1,6 @@
 import { request } from './client';
 import { notifyLearningAction } from '../lib/learningActions';
+import type { QuestionType } from '../lib/questionTypes';
 
 // Questions come from the LLM and titles from YouTube: render every string as plain text only.
 // The list never includes the right answer; the backend only reveals it after a retry.
@@ -9,9 +10,11 @@ interface MissedQuestionBase {
   // The channel name, so the feed can show it when it opens a video it hasn't loaded yet.
   creator: string;
   questionIndex: number;
+  /** How to show it (see StudyQuestion.type). Missing means multiple choice. */
+  type?: QuestionType;
   question: string;
   options: string[];
-  /** The wrong option picked on the first, scored try (0-3). */
+  /** The wrong option picked on the first, scored try (0-3, or 0-1 for true/false). */
   yourChoice: number;
   missedAt: string;
 }

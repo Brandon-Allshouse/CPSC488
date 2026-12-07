@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Award, CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Award } from 'lucide-react';
 import { ApiError, HttpStatus, isSessionExpired, messageFromServer } from '../api/client';
 import { answerCheckpoint, type Checkpoint, type CheckpointAnswer, type CheckpointAnswerResult } from '../api/mastery';
+import { questionType } from '@/lib/questionTypes';
 import { cn } from '@/lib/utils';
+import { AnswerOptions, QuestionText } from './QuizQuestion';
 
 // Where each question is at. The right answer only arrives from the backend after answering.
 type QuestionState =
@@ -164,6 +166,7 @@ export default function CheckpointStepper({ checkpoint, onFinished, onClose, clo
   const choice = state.kind === 'checking' ? state.choice : answer?.choice;
   const settled = state.kind === 'done' || state.kind === 'dropped';
   const last = index === questions.length - 1;
+  const type = questionType(q);
 
   return (
     <section className="checkpoint flex flex-col gap-3" aria-label={`${checkpoint.topic} checkpoint`}>
@@ -177,35 +180,25 @@ export default function CheckpointStepper({ checkpoint, onFinished, onClose, clo
         >
           <span className="text-xs font-normal text-muted-foreground">{`Question ${index + 1} of ${questions.length}`}</span>{' '}
           {/* Written by an LLM, title from YouTube: plain JSX text only. */}
-          <span className="font-medium break-words">{q.question}</span>
+          <QuestionText
+            type={type}
+            question={q.question}
+            chosen={answer ? q.options[answer.choice] : undefined}
+            answer={answer ? q.options[answer.answerIndex] : undefined}
+            className="font-medium break-words"
+          />
           <span className="text-xs font-normal break-words text-muted-foreground">{`From: ${q.videoTitle}`}</span>
         </legend>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {q.options.map((option, oi) => {
-            const isAnswer = answer !== undefined && oi === answer.answerIndex;
-            const isChoice = oi === choice;
-            return (
-              <button
-                key={oi}
-                type="button"
-                className={cn(
-                  'checkpoint-option flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors duration-150 hover:bg-accent disabled:cursor-default',
-                  isAnswer && 'border-success bg-success-soft hover:bg-success-soft',
-                  answer && isChoice && !isAnswer && 'border-destructive bg-destructive-soft hover:bg-destructive-soft',
-                  answer && !isAnswer && !isChoice && 'text-muted-foreground hover:bg-transparent',
-                )}
-                aria-pressed={isChoice}
-                disabled={state.kind !== 'open' || closed !== null}
-                onClick={() => void pick(index, oi)}
-              >
-                {state.kind === 'checking' && isChoice && <Loader2 aria-label="Checking" className="mt-0.5 size-4 shrink-0 animate-spin" />}
-                {isAnswer && <CheckCircle2 aria-label="Correct answer" className="mt-0.5 size-4 shrink-0 text-success" />}
-                {answer && isChoice && !isAnswer && <XCircle aria-label="Your answer" className="mt-0.5 size-4 shrink-0 text-destructive" />}
-                <span className="min-w-0 flex-1 break-words">{option}</span>
-              </button>
-            );
-          })}
-        </div>
+        <AnswerOptions
+          type={type}
+          options={q.options}
+          choice={choice}
+          answerIndex={answer?.answerIndex}
+          checking={state.kind === 'checking'}
+          disabled={state.kind !== 'open' || closed !== null}
+          onPick={(oi) => void pick(index, oi)}
+          optionClass="checkpoint-option"
+        />
         {state.kind === 'open' && state.error && (
           <p className="text-sm text-destructive" role="alert">{state.error}</p>
         )}

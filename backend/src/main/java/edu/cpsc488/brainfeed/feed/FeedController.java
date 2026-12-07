@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -112,7 +113,7 @@ public class FeedController {
     }
 
     /** The parsed query string of GET /api/feed. */
-    record FeedQuery(List<Integer> topicIds, long seed, int page) {
+    record FeedQuery(List<Integer> topicIds, long seed, int page, VideoLength length) {
     }
 
     private final TopicRepository topics;
@@ -236,33 +237,58 @@ public class FeedController {
     }
 
     /**
-     * GET /api/feed?topics=1,2,3&seed=123&page=0, plus &asOf=millis from signed-in viewers after the
-     * first page and &disliked=id,id&liked=id,id from guests. Videos the viewer disliked are left
-     * out and their channels come up less; a signed-in viewer also gets a few videos brought
-     * forward from topics where their mastery could use them (see VideoRepository.page).
+     * GET /api/feed?topics=1,2,3&seed=123&page=0, plus &length=any|short|long, &asOf=millis from
+     * signed-in viewers after the first page and &disliked=id,id&liked=id,id from guests. Videos the
+     * viewer disliked are left out and their channels come up less; a signed-in viewer also gets
+     * videos they've already seen last and a few videos brought forward from topics where their
+     * mastery could use them (see VideoRepository.page). Each page is then reordered for variety
+     * (FeedVariety).
      */
     private void handleFeed(Context ctx) {
         feedLimit.checkIp(ctx);
-        FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"));
+        FeedQuery query = parseFeedQuery(ctx.queryParam("topics"), ctx.queryParam("seed"), ctx.queryParam("page"),
+                ctx.queryParam("length"));
         Long viewerId = viewerId(ctx);
         Set<Integer> topicIds = checkTopicIds(query.topicIds(), knownTopicIds(query.topicIds(), viewerId));
         FeedVotes votes = feedVotes(viewerId, ctx.queryParam("disliked"), ctx.queryParam("liked"));
 
-        // ask for one extra video so we know if there's another page after this one
+        // One extra video at the end says whether there's another page, and after page 0 one extra
+        // at the start is the video the previous page ended with, so the variety reorder can avoid
+        // its channel too.
+        int offset = query.page() * PAGE_SIZE;
+        int from = Math.max(0, offset - 1);
+        int limit = PAGE_SIZE + 1 + (offset - from);
         List<Video> found;
         Instant asOf = null;
         if (viewerId == null) {
-            found = videos.page(topicIds, votes, query.seed(), query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+            found = videos.page(topicIds, votes, query.length(), null, query.seed(), from, limit);
         } else {
             asOf = asOf(ctx.queryParam("asOf"), clock.instant());
-            found = videos.page(topicIds, votes, masteryBoosts(viewerId, asOf), asOf, query.seed(),
-                    query.page() * PAGE_SIZE, PAGE_SIZE + 1);
+            found = videos.page(topicIds, votes, masteryBoosts(viewerId, asOf), asOf, query.length(), query.seed(),
+                    from, limit);
         }
         // only on the first page: that is where a new pick shows up, and scrolling shouldn't re-check
         boolean fetching = query.page() == 0 && fetcher.fetchMissing(topicIds);
-        FeedPage page = toPage(found, query.page(), fetching, asOf);
+        FeedPage page = toPage(withVariety(found, offset > from), query.page(), fetching, asOf);
         prefetchStudy(page.videos(), ctx.ip());
         ctx.json(page);
+    }
+
+    /**
+     * Drops the video from the previous page (if one was fetched) and reorders this page's videos
+     * for variety (FeedVariety); the lookahead video past the page stays at the end.
+     */
+    static List<Video> withVariety(List<Video> found, boolean startsWithPrevious) {
+        Video before = null;
+        List<Video> rest = found;
+        if (startsWithPrevious && !found.isEmpty()) {
+            before = found.get(0);
+            rest = found.subList(1, found.size());
+        }
+        int shown = Math.min(rest.size(), PAGE_SIZE);
+        List<Video> arranged = new ArrayList<>(FeedVariety.arrange(rest.subList(0, shown), before));
+        arranged.addAll(rest.subList(shown, rest.size()));
+        return arranged;
     }
 
     // Boosts are extra too: if working them out fails, the page is the plain shuffle. The pages
@@ -304,10 +330,15 @@ public class FeedController {
      * wrong if the topics are missing or anything isn't a whole number in range.
      */
     static FeedQuery parseFeedQuery(String topicsParam, String seedParam, String pageParam) {
+        return parseFeedQuery(topicsParam, seedParam, pageParam, null);
+    }
+
+    /** The same plus the length filter: missing is any, otherwise exactly any, short or long (VideoLength). */
+    static FeedQuery parseFeedQuery(String topicsParam, String seedParam, String pageParam, String lengthParam) {
         List<Integer> topicIds = NumberInput.topicIds(topicsParam);
         long seed = NumberInput.wholeNumber(seedParam, "Seed", 0L);
         int page = NumberInput.wholeNumber(pageParam, "Page", 0, 0, MAX_PAGE);
-        return new FeedQuery(topicIds, seed, page);
+        return new FeedQuery(topicIds, seed, page, VideoLength.parse(lengthParam));
     }
 
     /**

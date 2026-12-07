@@ -14,6 +14,8 @@ import java.time.ZoneOffset;
  * <ul>
  *   <li>right first quiz answers ({@code quiz_attempts}, correct)</li>
  *   <li>right Review retries, which clear a missed question ({@code missed_question_clears})</li>
+ *   <li>right first answers to Quick checks ({@code quick_check_answers}, correct; only the first
+ *       answer to each question is ever stored)</li>
  *   <li>right checkpoint answers ({@code mastery_checkpoint_questions}, correct)</li>
  *   <li>flashcard reviews of due cards, "Got it" or "Still learning" ({@code flashcard_review_days},
  *       written by DeckRepository.review)</li>
@@ -30,6 +32,8 @@ public final class LearningActions {
                     WHERE user_id = ? AND correct AND answered_at >= ? AND answered_at < ?)
                  + (SELECT count(*) FROM missed_question_clears
                     WHERE user_id = ? AND cleared_at >= ? AND cleared_at < ?)
+                 + (SELECT count(*) FROM quick_check_answers
+                    WHERE user_id = ? AND correct AND answered_at >= ? AND answered_at < ?)
                  + (SELECT count(*) FROM mastery_checkpoint_questions q
                     JOIN mastery_checkpoints c ON c.id = q.checkpoint_id
                     WHERE c.user_id = ? AND c.started_at >= ?
@@ -47,7 +51,7 @@ public final class LearningActions {
         OffsetDateTime end = start.plusDays(1);
         try (PreparedStatement ps = conn.prepareStatement(COUNT)) {
             int i = 1;
-            for (int table = 0; table < 2; table++) {
+            for (int table = 0; table < 3; table++) {
                 ps.setLong(i++, userId);
                 ps.setObject(i++, start);
                 ps.setObject(i++, end);

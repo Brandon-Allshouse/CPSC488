@@ -110,7 +110,8 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   held and when the next one comes, "Freeze used on Dec 5" after a freeze was spent, "Days end at
   midnight UTC." and a "Change goal" link to the Account page. The numbers all come from
   `GET /api/me/goal`; the ring never counts anything itself. It loads again whenever an answer,
-  Review retry, checkpoint answer or flashcard review goes through: those API functions call
+  Review retry, checkpoint answer or flashcard review goes through, or a Quick check answer that
+  counted (`countsTowardGoal`): those API functions call
   `notifyLearningAction()` (`lib/learningActions.ts`), a window event the ring listens for. Guests
   don't get it; their sign-in box says logging in lets them set a daily goal.
 - **Thumbs up / down** on each video. A dislike shows "Got it. This video won't come back in your
@@ -119,7 +120,8 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   in this browser (`lib/guestVotes.ts`, checked when read since storage can be edited) and sent
   with each feed request. Signed-in users' votes are saved on the server, and signing in deletes
   the browser's guest votes. After any vote the feed asks for page 0 again (same seed, skipping
-  videos already shown), since the vote reorders what comes next.
+  videos already shown), since the vote reorders what comes next. The order itself (fresh first,
+  no channel twice in a row) is all the backend's; see "Fresh first" and "Variety" in api.md.
 - **Quick reads:** after every 5 videos the feed shows a card with a short read about a picked
   topic (`ReadingCard.tsx`): the opening of its Wikipedia article, a Wikibooks or Wikiversity page,
   an arXiv abstract or an OpenAlex research work's abstract. `feedItems.mixSources` deals them out source by source so two cards in a
@@ -155,8 +157,8 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
 - **Video Summary** (under each video): pressing play, or "Summarize and quiz me", asks for the
   video's summary and quiz (5 questions, or 3-4 when the model's others failed the checks; an older
   2-question quiz gets 3 more the next time it's opened). The quiz is a stepper, one question at a
-  time so it fits under the video: "Question 2 of 5" (the fieldset's legend), the four options, and
-  once answered the verdict, the explanation and "Next question" (only enabled once the question
+  time so it fits under the video: "Question 2 of 5" (the fieldset's legend), the options (see
+  "Question types" below), and once answered the verdict, the explanation and "Next question" (only enabled once the question
   is answered; focus moves to it after the verdict, so keyboard users press Enter to go on). "Back"
   shows earlier questions with their results, and they can't be answered twice. Above it,
   "Answered 2 of 5 · 1 right" (`aria-live="polite"`) and one segment per question, green right, red
@@ -176,6 +178,17 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   is wrong; it says "Thanks for the report" (or that your earlier report was updated), and asks
   guests to log in. Focus moves to the first reason when it opens, back to "Report" on Cancel or
   Escape, and to the thanks line after sending. Built in `StudyBox.tsx` and `ReportQuiz.tsx`.
+- **Question types** (`QuizQuestion.tsx`, `lib/questionTypes.ts`): a quiz mixes multiple choice
+  (4 options in a grid), true/false (a statement and two big "True" / "False" buttons side by
+  side) and fill in the blank (the sentence with an underlined blank, and a word bank of 4 chips).
+  After answering, the blank fills with the picked word: green when right, or crossed out in red
+  with the right word beside it (screen readers hear "You picked X; the answer is Y"; an empty
+  blank is read as "blank"). The video quiz, checkpoints, Review cards and the Review tab all use
+  `QuestionText` and `AnswerOptions`, so every kind looks and works the same everywhere; a question
+  with no `type` (older quizzes) is multiple choice. The buttons are real buttons in a labelled
+  group ("Options", "True or false", "Word bank") with `aria-pressed`, so Tab, Enter and Space work
+  and the feed's letter shortcuts are untouched. The admin's reported-quiz list shows each
+  question's kind and fills the blank with the answer.
 - **Your videos → Review** (signed in only): your missed quiz questions by topic. "Due now (N)"
   (where it opens when anything is due) shows the ones the feed's Review cards would ask now, and
   "All (N)" every one still on the list; a not-due one there says when it comes back ("Comes back
@@ -188,7 +201,7 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   Built in `MissedQuestionsPanel.tsx`.
 - **Review cards** (`ReviewFeedCard.tsx`, signed in only): after the 6th video of every 10 (6, 16,
   26..., never next to a Quick read or Flashcards card), one missed quiz question that's due, with
-  the video's thumbnail and title (click to watch it in the feed), the 4 options and "Your first
+  the video's thumbnail and title (click to watch it in the feed), the options and "Your first
   answer" on the wrong pick. Answering uses the same retry as the Review tab: right shows
   "Cleared." with the explanation, wrong shows the right answer, the explanation and when it comes
   back. One answer per card (a double click sends one request); a 404 says it was already cleared,
@@ -217,6 +230,23 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   (the same check as Quick reads), and takes off a picture that fails `isSafeImage`. A card whose
   reading has a picture shows it small above the flip card, with its credit (`CommonsPicture`).
   Videos and Quick reads no longer carry flashcards of their own.
+- **Quick check cards** (`QuickCheckFeedCard.tsx`): after the 7th video of every 10 (7, 17,
+  27...; Flashcards take the 3rd and 8th, Quick reads the 5th and 10th, Review the 6th and
+  Checkpoints the 9th, so this spot has a video on each side), one multiple-choice question about a
+  picked topic, written by AI from a Quick read. Guests get them too. The card shows "Quick check",
+  the topic, "From Wikibooks: (title). Practice only, no points.", the question and 4 option
+  buttons (Tab, then Enter or Space, answers). The answer goes to the server, which only then says
+  which option was right: the right one turns green with a check, a wrong pick red, and "Right." or
+  "Not quite." comes with the explanation in a polite status line (plus "Counted toward your daily
+  goal." for a signed-in user's right first answer). One answer per card (a double click sends one
+  request); a 404 says the question isn't available any more, and other errors (like a rate limit)
+  show the backend's message and can be tried again. The footer credits the Quick read (title linked
+  to the page, source and license) and says it's AI-written and can be wrong. The questions come
+  from one `GET /api/quick-checks` per visit (`hooks/useFeedQuickChecks.ts`, 20 questions in the
+  feed seed's order, asked again when someone signs in or out) and are placed by
+  `insertQuickChecks` in `lib/quickCheckCards.ts`; with none ready, or a failed request, the spots
+  are simply skipped. `api/quickChecks.ts` drops a question whose link or license isn't one the
+  backend builds, or that doesn't have 4 options. All text is plain JSX text.
 - **Your videos → Mastery** (signed in only; also "Mastery" in the Profile menu and the sidebar,
   which open this tab; built in `MasteryPanel.tsx`): tiles for topics with a level, topics at
   level 2 or higher, checkpoints ready and topics that need practice, then one card per subject
@@ -237,7 +267,7 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   placement for level 2"; the result reads "You passed the placement. Genetics is now level 2." or
   says another try opens tomorrow.
 - **Checkpoints** (`CheckpointStepper.tsx`): the same one-question-at-a-time stepper as the video
-  quiz: "Question 2 of 5", the question, "From: (video title)", four options, then the backend's
+  quiz: "Question 2 of 5", the question, "From: (video title)", its options, then the backend's
   verdict and explanation and "Next question". Above it, "Answered 2 of 5 · 1 right · 4 right to
   pass" and one segment per question. A resumed checkpoint starts at the first unanswered
   question, and Back shows earlier ones with their results. A question whose quiz was replaced
@@ -250,6 +280,17 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   "Toward level 3"), as plain text. `useFeedPages` keeps the `asOf` the first page returned and
   sends it with every later page, so the boosts don't move while scrolling (see "Mastery in the
   feed" in api.md).
+- **Length filter** (`FeedLengthFilter.tsx`): "Length: Any / Shorts / Long" in a slim bar above the
+  feed, right-aligned near the up/down buttons and on phones too. A bar of its own rather than over
+  the video, so it never covers the player. It's three real radio buttons in a fieldset with the
+  hidden legend "Video length", so screen readers read it as one group and the arrow keys move
+  between choices (the feed's ↓/↑ shortcuts leave a focused radio alone); each choice's accessible
+  name also says what it means ("Shorts. Videos up to a minute long"). The choice is kept in
+  `localStorage` (`lib/feedLength.ts`, key `brainfeed-feed-length`, anything but `any`, `short` or
+  `long` is read as `any`) and sent as `length` with every feed request (left out for `any`).
+  Changing it starts a new feed: `useFeedPages` clears the videos, forgets `asOf`, asks for page 0
+  and throws away a page still loading for the old choice. Readings, flashcards and the other cards
+  stay as they are, since they're placed by video count.
 - **Checkpoint cards** (`CheckpointFeedCard.tsx`): for signed-in users, each topic with a
   checkpoint ready (or open) gets one "Checkpoint ready: Algebra 2" card in the feed, after the 9th
   video of every 10 (9, 19...; the 8th already has a Flashcards card and the 10th a Quick read, so
@@ -305,7 +346,7 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   for or held from the AI review, reported quizzes, failed events in the loaded security log),
   counted from lists already loaded. Each tile is a button that opens its tab, already filtered
   (Topics on "Needs review", the security log on "Failures only"). Below that is a tab bar (Users,
-  Videos, Topics, Reported quizzes, Quick reads, Flashcards, Activity; arrow keys/Home/End move between tabs,
+  Videos, Topics, Reported quizzes, Quick reads, Flashcards, Quick checks, Activity; arrow keys/Home/End move between tabs,
   counts on Topics and Reported quizzes when something is waiting). Only the open tab is drawn, and
   the open tab is kept in `sessionStorage` (`brainfeed.admin.tab`) so coming back keeps it. Each list
   has a toolbar (search, filter buttons or a select, and a "12 shown" line; a server search that
@@ -318,11 +359,14 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   and text. Videos switches between "In the feed" and "Banned", with ban-by-link on top; Activity
   switches between admin actions (with the CSV download) and the security log. Each tab is its own
   component in `components/admin/` (`UsersTab`, `VideosTab`, `TopicsTab`, `QuizReportsTab`,
-  `ReadingsTab`, `FlashcardsTab`, `ActivityTab`, `AdminOverview`); the page keeps the shared state
+  `ReadingsTab`, `FlashcardsTab`, `QuickChecksTab`, `ActivityTab`, `AdminOverview`); the page keeps the shared state
   and requests, except **Flashcards**, which loads its own list when opened: the 50 newest
   flashcard sets (searchable by title) with every card, who wrote them and how many people saved
   them, and "Rewrite" (with a reason) to delete a bad set, and the copies people saved, so a new
-  one is written the next time its video or Quick read is opened.
+  one is written the next time its video or Quick read is opened. **Quick checks** works the same
+  way: the 50 newest Quick check sets with every question, its options (the answer marked
+  "(answer)"), the explanation, who wrote them and how many people answered, and "Rewrite" (with a
+  reason) to delete a bad set and everyone's answers so the background writer writes it again.
   **Reported quizzes** lists videos by report count with the summary, every
   question with its answer marked, the explanation, the reason counts and what reporters typed;
   "Rewrite" (a new quiz is written the next time the video is opened; points stay) and "Dismiss"

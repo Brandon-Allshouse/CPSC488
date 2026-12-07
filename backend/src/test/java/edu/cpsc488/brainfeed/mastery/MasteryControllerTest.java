@@ -1,6 +1,7 @@
 package edu.cpsc488.brainfeed.mastery;
 
 import edu.cpsc488.brainfeed.ApiException;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -92,11 +93,14 @@ class MasteryControllerTest {
     @SuppressWarnings("unchecked")
     void unansweredQuestionsCarryNoAnswer() {
         MasteryRepository.Checkpoint checkpoint = new MasteryRepository.Checkpoint(4, 25, "Algebra 2", "level", 1, NOW, List.of(
-                new MasteryRepository.Question(0, "video000001", "Video one", "Q?", List.of("a", "b", "c", "d"), null),
-                new MasteryRepository.Question(1, "video000002", "Video two", "R?", List.of("a", "b", "c", "d"),
-                        new MasteryRepository.Answer(2, false, 1, "Because."))));
+                new MasteryRepository.Question(0, "video000001", "Video one", StudyMaterial.Type.TRUE_FALSE, "Q.",
+                        StudyMaterial.TRUE_FALSE, null),
+                new MasteryRepository.Question(1, "video000002", "Video two", StudyMaterial.Type.MULTIPLE_CHOICE, "R?",
+                        List.of("a", "b", "c", "d"), new MasteryRepository.Answer(2, false, 1, "Because."))));
         Map<String, Object> body = MasteryController.checkpoint(checkpoint);
         List<Map<String, Object>> questions = (List<Map<String, Object>>) body.get("questions");
+        assertEquals("true_false", questions.get(0).get("type"));
+        assertEquals("multiple_choice", questions.get(1).get("type"));
         assertNull(questions.get(0).get("answer"));
         assertFalse(questions.get(0).toString().contains("answerIndex"));
         assertEquals(1, ((Map<String, Object>) questions.get(1).get("answer")).get("answerIndex"));

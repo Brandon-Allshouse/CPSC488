@@ -31,15 +31,18 @@ final class StudyPrompt {
     // Shorts fit whole; a long lesson is sampled in evenly spaced pieces. With the system prompt
     // and the reply cap that stays well inside OllamaClient.CONTEXT_TOKENS (4,096).
     static final int MAX_TRANSCRIPT = 4000;
-    // With 5 questions our replies were 384-612 tokens (2026-12-04, 14 replies), so this is 2.5x
+    // With 5 questions our replies were 384-612 tokens (2026-12-04, 14 replies), and 418-613 with
+    // mixed question types (2026-12-07, 16 replies), so this is 2.5x
     // the longest. A model stuck repeating itself gives up after about a minute instead of ~80
     // seconds at the general 2,048 cap. The longest prompt (~1,400 tokens) plus this fits in
     // OllamaClient.CONTEXT_TOKENS (4,096).
     static final int MAX_REPLY_TOKENS = 1536;
     // Saved in video_study.quiz_version with every quiz this prompt writes. NULL there means the
     // first prompt, which asked for 2 questions; those quizzes are topped up to 5 when next opened
-    // (StudyGenerator).
-    static final int QUIZ_VERSION = 2;
+    // (StudyGenerator), and the added questions can be any kind. 2 was 5 multiple-choice questions;
+    // 3 (2026-12-07) adds true/false and fill in the blank. Version 2 quizzes are left as they are:
+    // they're complete, and rewriting them would cost model time for no new facts.
+    static final int QUIZ_VERSION = 3;
     // The same caps the videos table puts on these (see YouTubeClient), and a topic name is short.
     static final int MAX_TITLE = 300;
     static final int MAX_CHANNEL = 200;
@@ -58,10 +61,14 @@ final class StudyPrompt {
             - summary: 2-3 plain sentences that teach the main idea of the video's topic, stated as facts, \
             not "this video explains". Use only facts from the transcript, title or description, or \
             well-known facts about the topic. Don't guess what the video shows or say "likely".
-            - questions: exactly 5 multiple-choice questions, each on a different fact the video teaches, \
-            that someone who watched it could answer. Never about the video, channel, speaker or topic label. \
-            4 short options without letters: one correct, three clearly false. explanation: one short \
-            sentence. answer: the correct option copied exactly.
+            - questions: exactly 5, each on a different fact the video teaches, that someone who watched it \
+            could answer. Never about the video, channel, speaker or topic label. explanation: one short \
+            sentence. answer: the correct option copied exactly. In this order:
+            1-3. multiple_choice: a question; 4 short options without letters: one correct, three clearly false.
+            4. true_false: question "Which is true?"; 2 options: a true statement, and the same statement \
+            made false by changing one detail.
+            5. fill_blank: a sentence with ____ in place of one key word or term; 4 options of 1-3 words: \
+            the missing one and three that don't fit.
             Math as plain text like x^2 or sqrt(x+3), never LaTeX.
             Plain text, English, JSON on one line.""";
 
@@ -69,6 +76,14 @@ final class StudyPrompt {
      * Field order matters: the model writes fields in this order, so it writes the options and the
      * explanation before it picks the answer. When the answer came first (as an index), it often
      * chose before writing the options and got the key wrong.
+     *
+     * <p>The questions are a fixed list of 5 kinds (prefixItems): 3 multiple choice, 1 true/false,
+     * 1 fill in the blank, each with its type and its number of options set. Measured on 8 real
+     * videos (docs/ai-features.md): with one shape for all kinds and the order only in the prompt,
+     * gemma4 wrote the asked-for mix in 4 of 8 replies (the rest were mostly multiple choice);
+     * with this list, 8 of 8, at the same reply length. Ollama turns the schema into a grammar, so
+     * the model can't write anything else. It refuses {@code "items": false}, so maxItems stops a
+     * sixth question instead.
      */
     static final JsonNode SCHEMA = readSchema("""
             {
@@ -77,19 +92,49 @@ final class StudyPrompt {
                 "summary": { "type": "string" },
                 "questions": {
                   "type": "array", "minItems": 5, "maxItems": 5,
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "question": { "type": "string" },
-                      "options": { "type": "array", "items": { "type": "string" }, "minItems": 4, "maxItems": 4 },
-                      "explanation": { "type": "string" },
-                      "answer": { "type": "string" }
-                    },
-                    "required": ["question", "options", "explanation", "answer"]
-                  }
+                  "prefixItems": [
+                    { "$ref": "#/$defs/multiple_choice" }, { "$ref": "#/$defs/multiple_choice" },
+                    { "$ref": "#/$defs/multiple_choice" }, { "$ref": "#/$defs/true_false" },
+                    { "$ref": "#/$defs/fill_blank" }
+                  ]
                 }
               },
-              "required": ["summary", "questions"]
+              "required": ["summary", "questions"],
+              "$defs": {
+                "multiple_choice": {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "enum": ["multiple_choice"] },
+                    "question": { "type": "string" },
+                    "options": { "type": "array", "items": { "type": "string" }, "minItems": 4, "maxItems": 4 },
+                    "explanation": { "type": "string" },
+                    "answer": { "type": "string" }
+                  },
+                  "required": ["type", "question", "options", "explanation", "answer"]
+                },
+                "true_false": {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "enum": ["true_false"] },
+                    "question": { "type": "string" },
+                    "options": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 },
+                    "explanation": { "type": "string" },
+                    "answer": { "type": "string" }
+                  },
+                  "required": ["type", "question", "options", "explanation", "answer"]
+                },
+                "fill_blank": {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "enum": ["fill_blank"] },
+                    "question": { "type": "string" },
+                    "options": { "type": "array", "items": { "type": "string" }, "minItems": 4, "maxItems": 4 },
+                    "explanation": { "type": "string" },
+                    "answer": { "type": "string" }
+                  },
+                  "required": ["type", "question", "options", "explanation", "answer"]
+                }
+              }
             }""");
 
     /** Static helpers only. */

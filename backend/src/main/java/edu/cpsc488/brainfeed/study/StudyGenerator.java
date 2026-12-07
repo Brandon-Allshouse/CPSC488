@@ -515,7 +515,7 @@ public class StudyGenerator {
                                          Optional<StudyMaterial> outdated) throws IOException, InterruptedException {
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
             Optional<StudyMaterial> material = StudyParser.parse(
-                    llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS));
+                    llm.chat(StudyPrompt.SYSTEM, prompt, StudyPrompt.SCHEMA, StudyPrompt.MAX_REPLY_TOKENS), random);
             if (material.isPresent()) {
                 StudyMaterial fresh = StudyParser.shuffled(material.get().withSource(source), random);
                 if (outdated.isPresent()) {

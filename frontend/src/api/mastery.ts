@@ -1,5 +1,6 @@
 import { request } from './client';
 import { notifyLearningAction } from '../lib/learningActions';
+import type { QuestionType } from '../lib/questionTypes';
 
 // Topic mastery: earned levels per topic and the checkpoints between them (see "Topic mastery API"
 // in docs/api.md). Topic names can be typed by users, questions come from the LLM and video titles
@@ -90,6 +91,8 @@ export interface CheckpointQuestion {
   position: number;
   youtubeId: string;
   videoTitle: string;
+  /** How to show it (see StudyQuestion.type). Missing means multiple choice. */
+  type?: QuestionType;
   question: string;
   options: string[];
   answer: CheckpointAnswer | null;

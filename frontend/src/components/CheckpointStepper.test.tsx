@@ -44,6 +44,27 @@ it('shows one question at a time with where it came from, and no answer yet', ()
   expect((screen.getByRole('button', { name: /Next question/ }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it('shows a true/false question as two buttons and a fill-in-the-blank with its blank filled after answering', async () => {
+  const cp = checkpoint(2);
+  cp.questions[0] = { ...cp.questions[0], type: 'true_false', question: 'k moves the graph left.', options: ['True', 'False'] };
+  cp.questions[1] = { ...cp.questions[1], type: 'fill_blank', question: 'k moves the graph ____.', options };
+  vi.mocked(answerCheckpoint).mockResolvedValueOnce(result({ answerIndex: 1 })).mockResolvedValueOnce(result({ correct: false, answerIndex: 1 }));
+  const { container } = show(cp);
+  expect(screen.getByRole('group', { name: 'True or false' }).querySelectorAll('button')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'False' }));
+  expect(answerCheckpoint).toHaveBeenCalledWith(9, 0, 1);
+  expect(await screen.findByText('Correct.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Next question/ }));
+
+  expect(screen.getByRole('group', { name: 'Word bank' })).toBeTruthy();
+  expect(container.querySelector('.quiz-blank')?.textContent).toContain('blank');
+  fireEvent.click(screen.getByRole('button', { name: 'Down' }));
+  expect(await screen.findByText('Not quite.')).toBeTruthy();
+  const blank = container.querySelector('.quiz-blank');
+  expect(blank?.querySelector('s')?.textContent).toBe('Down');
+  expect(blank?.textContent).toContain('Up');
+});
+
 it('checks an answer on the server and shows the verdict and explanation', async () => {
   vi.mocked(answerCheckpoint).mockResolvedValue(result({ correct: false, answerIndex: 1, right: 0 }));
   show();

@@ -21,7 +21,12 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Sign up for an account, or just browse as a guest
 - Pick interests up front, change them whenever: a whole subject (Math), just part of it (Algebra 2),
   or every subject at once with "Select all subjects"
-- Scrollable feed of educational videos, short clips and full-length lessons mixed, each showing its length
+- Scrollable feed of educational videos, short clips and full-length lessons mixed, each showing its length.
+  A "Length: Any / Shorts / Long" switch above the feed keeps just one kind (Shorts are up to a
+  minute), remembered in your browser
+- A feed that stays fresh and varied: signed-in users see videos they've already played or finished
+  the quiz of after everything new, and no two videos from the same channel (or three from the same
+  topic) come back to back when there's something else to put between them
 - Keyboard shortcuts in the feed: ↓/↑ or J/K to move, and on the video in view L to like, D for
   "didn't like", S to open its save menu and Q to start its summary and quiz. Press ? (or the
   keyboard button beside the feed) for the list. They never fire while you're typing or a menu is open
@@ -46,6 +51,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   one click
 - A short summary and a 5-question quiz under every video, written from the video's captions (or its
   description when there are none) by a free AI model that runs on your own laptop (no API key, no cost).
+  New quizzes mix 3 multiple-choice questions, a true-or-false statement and a fill-in-the-blank
+  sentence with a word bank (the blank fills in once you answer); older quizzes stay multiple choice.
   It goes one question at a time (Back and Next, with how many you've answered) and ends with your
   score out of 5 and a way to review your answers. The summary and quiz sit beside the video on wide
   screens and scroll under it on narrow ones, so the video always stays in view. Quizzes written
@@ -59,7 +66,8 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
 - Daily goal and streak freezes: pick a daily goal on the Account page (Casual 3, Regular 5,
   Serious 10 or Intense 20 learning actions a day; Regular to start) and watch it fill as a ring in
   the sidebar's "Your progress" box. A learning action is a quiz question right on the first try, a
-  missed question right on retry, a checkpoint question right, or a flashcard review. Every 7 days
+  missed question right on retry, a checkpoint question right, a flashcard review, or a Quick check
+  right on the first try. Every 7 days
   in a row of your streak earns a streak freeze (hold up to 2); miss a day and one is used for you,
   so the streak keeps going. Days end at midnight UTC (signed-in users)
 - Review what you missed: Your videos → Review lists the quiz questions you got wrong on your first
@@ -90,6 +98,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got it" moves a card up a
   box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends it back to box 1.
   Guests can flip cards but not save them
+- Quick checks in the feed: after every 7th video of 10, one multiple-choice question about your
+  topics, written by the same local AI in the background from a Quick read and credited to it. Pick
+  an answer and the server says which was right and why. Practice only: no points or leaderboard
+  place. Signed-in users don't see a question again for 30 days, and a right first answer counts
+  toward the daily goal once. Guests can answer too
 - Add any topic: type one to three words ("black holes", "guitar") and press Enter. You get the
   topic we have, or a new one made on the spot, in about a second; an AI checks new ones afterwards,
   and only you see yours until it has (signed-in users; guests can pick topics we already have)
@@ -98,7 +111,7 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   (Your videos → Learning progress)
 - Admin page: ban users, blacklist videos, approve or remove topics users added, rewrite or dismiss reported
   quizzes, refresh or hide a topic's Quick read from any source, hide just a Quick read's Commons picture (that file stays off
-  every card until allowed again), have a bad flashcard set written again, see a log of every admin action, and read the
+  every card until allowed again), have a bad flashcard set or Quick check set written again, see a log of every admin action, and read the
   security log (logins, failed logins, blocked requests). One tab per area, with a "needs
   attention" summary on top and search and filters on every list
 - Account page (Profile menu → Account): see your sign-in details, set your daily goal, choose whether you show on the
@@ -625,6 +638,12 @@ The feed's cards (`/api/flashcards?topics=`, public) and each user's deck and re
 (`/api/me/flashcards`).
 See [docs/api.md](docs/api.md#flashcards-api).
 
+### Quick checks API
+
+The feed's practice questions (`/api/quick-checks?topics=`, public, never with answers) and the
+answer check (`POST /api/quick-checks/{id}/answer`).
+See [docs/api.md](docs/api.md#quick-checks-api).
+
 ### Topic finder API
 
 `POST /api/me/topics`, the "Type a topic" box. See [docs/api.md](docs/api.md#topic-finder-api).
@@ -783,7 +802,8 @@ This is a class project, so scope is going to move around as we go. Rough direct
    model running locally in Ollama. **Done:** scoring (first answers saved and checked on the
    server, points, daily streaks) and the leaderboard. **Done:** reviewing missed questions
    (Your videos → Review). **Done:** flashcards in the feed, written in the background from Quick
-   reads, with a personal deck and Leitner-box reviews (Your videos → Flashcards)
+   reads, with a personal deck and Leitner-box reviews (Your videos → Flashcards). **Done:**
+   Quick check questions in the feed, written in the background from Quick reads
 5. **Done:** learning material beyond YouTube: Quick reads from Wikipedia, Wikibooks, Wikiversity,
    arXiv and OpenAlex, each through its official API (see "Quick reads" in docs/architecture.md for
    why these five, and why OpenStax, Project Gutenberg, Open Library and NASA weren't used), with
@@ -816,7 +836,9 @@ ones included; an AI reviews new topics afterwards and admins can remove them. T
 shows Quick reads from Wikipedia, Wikibooks, Wikiversity, arXiv and OpenAlex, the wiki ones with a
 free picture from Wikimedia Commons when the page has one. Every few videos the
 feed also shows a few AI-written flashcards about the picked topics, written in the background from
-those Quick reads; signed-in users save them to their own deck and review it on a Leitner schedule. Accounts can turn on two-step
+those Quick reads; signed-in users save them to their own deck and review it on a Leitner schedule.
+Every 10 videos there's also a Quick check: one AI-written practice question from a Quick read,
+checked on the server. Accounts can turn on two-step
 verification with an authenticator app, and change their password or username.
 
 Backend tests cover the logic, every repository's SQL against a real Postgres, and the auth, feed,

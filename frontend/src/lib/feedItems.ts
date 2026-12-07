@@ -6,6 +6,7 @@ import type { FeedVideo } from '../api/feed';
 import type { FeedFlashcard } from '../api/flashcards';
 import type { DueQuestion } from '../api/missedQuestions';
 import type { TopicMastery } from '../api/mastery';
+import type { QuickCheck } from '../api/quickChecks';
 import type { Reading } from '../api/readings';
 import { reviewKey } from './reviewCards';
 
@@ -29,7 +30,9 @@ export type FeedItem =
   // added by insertReviewCards (lib/reviewCards.ts)
   | { kind: 'review'; question: DueQuestion }
   // added by insertCheckpoints
-  | { kind: 'checkpoint'; topic: TopicMastery };
+  | { kind: 'checkpoint'; topic: TopicMastery }
+  // added by insertQuickChecks (lib/quickCheckCards.ts)
+  | { kind: 'quickCheck'; check: QuickCheck };
 
 /**
  * The feed's cards split into groups of CARDS_PER_GROUP, in the order given (the backend already
@@ -122,6 +125,7 @@ export function sameItem(a: FeedItem, b: FeedItem): boolean {
   if (a.kind === 'flashcards' && b.kind === 'flashcards') return a.cards[0]?.id === b.cards[0]?.id;
   if (a.kind === 'review' && b.kind === 'review') return reviewKey(a.question) === reviewKey(b.question);
   if (a.kind === 'checkpoint' && b.kind === 'checkpoint') return a.topic.topicId === b.topic.topicId;
+  if (a.kind === 'quickCheck' && b.kind === 'quickCheck') return a.check.id === b.check.id;
   return false;
 }
 

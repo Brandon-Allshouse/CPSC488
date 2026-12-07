@@ -435,3 +435,62 @@ describe('StudyBox answers', () => {
     expect(container.querySelector('b')).toBeNull();
   });
 });
+
+describe('StudyBox question types', () => {
+  const mixed: VideoStudy = {
+    status: 'ready',
+    summary: 'Plants make food from light.',
+    questions: [
+      { type: 'true_false', question: 'Plants make food from sand.', options: ['True', 'False'] },
+      { type: 'fill_blank', question: 'Plants make sugar by ____ in their leaves.', options: ['osmosis', 'photosynthesis', 'erosion', 'digestion'] },
+    ],
+  };
+
+  it('shows a true/false statement as two big buttons and sends the pick by index', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(mixed);
+    vi.mocked(answerVideoQuestion).mockResolvedValue(result({ answerIndex: 1, explanation: 'They use light.' }));
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByText('Plants make food from sand.')).toBeTruthy();
+    const group = screen.getByRole('group', { name: 'True or false' });
+    expect(group.querySelectorAll('button')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'False' }));
+    expect(await screen.findByText('Correct.')).toBeTruthy();
+    expect(answerVideoQuestion).toHaveBeenCalledWith('dQw4w9WgXcQ', 0, 1);
+    expect(screen.getByLabelText('Correct answer').closest('button')?.textContent).toBe('False');
+  });
+
+  it('shows a fill-in-the-blank sentence with an empty blank, then fills it with the chosen word', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ ...mixed, questions: [mixed.questions[1]] });
+    vi.mocked(answerVideoQuestion).mockResolvedValue(result({ answerIndex: 1 }));
+    const { container } = render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    expect(await screen.findByRole('group', { name: 'Word bank' })).toBeTruthy();
+    const blank = container.querySelector('.quiz-blank');
+    // the screen reader hears "blank"; the underscores never show
+    expect(blank?.textContent).toContain('blank');
+    expect(container.textContent).not.toContain('____');
+    fireEvent.click(screen.getByRole('button', { name: 'photosynthesis' }));
+    expect(await screen.findByText('Correct.')).toBeTruthy();
+    expect(container.querySelector('.quiz-blank')?.textContent).toBe('photosynthesis');
+  });
+
+  it('shows a wrong word crossed out in the blank, with the right one beside it', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue({ ...mixed, questions: [mixed.questions[1]] });
+    vi.mocked(answerVideoQuestion).mockResolvedValue(result({ correct: false, answerIndex: 1, pointsEarned: 0 }));
+    const { container } = render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    fireEvent.click(await screen.findByRole('button', { name: 'osmosis' }));
+    expect(await screen.findByText('Not quite.')).toBeTruthy();
+    const blank = container.querySelector('.quiz-blank');
+    expect(blank?.querySelector('s')?.textContent).toBe('osmosis');
+    expect(blank?.textContent).toContain('the answer is');
+    expect(blank?.textContent).toContain('photosynthesis');
+  });
+
+  it('uses real buttons for true/false, so Tab, Enter and Space work', async () => {
+    vi.mocked(fetchVideoStudy).mockResolvedValue(mixed);
+    render(<StudyBox youtubeId="dQw4w9WgXcQ" autoStart />);
+    const button = await screen.findByRole('button', { name: 'True' });
+    expect(button.tagName).toBe('BUTTON');
+    expect(button.getAttribute('type')).toBe('button');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+  });
+});

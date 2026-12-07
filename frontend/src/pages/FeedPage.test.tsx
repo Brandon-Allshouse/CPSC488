@@ -13,6 +13,7 @@ import {
 import { clearWatchHistory, fetchWatchHistory, recordWatch } from '../api/history';
 import { fetchReadings, type Reading } from '../api/readings';
 import { fetchFeedFlashcards } from '../api/flashcards';
+import { answerQuickCheck, fetchQuickChecks, type QuickCheck } from '../api/quickChecks';
 import { fetchDueQuestions, retryMissedQuestion } from '../api/missedQuestions';
 import { fetchMastery, type MasteryOverview } from '../api/mastery';
 import { scrollInto, useFakeIntersectionObserver, keepObserversOf } from '../test/fakeIntersectionObserver';
@@ -96,6 +97,13 @@ vi.mock('../api/flashcards', () => ({
   removeFromDeck: vi.fn(),
   fetchFeedFlashcards: vi.fn().mockResolvedValue({ signedIn: false, cards: [] }),
   addToDeck: vi.fn(),
+}));
+
+// No Quick checks unless a test lines some up (see "FeedPage Quick check cards").
+vi.mock('../api/quickChecks', async (load) => ({
+  ...await load<typeof import('../api/quickChecks')>(),
+  fetchQuickChecks: vi.fn().mockResolvedValue({ signedIn: false, checks: [] }),
+  answerQuickCheck: vi.fn(),
 }));
 
 vi.mock('../api/mastery', async (load) => ({ ...await load<typeof import('../api/mastery')>(), fetchMastery: vi.fn(), startCheckpoint: vi.fn() }));
@@ -363,7 +371,7 @@ describe('FeedPage', () => {
 
     expect(await screen.findByText('Test video 1')).toBeTruthy();
     expect(screen.getByText('Test video 2')).toBeTruthy();
-    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, undefined, null);
+    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, undefined, null, 'any');
   });
 
   it("sends the first page's asOf with the next pages, so mastery boosts stay put", async () => {
@@ -375,7 +383,53 @@ describe('FeedPage', () => {
     await screen.findByText('Test video 1');
     await act(async () => { scrollToBottom(); });
     expect(await screen.findByText('Toward level 3')).toBeTruthy();
-    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 1, undefined, 1765022400000);
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 1, undefined, 1765022400000, 'any');
+  });
+
+  it('picking Shorts starts the feed again with only short videos and remembers the choice', async () => {
+    vi.mocked(fetchFeed)
+      .mockResolvedValueOnce({ videos: [makeVideo(1)], nextPage: 1, fetching: false, asOf: 1765022400000 })
+      .mockResolvedValueOnce({ videos: [makeVideo(2)], nextPage: null, fetching: false, asOf: 1765022500000 });
+    const { scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 1');
+
+    const group = screen.getByRole('group', { name: 'Video length' });
+    expect(within(group).getByRole<HTMLInputElement>('radio', { name: /^Any/ }).checked).toBe(true);
+    fireEvent.click(within(group).getByRole('radio', { name: /^Shorts/ }));
+    await act(async () => { scrollToBottom(); });
+
+    expect(await screen.findByText('Test video 2')).toBeTruthy();
+    // a new feed: page 0 again, without the old asOf, and the old videos are gone
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 0, undefined, null, 'short');
+    expect(screen.queryByText('Test video 1')).toBeNull();
+    expect(within(group).getByRole<HTMLInputElement>('radio', { name: /^Shorts/ }).checked).toBe(true);
+    expect(localStorage.getItem('brainfeed-feed-length')).toBe('short');
+  });
+
+  it('opens with the length picked last time, for guests too', async () => {
+    localStorage.setItem('brainfeed-feed-length', 'long');
+    vi.mocked(fetchFeed).mockResolvedValue({ videos: [makeVideo(1)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed(null);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 1');
+    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: [] }, null, 'long');
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Long/ }).checked).toBe(true);
+  });
+
+  it('throws away a page that was still loading for the old length', async () => {
+    let finishOld: (page: { videos: Video[]; nextPage: number | null; fetching: boolean }) => void = () => {};
+    vi.mocked(fetchFeed)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ videos: [makeVideo(2)], nextPage: null, fetching: false });
+    const { scrollToBottom } = renderFeed();
+    await act(async () => { scrollToBottom(); });
+    fireEvent.click(screen.getByRole('radio', { name: /^Long/ }));
+    await act(async () => { finishOld({ videos: [makeVideo(1)], nextPage: 1, fetching: false }); });
+    await act(async () => { scrollToBottom(); });
+    expect(await screen.findByText('Test video 2')).toBeTruthy();
+    expect(screen.queryByText('Test video 1')).toBeNull();
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 0, undefined, null, 'long');
   });
 
   it('opens the notebook through Your videos instead of a separate Saved page', async () => {
@@ -489,7 +543,7 @@ describe('FeedPage', () => {
     scrollToBottom();
     await screen.findByText('Test video 2');
     const seed = vi.mocked(fetchFeed).mock.calls[0][1];
-    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], seed, 0, { disliked: ['video000001'], liked: [] });
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], seed, 0, { disliked: ['video000001'], liked: [] }, null, 'any');
     // the disliked card stays, so the choice can be undone
     expect(screen.getByText('Test video 1')).toBeTruthy();
   });
@@ -508,7 +562,7 @@ describe('FeedPage', () => {
     await waitFor(() => expect(dislike.getAttribute('aria-pressed')).toBe('false'));
     scrollToBottom();
     await screen.findByText('Test video 2');
-    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: [] });
+    expect(fetchFeed).toHaveBeenLastCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: [] }, null, 'any');
   });
 
   it('starts the order again after a signed-in vote, without sending browser votes', async () => {
@@ -524,7 +578,7 @@ describe('FeedPage', () => {
     await settle();
     scrollToBottom();
     await screen.findByText('Test video 2');
-    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], vi.mocked(fetchFeed).mock.calls[0][1], 0, undefined, null]);
+    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], vi.mocked(fetchFeed).mock.calls[0][1], 0, undefined, null, 'any']);
     // page 0 came back with video 1 again, and it's only shown once
     expect(screen.getAllByText('Test video 1')).toHaveLength(1);
   });
@@ -544,7 +598,7 @@ describe('FeedPage', () => {
 
     const like = await screen.findByRole('button', { name: 'I liked this video' });
     await waitFor(() => expect(like.getAttribute('aria-pressed')).toBe('true'));
-    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: ['video000001'] });
+    expect(fetchFeed).toHaveBeenCalledWith([1, 2], expect.any(Number), 0, { disliked: [], liked: ['video000001'] }, null, 'any');
   });
 
   it("never sends browser votes for a signed-in user, whose votes are on the server", async () => {
@@ -554,7 +608,7 @@ describe('FeedPage', () => {
     scrollToBottom();
 
     await screen.findByText('Test video 1');
-    expect(vi.mocked(fetchFeed).mock.calls[0]).toEqual([[1, 2], expect.any(Number), 0, undefined, null]);
+    expect(vi.mocked(fetchFeed).mock.calls[0]).toEqual([[1, 2], expect.any(Number), 0, undefined, null, 'any']);
   });
 
     it('loads the next page when scrolling to the bottom, with the same seed', async () => {
@@ -576,7 +630,7 @@ describe('FeedPage', () => {
     expect(fetchFeed).toHaveBeenCalledTimes(2);
 
     const firstSeed = vi.mocked(fetchFeed).mock.calls[0][1];
-    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], firstSeed, 1, undefined, null]);
+    expect(vi.mocked(fetchFeed).mock.calls[1]).toEqual([[1, 2], firstSeed, 1, undefined, null, 'any']);
   });
 
   it('keeps loading more videos after visiting another page and coming back', async () => {
@@ -1634,5 +1688,78 @@ describe('FeedPage keyboard shortcuts', () => {
     expect(list.scrollBy).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
     fields.forEach((field) => field.remove());
+  });
+});
+
+describe('FeedPage Quick check cards', () => {
+  const check = (id: number): QuickCheck => ({
+    id,
+    question: `Question ${id}?`,
+    options: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+    topicId: 1,
+    topicName: 'Math',
+    source: 'wikibooks',
+    sourceName: 'Wikibooks',
+    license: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    title: 'Algebra',
+    url: 'https://en.wikibooks.org/?curid=12',
+  });
+  const twentyVideos = { videos: Array.from({ length: 20 }, (_, i) => makeVideo(i + 1)), nextPage: null, fetching: false };
+
+  beforeEach(() => {
+    vi.mocked(fetchQuickChecks).mockReset().mockResolvedValue({ signedIn: false, checks: [] });
+    vi.mocked(answerQuickCheck).mockReset();
+  });
+  afterEach(() => {
+    vi.mocked(fetchQuickChecks).mockReset().mockResolvedValue({ signedIn: false, checks: [] });
+  });
+
+  async function feedCards(user: typeof testUser | null) {
+    const { container, scrollToBottom } = renderFeed(user);
+    await act(async () => { scrollToBottom(); });
+    await screen.findByText('Test video 20');
+    await settle();
+    return [...container.querySelectorAll('.feed-list > .video-card')];
+  }
+
+  it('puts a question after the seventh video of every ten, for guests too', async () => {
+    vi.mocked(fetchQuickChecks).mockResolvedValue({ signedIn: false, checks: [check(1), check(2)] });
+    vi.mocked(fetchFeed).mockResolvedValue(twentyVideos);
+    const cards = await feedCards(null);
+    const [topicIds, seed] = vi.mocked(fetchQuickChecks).mock.calls[0];
+    expect(topicIds).toEqual([1, 2]);
+    expect(typeof seed).toBe('number');
+    const spots = cards.flatMap((card, index) => (card.classList.contains('quick-check-feed-card') ? [index] : []));
+    expect(spots).toHaveLength(2);
+    expect(within(cards[spots[0] - 1] as HTMLElement).getByText('Test video 7')).toBeTruthy();
+    expect(within(cards[spots[0]] as HTMLElement).getByText('Question 1?')).toBeTruthy();
+    expect(within(cards[spots[1] - 1] as HTMLElement).getByText('Test video 17')).toBeTruthy();
+    expect(within(cards[spots[1]] as HTMLElement).getByText('Question 2?')).toBeTruthy();
+    // nothing else is next to it
+    expect(cards[spots[0] + 1].querySelector('[data-shortcut="like"]')).not.toBeNull();
+  });
+
+  it('answers through the server and shows the explanation', async () => {
+    vi.mocked(fetchQuickChecks).mockResolvedValue({ signedIn: true, checks: [check(1)] });
+    vi.mocked(answerQuickCheck).mockResolvedValue({
+      correct: true, answerIndex: 1, explanation: 'Beta is right.', signedIn: true, countsTowardGoal: true,
+    });
+    vi.mocked(fetchFeed).mockResolvedValue(twentyVideos);
+    await feedCards(testUser);
+    fireEvent.click(screen.getByRole('button', { name: /Beta/ }));
+    expect(await screen.findByText('Beta is right.', { exact: false })).toBeTruthy();
+    expect(answerQuickCheck).toHaveBeenCalledWith(1, 1);
+  });
+
+  it('skips the spot when no questions are ready or they fail to load', async () => {
+    vi.mocked(fetchFeed).mockResolvedValue(twentyVideos);
+    let cards = await feedCards(null);
+    expect(cards).toHaveLength(20);
+    cleanup();
+    vi.mocked(fetchQuickChecks).mockRejectedValue(new ApiError(500, 'Server error'));
+    cards = await feedCards(null);
+    expect(cards).toHaveLength(20);
+    expect(document.querySelector('.quick-check-feed-card')).toBeNull();
   });
 });

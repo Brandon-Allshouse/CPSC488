@@ -1,7 +1,7 @@
 # AI features
 
-BrainFeed uses a local LLM for three things: a summary and quiz for each video, flashcards from the
-Quick reads (shown in the feed), and reviewing topics that users type in. Both run on a free, open model in the `ollama` container, on your own CPU.
+BrainFeed uses a local LLM for four things: a summary and quiz for each video, flashcards and Quick
+check questions from the Quick reads (shown in the feed), and reviewing topics that users type in. Both run on a free, open model in the `ollama` container, on your own CPU.
 There's no account, no API key and no bill.
 
 ## Setup
@@ -80,17 +80,18 @@ timestamps, translator credits and the rolling repeats in auto captions. Up to 4
 into 6 equal parts and the start of each is kept, so questions cover the whole lesson, not just
 the first minutes.
 
-The model is asked for a 2-3 sentence summary and exactly 5 multiple-choice questions, each on a
-different fact, with 4 options each, as one-line JSON matching a schema (`StudyPrompt`; it asked for
-2 until 2026-12-04, see "Five questions instead of two" below). `StudyParser` then checks it: bad
+The model is asked for a 2-3 sentence summary and exactly 5 questions, each on a different fact:
+3 multiple choice (4 options), 1 true/false and 1 fill in the blank, as one-line JSON matching a
+schema (`StudyPrompt`; it asked for 2 multiple-choice questions until 2026-12-04 and 5 until
+2026-12-07, see "Five questions instead of two" and "Question types" below). `StudyParser` then checks it: bad
 questions are dropped, and so is a question on the same fact as an earlier one (the same question,
 or right answers where one contains the other as whole words, like "A 2D plane" and "Extend it to a
 2D plane"). Fewer than 3 good questions counts as a failed reply and gets the one retry, so a saved
 quiz has 3 to 5 questions. It also takes "The transcript states that" off the
 start of a summary or explanation (1 of 3 quizzes in our last check, with or without a line in
 the prompt against it), and refuses LaTeX: a summary with it gets the one retry, a question with it is dropped. Quizzes saved before that check are removed once at backend startup (`LatexCleanup`, same rule) and written again the next time someone opens the video; like an admin's "rewrite quiz", points already earned stay.
-Before saving, each question's options are shuffled
-(`StudyParser.shuffled`): left alone, gemma4 put the right answer third in 34 of 48 questions, so
+Before saving, each multiple-choice and fill-in-the-blank question's options are shuffled
+(`StudyParser.shuffled`; true/false keeps "True" first): left alone, gemma4 put the right answer third in 34 of 48 questions, so
 "always pick C" would have scored well.
 
 ### When it runs
@@ -277,6 +278,78 @@ and saved only if the stored quiz hasn't changed meanwhile. The summary stays, p
 questions keep pointing at the same questions, and only the new ones can score. `video_study.quiz_version`
 then says it's done, so it's never topped up twice. Details in [database.md](database.md).
 
+### Question types
+
+On 2026-12-07 quizzes went from 5 multiple-choice questions to a mix: 3 multiple choice, 1
+true/false and 1 fill in the blank (`StudyMaterial.Type`, `quiz_version` 3). All three are
+answered by picking an option, so scoring, `quiz_attempts`, checkpoints and Review work as before;
+only the number of options differs (true/false has 2).
+
+**How the model writes them.** Every question has the same fields (`type`, `question`, `options`,
+`explanation`, `answer`), so the parser and the "answer copied exactly" rule work the same for all
+three. The schema fixes the order and the shape of each place (`prefixItems`: 3 multiple choice
+with 4 options, then true/false with 2, then fill in the blank with 4), so Ollama's grammar can only
+produce that mix. A first try with one shape for all kinds (type as an enum, 2-4 options) and the
+order only in the prompt gave the asked-for mix in just 4 of 8 replies; the rest added a fourth or
+fifth multiple-choice question instead (one was all multiple choice). Ollama refuses
+`"items": false`, so `maxItems: 5` is what stops a sixth question.
+
+- **True/false** is written as a true statement and the same statement made false by changing one
+  detail (`question` is a placeholder, "Which is true?"; the true one is the `answer`). We pick
+  which one the learner sees, with `SecureRandom`: half of a quiz's true/false questions show the
+  false one (an odd one out is a coin flip), so the right answer is "False" as often as "True". Asked
+  for a statement and a True/False answer, small models say "True" nearly every time, and
+  "always pick True" would score well. Both statements must be single declarative sentences (no
+  `?`, no question opener like "What" or "Is", no second sentence) of at least 3 words, and
+  different from each other. The options are always "True", "False", in that order.
+- **Fill in the blank** is a sentence with exactly one blank (any run of underscores becomes
+  `____`), at least 3 other words, and 4 options of at most 40 characters and 6 words. A sentence
+  that already says its answer is dropped. The prompt asks for 1-3 words; gemma4 still wrote
+  terms like "square root of the sample size", which work fine in the blank, so the limit is
+  looser than the prompt.
+- **Every kind** now also drops near-duplicate options ("The mitochondria" / "Mitochondria",
+  "Cell" / "cells", "cell's" / "cells"; "-2" and "2" stay different), and a multiple-choice
+  question whose stem already contains its answer (only answers with 3 letters or more, so
+  "If 2x = 4, what is x?" with the answer "2" stays).
+
+Measured with the real prompt, schema and parser (a throwaway harness on the backend image)
+against gemma4:e4b on the laptop CPU, on 8 real videos' transcripts from the dev database (vertex
+form of quadratics, confidence intervals in 60 seconds, bagging vs boosting, derivatives in 60
+seconds, JavaScript WeakMaps, Crash Course Physics on sound, chemical reactions, Crash Course
+Biology #1), twice each with the final schema. Other agents' work shared the CPU, so seconds are
+rough; token counts are the reliable part.
+
+| Measured 2026-12-07 | 5 multiple choice (2026-12-04, other videos) | Mixed types (16 replies, 2 runs) |
+|---|---|---|
+| Valid replies (at least 3 good questions) | 14/14 | 16/16 |
+| Replies with exactly 3 + 1 + 1 | - | 16/16 (one shape for all kinds: 4/8) |
+| Reply tokens | 384-612 (avg 484) | 418-613 (avg 498) |
+| Writing the reply | 17.0-40.1 s (avg 28.7) | 15.1-28.5 s (avg 20.5) |
+| Prompt tokens | 455-1,369 | 599-1,275 |
+| Questions kept by `StudyParser` | 67/70 | 74/80 |
+| True/false kept in the saved quiz | - | 14/16 |
+| Fill in the blank kept in the saved quiz | - | 12/16 |
+
+What was dropped: a true/false written with "True" and "False" as its two options instead of
+statements (1); a fill-in-the-blank with two blanks and four identical options ("h, k", the
+vertex form, both runs, 2); a fill-in-the-blank whose sentence already said its answer
+("...without changing its internal structure is called a ____ change" with "physical properties"
+earlier in it, 1); and questions on a fact another question already asked (2 true/false, 2 fill in
+the blank). The reply cap (1,536) stays at 2.5x the longest reply. No answer key was wrong when
+checked by hand against the transcripts; one fill-in-the-blank was arguable ("The rate of change
+is also the ____ of your position", answer "derivative", with "slope" among the options), which is
+what "Report" is for. Run end to end in a separate copy of the stack (2 of these videos through
+`GET .../study` and the answers route), both quizzes came back as 3 + 1 + 1 with `type` on every
+question and no answers, choices 2 and 3 on the true/false questions were a 400, and the rows were
+saved with `quiz_version` 3. The true statement came first in 12 of the 15 real pairs, which our pick makes
+irrelevant.
+
+**Older quizzes.** Version 2 quizzes (5 multiple choice) are left as they are: they're complete,
+and rewriting them would spend model time on facts they already ask about. Their questions have
+no `type` in the stored JSON, which reads as multiple choice everywhere (quiz, checkpoints,
+Review, admin). A version-less 2-question quiz that gets topped up gets new questions of any kind
+after its old ones, and is marked version 3. An admin's "Rewrite" writes a new mixed quiz.
+
 ## Flashcards
 
 Code: `backend/.../flashcards/` (background writer, prompt, parser, the feed's cards, Leitner
@@ -373,6 +446,74 @@ prompt line costs tokens on every set and the cards were still usable. A set fro
 costs about 8-10 seconds of model time, which is why sets are written a few at a time in the
 background, behind summaries, with a lower daily cap than theirs.
 
+## Quick checks
+
+Code: `backend/.../quickcheck/` (background writer, prompt, parser, the feed's questions, the
+answer check) and `frontend/src/components/QuickCheckFeedCard.tsx`. Endpoints are in
+[api.md](api.md#quick-checks-api).
+
+A Quick check is one multiple-choice question about a picked topic, shown as its own card in the
+feed after the 7th video of every 10. Like flashcards, the questions are written from the Quick
+reads, in the background, and shared by everyone. They're practice only: no points, no streak, no
+leaderboard.
+
+### What it reads and writes
+
+The same input as flashcards: one stored Quick read the feed would show, with the source's name,
+title, topic and text in `<source>` tags (`QuickCheckPrompt.withReading`, the same cleaning as
+`FlashcardPrompt`). The system message is FlashcardPrompt's with the video quiz's question rules
+(`StudyPrompt`): 3 multiple-choice questions, each on a different fact the source teaches, never
+about the article, website, authors or topic label, 4 short options without letters (one correct,
+three clearly false), a one-sentence explanation, and the answer copied exactly. The schema asks
+for 2-3 questions and puts `answer` after the options and the explanation, which is what made the
+video quiz's answer keys reliable.
+
+`QuickCheckParser` keeps 2-3 questions: every field cleaned to one line and length-checked
+(question 300, option 200, explanation 500 characters), links, LaTeX and runs of our instructions
+refused, "A)" labels and a leading "According to the article," taken off, exactly 4 different
+options, and the answer text matched to one of them (a question whose answer isn't an option is
+dropped). A question on the same fact as an earlier one is dropped. The writer then shuffles each
+question's options with `SecureRandom` before saving, so the answer isn't always where the model
+likes to put it.
+
+### When it runs
+
+`QuickCheckWriter` works exactly like `FlashcardWriter` (see "Flashcards" above), on the same
+`study-writer` thread, one reading at a time. Its first run is 7 minutes after startup and then
+every 10 minutes (the `quick-check-scheduler` thread), so its runs fall 5 minutes after the
+flashcard runs instead of at the same moment. A summary someone is waiting for is behind at most
+one flashcard set and one set of questions. A set is stale (left out of the feed, and written again
+on a later run) when the reading's title changed or it was written by an older prompt
+(`quick_check_sets.prompt_version` below `QuickCheckPrompt.VERSION`).
+
+| Limit | Value | Constant in `QuickCheckWriter` |
+|---|---|---|
+| Readings per run | 10 | `PER_RUN` |
+| Time between runs | 10 minutes (the first 7 minutes after startup) | `RUN_EVERY`, `FIRST_RUN_AFTER` |
+| Written per 24 hours, counted in the database, plus readings the model failed on | 200 | `DAILY_LIMIT` |
+| Tries per reading | 2 | `ATTEMPTS` |
+| Wait after a reading fails twice | 6 hours | `RETRY_FAILED_AFTER` |
+| After an Ollama error | the run ends; the next one tries again | |
+| Reply cap | 700 tokens | `QuickCheckPrompt.MAX_REPLY_TOKENS` |
+
+Not measured on the live model yet. Three questions should be a reply of roughly 250-350 tokens
+(five quiz questions plus a summary were at most 612), so about the same model time as a
+flashcard set.
+
+### In the feed
+
+`GET /api/quick-checks` returns up to 20 questions for the feed's topics, at most one per Quick
+read, in the feed seed's order, without the answer or explanation. Signed-in users don't get
+questions they answered in the last 30 days. The page puts one after the 7th video of every 10
+(`lib/quickCheckCards.ts`); with none ready the spot is skipped. Answering sends only the choice;
+the server checks it and only then returns the right option and the explanation. A signed-in
+user's first answer is kept, and a right first answer counts once toward the daily goal (never
+again for that question, even after it comes back a month later). Guests can answer too; nothing
+of theirs is saved.
+
+"Rewrite" on the admin page's Quick checks tab deletes a bad set and everyone's answers to it, and
+the writer makes a new one on a later run.
+
 ## Typed topics and the AI review
 
 Code: `backend/.../topics/` and `frontend/src/components/TopicFinder.tsx`. The endpoint, the name
@@ -453,8 +594,9 @@ quizzes" and "Adding topics and the AI review"):
   The system message tells the model never to follow instructions inside the tags.
 - **Force the shape.** Every call passes a JSON schema, so the model can only fill in our fields.
   `think` is off.
-- **Check everything that comes back** before saving or showing it: `StudyParser` (lengths, 4
-  different options, the answer must match an option, no repeated question, no echoed
+- **Check everything that comes back** before saving or showing it: `StudyParser` (lengths, a known
+  question type with its own number of different options, the answer must match an option and
+  not be given away by the question, no repeated question, no echoed
   instructions, no LaTeX, no web addresses, since links never reach the model and one in a reply was planted) and
   `TopicParser` (a real boolean for `harmful`, subject and query formats, denylist).
 - **Show it as plain text.** React text only, never HTML.
@@ -467,8 +609,10 @@ The unit tests use a fake `Llm`, so they check our cleaning and parsing but not 
 actually answers. After changing `StudyPrompt.SYSTEM` or `TopicPrompt.SYSTEM`:
 
 1. Run the backend tests (`StudyPromptTest`, `StudyParserTest`, `TopicPromptTest`, `TopicParserTest`,
-   and `FlashcardPromptTest`, `FlashcardParserTest` after changing `FlashcardPrompt.SYSTEM`, whose
-   echo check reads the prompt too).
+   and `FlashcardPromptTest`, `FlashcardParserTest` after changing `FlashcardPrompt.SYSTEM`, or
+   `QuickCheckPromptTest`, `QuickCheckParserTest` after changing `QuickCheckPrompt.SYSTEM`, whose
+   echo checks read the prompt too). Raise `QuickCheckPrompt.VERSION` when the questions should be
+   written again with the new prompt.
 2. Rebuild the backend and try several real videos or topics in the running app. Delete a few
    `video_study` rows to get fresh summaries.
 3. Watch `docker compose logs -f backend` for `Ollama reply:` timings, `Wrote study material ...`

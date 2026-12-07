@@ -104,6 +104,28 @@ describe('ReviewFeedCard', () => {
     expect(await screen.findByText('Your session ended. Log in again to review.')).toBeTruthy();
   });
 
+  it('shows a missed true/false statement as two buttons', async () => {
+    vi.mocked(retryMissedQuestion).mockResolvedValue({ ...right, answerIndex: 1 });
+    render(<ReviewFeedCard question={{ ...question, type: 'true_false', question: 'Plants use sand.', options: ['True', 'False'], yourChoice: 0 }} onOpenVideo={onOpenVideo} />);
+    expect(screen.getByRole('group', { name: 'True or false' }).querySelectorAll('button')).toHaveLength(2);
+    expect(option(/^True/).textContent).toContain('Your first answer');
+    fireEvent.click(option(/^False/));
+    expect(retryMissedQuestion).toHaveBeenCalledWith('video000001', 2, 1);
+    expect(await screen.findByText('Cleared.')).toBeTruthy();
+  });
+
+  it('fills the blank of a missed fill-in-the-blank question once answered', async () => {
+    vi.mocked(retryMissedQuestion).mockResolvedValue(right);
+    const { container } = render(
+      <ReviewFeedCard question={{ ...question, type: 'fill_blank', question: 'Plants use ____ to make food.' }} onOpenVideo={onOpenVideo} />,
+    );
+    expect(screen.getByRole('group', { name: 'Word bank' })).toBeTruthy();
+    expect(container.querySelector('.quiz-blank')?.textContent).toContain('blank');
+    fireEvent.click(option(/Sunlight/));
+    await screen.findByText('Cleared.');
+    expect(container.querySelector('.quiz-blank')?.textContent).toBe('Sunlight');
+  });
+
   it('renders LLM and YouTube text as plain text', async () => {
     const sneaky = '<img src=x onerror="alert(1)">';
     vi.mocked(retryMissedQuestion).mockResolvedValue({ ...right, explanation: sneaky });

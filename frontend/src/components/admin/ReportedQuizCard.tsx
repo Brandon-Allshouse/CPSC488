@@ -1,6 +1,8 @@
 import type { ReportedQuiz } from '../../api/admin';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { QUESTION_TYPE_LABELS, questionType } from '@/lib/questionTypes';
+import { QuestionText } from '../QuizQuestion';
 import { BanReasonForm } from './AdminParts';
 import { formatDate, REPORT_REASON_LABELS } from './adminLabels';
 
@@ -75,7 +77,12 @@ export default function ReportedQuizCard({ quiz, pending, onAsk, onCancel, onRew
       <ol className="flex flex-col gap-2 text-sm">
         {quiz.questions.map((q, qi) => (
           <li key={qi} className="flex flex-col gap-1">
-            <span className="font-medium">{`${qi + 1}. ${q.question}`}</span>
+            <span className="font-medium">
+              {`${qi + 1}. `}
+              {/* the blank shows the answer filled in, so the admin reads the sentence as it's meant */}
+              <QuestionText type={questionType(q)} question={q.question} chosen={q.options[q.answerIndex]} answer={q.options[q.answerIndex]} />{' '}
+              <Badge variant="secondary" className="align-middle">{QUESTION_TYPE_LABELS[questionType(q)]}</Badge>
+            </span>
             <ul className="grid gap-x-4 gap-y-0.5 pl-4 sm:grid-cols-2">
               {q.options.map((option, oi) => (
                 <li key={oi} className={oi === q.answerIndex ? 'font-medium text-success' : 'text-muted-foreground'}>

@@ -4,6 +4,7 @@ import edu.cpsc488.brainfeed.db.Database;
 import edu.cpsc488.brainfeed.feed.FeedBoost;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository;
 import edu.cpsc488.brainfeed.review.MissedQuestionRepository.StoredQuestion;
+import edu.cpsc488.brainfeed.study.StudyMaterial;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -63,10 +64,10 @@ public class MasteryRepository {
 
     /**
      * One checkpoint question and the video its quiz belongs to. {@code answer} is null until
-     * answered, so the right option stays on the server.
+     * answered, so the right option stays on the server. {@code type} says how the page shows it.
      */
-    public record Question(int position, String youtubeId, String videoTitle, String question, List<String> options,
-                           Answer answer) {
+    public record Question(int position, String youtubeId, String videoTitle, StudyMaterial.Type type, String question,
+                           List<String> options, Answer answer) {
     }
 
     /** A checkpoint as the page needs it. The questions left out were dropped (their quiz is gone). */
@@ -116,7 +117,9 @@ public class MasteryRepository {
     public enum AnswerRefusal {
         /** Not the caller's, doesn't exist, finished or out of time: one answer for all. */
         NOT_OPEN,
-        ALREADY_ANSWERED
+        ALREADY_ANSWERED,
+        /** The question has no such option: 2 or 3 on a true/false question. Nothing is saved. */
+        NO_SUCH_OPTION
     }
 
     /**
@@ -327,7 +330,12 @@ public class MasteryRepository {
                     }
                 }
             }
-            if (exists && (stored.isEmpty() || choice >= stored.get().options().size())) {
+            if (stored.isPresent() && choice >= stored.get().options().size()) {
+                // 2 or 3 on a true/false question: the request is wrong, not the question, so it
+                // stays open to be answered properly.
+                return Answered.refused(AnswerRefusal.NO_SUCH_OPTION);
+            }
+            if (exists && stored.isEmpty()) {
                 // The stored question no longer reads as one (only possible if the quiz changed under
                 // us): drop it like a deleted quiz rather than grade against something broken.
                 deleteQuestion(conn, checkpointId, position);
@@ -854,8 +862,8 @@ public class MasteryRepository {
                     StoredQuestion q = stored.get();
                     Answer answer = rs.getObject("choice") == null ? null
                             : new Answer(rs.getInt("choice"), rs.getBoolean("correct"), q.answerIndex(), q.explanation());
-                    questions.add(new Question(rs.getInt("position"), rs.getString("youtube_id"), rs.getString("title"), q.question(),
-                            q.options(), answer));
+                    questions.add(new Question(rs.getInt("position"), rs.getString("youtube_id"), rs.getString("title"), q.type(),
+                            q.question(), q.options(), answer));
                 }
             }
         }
