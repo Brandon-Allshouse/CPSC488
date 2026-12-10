@@ -15,9 +15,9 @@
         <!-- Where Maven builds to. Override with -Dbrainfeed.buildDir=target-x so two test runs at once
              don't overwrite each other's compiled classes. -->
         <brainfeed.buildDir>${project.basedir}/target</brainfeed.buildDir>
-        <javalin.version>7.2.4</javalin.version>
-        <jackson.version>2.22.4</jackson.version>
-        <flyway.version>13.12.2</flyway.version>
+        <javalin.version>7.3.0</javalin.version>
+        <jackson.version>2.23.0</jackson.version>
+        <flyway.version>13.13.0</flyway.version>
     </properties>
 
     <dependencies>
@@ -49,7 +49,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <version>42.7.14</version>
+            <version>42.7.15</version>
         </dependency>
         <dependency>
             <groupId>com.zaxxer</groupId>
