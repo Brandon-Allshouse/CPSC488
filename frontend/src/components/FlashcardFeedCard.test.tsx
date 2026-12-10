@@ -2,11 +2,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { addToDeck, type FeedFlashcard } from '../api/flashcards';
+import { addToDeck, reviewCard, type FeedFlashcard } from '../api/flashcards';
 import type { ReadingImage } from '../api/readings';
 import FlashcardFeedCard, { flashcardCardId } from './FlashcardFeedCard';
 
-vi.mock('../api/flashcards', () => ({ addToDeck: vi.fn() }));
+vi.mock('../api/flashcards', () => ({ addToDeck: vi.fn(), reviewCard: vi.fn() }));
 
 function card(id: number, extra: Partial<FeedFlashcard> = {}): FeedFlashcard {
   return {
@@ -87,38 +87,73 @@ describe('FlashcardFeedCard', () => {
     expect(screen.getByRole('button', { name: 'Next card' })).toHaveProperty('disabled', true);
   });
 
-  it('asks guests to log in instead of offering to save', () => {
+  it('asks guests to log in instead of offering to mark cards', () => {
     render(<FlashcardFeedCard cards={cards} signedIn={false} />);
-    expect(screen.getByText('Log in to save cards to My flashcards.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Add this card/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 1/ }));
+    expect(screen.getByText('Log in to keep track of the cards you know.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
   });
 
-  it('adds a card to My flashcards for signed-in users', async () => {
-    vi.mocked(addToDeck).mockResolvedValue({ added: 1, total: 12 });
+  it('only offers Got it and Still learning once the card is flipped', () => {
     render(<FlashcardFeedCard cards={cards} signedIn />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add this card to My flashcards' }));
-    expect(await screen.findByText('Added to My flashcards (12 in all).')).toBeTruthy();
+    expect(screen.getByText('Think of the answer, then flip the card.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 1/ }));
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Still learning' })).toBeTruthy();
+    // the next card starts front side up, so the buttons hide again
+    fireEvent.click(screen.getByRole('button', { name: 'Next card' }));
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
+  });
+
+  it('Got it adds a new card to My flashcards and reviews it, with no separate add step', async () => {
+    vi.mocked(addToDeck).mockResolvedValue({ added: 1, total: 12 });
+    vi.mocked(reviewCard).mockResolvedValue({ box: 2, dueAt: '2026-12-12T10:00:00Z' });
+    render(<FlashcardFeedCard cards={cards} signedIn />);
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(await screen.findByText(/^Got it\. Box 2 of 5, back in My flashcards on /)).toBeTruthy();
     expect(addToDeck).toHaveBeenCalledWith([1]);
-    expect(screen.getByRole('button', { name: 'This card is in My flashcards' })).toHaveProperty('disabled', true);
+    expect(reviewCard).toHaveBeenCalledWith(1, 'got_it');
+    expect(vi.mocked(addToDeck).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(reviewCard).mock.invocationCallOrder[0]);
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
+    expect(screen.getByText('In My flashcards')).toBeTruthy();
   });
 
-  it('shows a card already saved as saved', () => {
+  it('Still learning on a card already in the deck only reviews it', async () => {
+    vi.mocked(reviewCard).mockResolvedValue({ box: 1, dueAt: '2026-12-11T10:00:00Z' });
     render(<FlashcardFeedCard cards={[cards[2]]} signedIn />);
-    expect(screen.getByRole('button', { name: 'This card is in My flashcards' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Still learning' }));
+    expect(await screen.findByText(/^Still learning\. Back to box 1, due again on /)).toBeTruthy();
+    expect(addToDeck).not.toHaveBeenCalled();
+    expect(reviewCard).toHaveBeenCalledWith(3, 'still_learning');
   });
 
-  it("shows the server's words when saving fails", async () => {
+  it('says so when a card already in the deck is not due yet', async () => {
+    vi.mocked(reviewCard).mockRejectedValue(new ApiError(409, 'That card is not due yet.'));
+    render(<FlashcardFeedCard cards={[cards[2]]} signedIn />);
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(await screen.findByText('Already in My flashcards. It comes back there when it is due.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
+  });
+
+  it("shows the server's words when marking fails", async () => {
     vi.mocked(addToDeck).mockRejectedValueOnce(new ApiError(409, 'Your flashcards are full (500 cards).'))
       .mockRejectedValueOnce(new ApiError(401, 'Not logged in.'))
       .mockRejectedValueOnce(new ApiError(404, 'Gone.'));
     render(<FlashcardFeedCard cards={cards} signedIn />);
-    const add = screen.getByRole('button', { name: 'Add this card to My flashcards' });
-    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('button', { name: /Front: Term 1/ }));
+    const gotIt = screen.getByRole('button', { name: 'Got it' });
+    fireEvent.click(gotIt);
     expect((await screen.findByRole('alert')).textContent).toBe('Your flashcards are full (500 cards).');
-    fireEvent.click(add);
-    expect(await screen.findByText('Your session ended. Log in again to save cards.')).toBeTruthy();
-    fireEvent.click(add);
+    fireEvent.click(gotIt);
+    expect(await screen.findByText('Your session ended. Log in again to mark cards.')).toBeTruthy();
+    fireEvent.click(gotIt);
     expect(await screen.findByText('This card was replaced. Scroll on for more.')).toBeTruthy();
+    expect(reviewCard).not.toHaveBeenCalled();
   });
 
   it('shows model text as plain text, never as HTML', () => {

@@ -224,9 +224,13 @@ any of these fails `npm test`. A new token needs a line in `@theme inline`
   (`FlipCard.tsx`) is a real button, so a click, Space or Enter flips it; its label names the side
   showing, and a polite live region reads the back after a flip. With "reduce motion" on
   (`prefersReducedMotion` in `lib/motion.ts`) the side just changes instead of the 3D turn.
-  Signed-in users get "Add to My flashcards" (a saved card shows "In My flashcards"); guests see
-  "Log in to save cards to My flashcards." A full deck or a rate limit shows the backend's
-  message. `api/flashcards.ts` drops a card whose link or license isn't one the backend builds
+  Once a card is flipped, signed-in users mark it "Got it" or "Still learning" right on the feed
+  card: a card not in My flashcards yet is added (`addToDeck`, due right away) and then reviewed
+  (`reviewCard`), so marking it is its first Leitner review and there's no separate add button. The
+  note under it says the new box and date; the card then shows "In My flashcards". A card already
+  in the deck that isn't due yet (409) just says it comes back there when due. Before the flip the
+  card says "Think of the answer, then flip the card."; guests see "Log in to keep track of the
+  cards you know." A full deck or a rate limit shows the backend's message. `api/flashcards.ts` drops a card whose link or license isn't one the backend builds
   (the same check as Quick reads), and takes off a picture that fails `isSafeImage`. A card whose
   reading has a picture shows it small above the flip card, with its credit (`CommonsPicture`).
   Videos and Quick reads no longer carry flashcards of their own.

@@ -1309,7 +1309,7 @@ describe('FeedPage Flashcards cards', () => {
     expect(cards).toHaveLength(6);
     expect(cards[3].classList.contains('flashcard-feed-card')).toBe(true);
     expect(within(cards[3] as HTMLElement).getByRole('button', { name: /Front: Term 1/ })).toBeTruthy();
-    expect(within(cards[3] as HTMLElement).getByText('Log in to save cards to My flashcards.')).toBeTruthy();
+    expect(within(cards[3] as HTMLElement).getByText('Log in to keep track of the cards you know.')).toBeTruthy();
   });
 
   it('leaves Flashcards cards out when none are ready', async () => {

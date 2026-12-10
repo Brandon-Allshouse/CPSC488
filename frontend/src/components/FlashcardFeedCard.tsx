@@ -1,14 +1,14 @@
 import { memo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Layers, Loader2, Plus } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Layers, Loader2, RotateCcw } from 'lucide-react';
 import { ApiError, HttpStatus, isSessionExpired, messageFromServer } from '../api/client';
-import { addToDeck, type FeedFlashcard } from '../api/flashcards';
+import { addToDeck, reviewCard, type FeedFlashcard, type ReviewResult } from '../api/flashcards';
 import CommonsPicture from './CommonsPicture';
 import FlipCard from './FlipCard';
 
 interface Props {
   /** A few cards (CARDS_PER_GROUP in lib/feedItems), already shuffled by the backend. */
   cards: FeedFlashcard[];
-  /** Whether the caller can save cards; guests can still flip them. */
+  /** Whether the caller can mark cards; guests can still flip them. */
   signedIn: boolean;
 }
 
@@ -42,15 +42,18 @@ function Credit({ card }: { card: FeedFlashcard }) {
 
 /**
  * A Flashcards card in the feed: a few cards about the picked topics, written by AI from Quick
- * reads, one at a time. Flip with a click, Space or Enter. Signed-in users can add a card to My
- * flashcards; guests are asked to log in. As tall as a video card, so scrolling and snapping work
- * the same.
+ * reads, one at a time. Flip with a click, Space or Enter. Once a card is flipped, signed-in users
+ * mark it "Got it" or "Still learning" right here: that puts it in My flashcards (if it isn't
+ * already) and counts as its first Leitner review, so there's no separate "add" step. Guests are
+ * asked to log in. As tall as a video card, so scrolling and snapping work the same.
  */
 function FlashcardFeedCard({ cards, signedIn }: Props) {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [saved, setSaved] = useState<Set<number>>(() => new Set(cards.filter((card) => card.saved).map((card) => card.id)));
-  const [saving, setSaving] = useState(false);
+  // Cards marked here, so their buttons don't come back while the card is on screen.
+  const [marked, setMarked] = useState<Set<number>>(() => new Set());
+  const [sending, setSending] = useState(false);
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
   const pending = useRef(false);
   const card = cards[index];
@@ -65,33 +68,48 @@ function FlashcardFeedCard({ cards, signedIn }: Props) {
     setNote(null);
   }
 
-  // Adds the card on screen to My flashcards. One request at a time.
-  async function save() {
-    if (pending.current || saved.has(card.id)) return;
+  // Marks the card on screen. A card that isn't in My flashcards yet is added first (a new card is
+  // due right away), then reviewed; the server works out the box and the next date. One at a time.
+  async function mark(result: ReviewResult) {
+    if (pending.current || marked.has(card.id)) return;
     pending.current = true;
-    setSaving(true);
+    setSending(true);
     setNote(null);
     try {
-      const result = await addToDeck([card.id]);
-      setSaved((current) => new Set(current).add(card.id));
-      setNote({ error: false, text: `Added to My flashcards (${result.total} in all).` });
+      if (!saved.has(card.id)) {
+        await addToDeck([card.id]);
+        setSaved((current) => new Set(current).add(card.id));
+      }
+      const reviewed = await reviewCard(card.id, result);
+      setMarked((current) => new Set(current).add(card.id));
+      const when = new Date(reviewed.dueAt).toLocaleDateString();
+      setNote({
+        error: false,
+        text: result === 'got_it'
+          ? `Got it. Box ${reviewed.box} of 5, back in My flashcards on ${when}.`
+          : `Still learning. Back to box 1, due again on ${when}.`,
+      });
     } catch (err) {
       if (isSessionExpired(err)) {
-        setNote({ error: true, text: 'Your session ended. Log in again to save cards.' });
+        setNote({ error: true, text: 'Your session ended. Log in again to mark cards.' });
       } else if (err instanceof ApiError && err.status === HttpStatus.NotFound) {
         setNote({ error: true, text: 'This card was replaced. Scroll on for more.' });
+      } else if (err instanceof ApiError && err.status === HttpStatus.Conflict && saved.has(card.id)) {
+        // Already in the deck and reviewed, so not due yet: nothing changed.
+        setMarked((current) => new Set(current).add(card.id));
+        setNote({ error: false, text: 'Already in My flashcards. It comes back there when it is due.' });
       } else {
-        setNote({ error: true, text: messageFromServer(err) ?? "Couldn't add the card. Try again." });
+        setNote({ error: true, text: messageFromServer(err) ?? "Couldn't save that. Try again." });
       }
     } finally {
       pending.current = false;
-      setSaving(false);
+      setSending(false);
     }
   }
 
   const button =
     'inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-xs font-medium transition-colors duration-150 hover:bg-accent disabled:cursor-default disabled:opacity-60';
-  const isSaved = saved.has(card.id);
+  const isMarked = marked.has(card.id);
 
   return (
     <article
@@ -121,25 +139,26 @@ function FlashcardFeedCard({ cards, signedIn }: Props) {
               <ChevronRight aria-hidden="true" className="size-3.5" />
             </button>
           </div>
-          {signedIn ? (
-            <button
-              type="button"
-              className={button}
-              disabled={saving || isSaved}
-              aria-label={isSaved ? 'This card is in My flashcards' : 'Add this card to My flashcards'}
-              onClick={() => void save()}
-            >
-              {saving ? (
-                <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-              ) : isSaved ? (
-                <Check aria-hidden="true" className="size-3.5 text-success" />
-              ) : (
-                <Plus aria-hidden="true" className="size-3.5" />
-              )}
-              {isSaved ? 'In My flashcards' : 'Add to My flashcards'}
-            </button>
+          {!signedIn ? (
+            <p className="text-xs text-muted-foreground">Log in to keep track of the cards you know.</p>
+          ) : isMarked ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Check aria-hidden="true" className="size-3.5 text-success" />
+              In My flashcards
+            </p>
+          ) : flipped ? (
+            <div className="flex items-center gap-1">
+              <button type="button" className={button} disabled={sending} onClick={() => void mark('got_it')}>
+                {sending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <Check aria-hidden="true" className="size-3.5 text-success" />}
+                Got it
+              </button>
+              <button type="button" className={button} disabled={sending} onClick={() => void mark('still_learning')}>
+                <RotateCcw aria-hidden="true" className="size-3.5" />
+                Still learning
+              </button>
+            </div>
           ) : (
-            <p className="text-xs text-muted-foreground">Log in to save cards to My flashcards.</p>
+            <p className="text-xs text-muted-foreground">Think of the answer, then flip the card.</p>
           )}
         </div>
         {note && (

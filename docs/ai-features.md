@@ -409,8 +409,9 @@ written while you wait.
 
 ### My flashcards (Leitner boxes)
 
-Signed-in users add cards from the feed to their deck (`user_flashcards`, at most 500). New cards
-go in box 1, due now. "Got it" moves a due card up a box (at most 5), "Still learning" sends it
+Signed-in users flip a card in the feed and mark it "Got it" or "Still learning"; that adds it to
+their deck (`user_flashcards`, at most 500) if it isn't there yet and counts as its first review.
+New cards go in box 1, due now. "Got it" moves a due card up a box (at most 5), "Still learning" sends it
 back to box 1, and it's next due after the new box's interval: 1, 2, 4, 8 or 16 days (`Leitner`).
 The server sets the box and date; a card that isn't due can't be moved. When an admin rewrites a
 set (admin page → Flashcards), the set and everyone's saved copies go, and the writer makes a new

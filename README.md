@@ -94,10 +94,11 @@ pulled mainly from YouTube (possibly TikTok/Instagram later on for extra content
   topics, written by the same local AI in the background from the Quick reads (Wikipedia,
   Wikibooks, Wikiversity, arXiv and OpenAlex) and credited to their source, with the reading's
   picture when it has one. Flip them with a click, Space or
-  Enter. Signed-in users add the ones they want to My flashcards and study them on Your videos →
+  Enter. Signed-in users mark a flipped card "Got it" or "Still learning" right in the feed, which
+  puts it in My flashcards, and study them later on Your videos →
   Flashcards (also in the Profile menu and sidebar) with Leitner boxes: "Got it" moves a card up a
   box and it comes back after 1, 2, 4, 8 or 16 days, "Still learning" sends it back to box 1.
-  Guests can flip cards but not save them
+  Guests can flip cards but not mark them
 - Quick checks in the feed: after every 7th video of 10, one multiple-choice question about your
   topics, written by the same local AI in the background from a Quick read and credited to it. Pick
   an answer and the server says which was right and why. Practice only: no points or leaderboard

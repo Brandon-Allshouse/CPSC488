@@ -151,7 +151,7 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
     if (cards.length === 0) {
       return (
         <p className="rounded-xl border p-6 text-sm text-muted-foreground">
-          No flashcards yet. Add the ones you want to learn from the Flashcards cards in your feed.
+          No flashcards yet. Flip a Flashcards card in your feed and mark it Got it or Still learning, and it shows up here.
         </p>
       );
     }
@@ -208,7 +208,7 @@ export default function FlashcardStudyPanel({ onSessionExpired }: Props) {
   return (
     <section aria-label="My flashcards" className="flashcard-study space-y-4">
       <p className="text-sm text-muted-foreground">
-        Cards you added from the feed. &quot;Got it&quot; moves a card up a box and it comes back later (1, 2, 4, 8, then 16 days).
+        Cards you marked in the feed. &quot;Got it&quot; moves a card up a box and it comes back later (1, 2, 4, 8, then 16 days).
         &quot;Still learning&quot; sends it back to box 1, due again tomorrow.
       </p>
       {error && (
