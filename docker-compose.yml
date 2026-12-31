@@ -123,7 +123,7 @@ services:
   # Ollama has no login, so it gets no port: only the backend can reach it.
   ollama:
     logging: *default-logging
-    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
+    image: ollama/ollama:0.40.23@sha256:fd07cd63f1f4bd2243d7d85d1b1b0ab89404ce29f21ad87128bf5e75426c93d8
     environment:
       # Keep the model in memory for 30 minutes after the last summary, then free the RAM. The
       # backend also sends this with every request (OllamaClient.KEEP_ALIVE); this is the fallback.
@@ -155,7 +155,7 @@ services:
   # it's already there and finish in a second. Summaries say "unavailable" until it's done.
   ollama-pull:
     logging: *default-logging
-    image: ollama/ollama:0.40.11@sha256:dea72d1e22270fe095b68fdf756d2b489d615643c5a2eaebbc5f569181e322d8
+    image: ollama/ollama:0.40.23@sha256:fd07cd63f1f4bd2243d7d85d1b1b0ab89404ce29f21ad87128bf5e75426c93d8
     environment:
       OLLAMA_HOST: http://ollama:11434
     command: ["pull", "${OLLAMA_MODEL:-gemma4:e4b}"]
@@ -248,7 +248,7 @@ services:
   # it doesn't start with a plain `docker compose up`.
   pgadmin:
     logging: *default-logging
-    image: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
+    image: dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077
     profiles: ["tools"]
     environment:
       # Its own login page, so other apps on this laptop can't open our database through it.
