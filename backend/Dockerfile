@@ -34,7 +34,7 @@ RUN mkdir /opt/yt-dlp && cd /opt/yt-dlp && jar xf /tmp/yt-dlp_linux.zip \
     && chmod -R u=rwX,go=rX /opt/yt-dlp && chmod 755 /opt/yt-dlp/yt-dlp_linux
 
 # ---- Run stage: only the Java runtime and the compiled app, no Maven or source code ----
-FROM eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 # Run as an unprivileged user rather than root, so a bug in the app can't take over the container.
 RUN useradd --system --create-home app
 WORKDIR /app
